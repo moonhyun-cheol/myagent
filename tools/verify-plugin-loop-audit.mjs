@@ -74,7 +74,7 @@ async function load() {
     guards: await import(pathToFileURL(dist('agent/tool-content-guards.js')).href + `?t=${Date.now()}`),
     store: await import(pathToFileURL(dist('agent/agent-plugin-store.js')).href + `?t=${Date.now()}`),
     exec: await import(pathToFileURL(dist('agent/agent-tool-execute.js')).href + `?t=${Date.now()}`),
-    work: await import(pathToFileURL(dist('agent/agent-work-mode.js')).href + `?t=${Date.now()}`),
+    pack: await import(pathToFileURL(dist('agent/agent-tool-pack.js')).href + `?t=${Date.now()}`),
     reg: await import(pathToFileURL(dist('agent/agent-tool-registry.js')).href + `?t=${Date.now()}`),
     helpers: await import(pathToFileURL(dist('agent/agent-run-helpers.js')).href + `?t=${Date.now()}`),
   };
@@ -99,19 +99,20 @@ function stage() {
 }
 
 async function checkRisks(m) {
-  // --- R1 model defer / force+auto healing code present ---
+  // --- R1 install→use is the model's next step: no runtime defer-detect / forced invoke ---
   set(
-    'R1.defer_detect',
+    'R1.no_defer_detect',
     'P0',
-    m.guards.contentDefersPluginInvoke('설치 완료. 이제 플러그인을 호출합니다.') === true,
-    'contentDefersPluginInvoke',
+    typeof m.guards.contentDefersPluginInvoke === 'undefined',
+    'no prose "이제 호출합니다" detector',
   );
   set(
-    'R1.force_path_code',
+    'R1.no_forced_invoke',
     'P0',
-    srcHas('core/src/agent/agent-run-step-loop.ts', /pendingPluginInvoke/)
-      && srcHas('core/src/agent/agent-run-step-loop.ts', /Plugin install 후 미호출|빈 응답 \+ pending plugin/),
-    'pending force + empty auto-exec in step-loop',
+    !srcHas('core/src/agent/agent-run-step-loop.ts', /pendingPluginInvoke/)
+      && !srcHas('core/src/agent/agent-run-step-state.ts', /pendingPluginInvoke|pluginInvokeForceCount/)
+      && !srcHas('core/src/agent/agent-run-helpers.ts', /auto-invokes the new plugin/),
+    'no pending/forced plugin invoke in step loop or prompt',
   );
   set(
     'R1.skip_silent_diag_plugin_only',
@@ -181,6 +182,14 @@ async function checkRisks(m) {
   );
   const scTpl = JSON.parse(
     m.store.scaffoldAgentPlugin({
+      id: 'fstat',
+      purpose: 'file_stat 파일 크기 플러그인',
+      risk: 'read',
+    }),
+  );
+  // git_history_tree template is superseded by the builtin tool → never recommended.
+  const scHist = JSON.parse(
+    m.store.scaffoldAgentPlugin({
       id: 'hist',
       purpose: 'git history tree graph ascii',
       risk: 'read',
@@ -205,45 +214,21 @@ async function checkRisks(m) {
   set(
     'R3.scaffold_prefer_template',
     'P0',
-    scTpl.prefer_template_id === 'git_history_tree',
-    scTpl.prefer_template_id || JSON.stringify(scTpl).slice(0, 80),
+    scTpl.prefer_template_id === 'file_stat' && !scHist.prefer_template_id,
+    `file_stat=${scTpl.prefer_template_id} git_history=${scHist.prefer_template_id ?? 'none'}`,
   );
   set('R3.scaffold_api_ok', 'P1', scEcho.ok === true, scEcho.name || '');
 
-  // --- R3b capability plan order ---
+  // --- R3b capability order is a prompt rule (model decides), not a runtime NL plan ---
   const cap = await import(
     pathToFileURL(dist('agent/agent-plugin-capability.js')).href + `?t=${Date.now()}`
   );
-  const namesWithBuiltin = m.reg.getCodeAgentTools(root).map((t) => t.function.name);
-  const pBuiltin = cap.resolveCapabilityPlan(
-    '히스토리 트리 그래프로 보여줘',
-    namesWithBuiltin,
-  );
-  const pInstall = cap.resolveCapabilityPlan(
-    '이 PC에 플러그인으로 git 히스토리 트리 기능 추가 설치해',
-    namesWithBuiltin.filter((n) => n !== 'plugin_git_history_tree'),
-  );
-  const pFree = cap.resolveCapabilityPlan(
-    '로컬 플러그인 도구로 두 수 합 계산 기능 추가해 줘',
-    namesWithBuiltin,
-  );
   set(
-    'R3.cap_builtin_first',
+    'R3.cap_order_prompt_rule',
     'P0',
-    pBuiltin.action === 'use_builtin' && pBuiltin.tool === 'git_history_tree',
-    `${pBuiltin.action}:${pBuiltin.tool}`,
-  );
-  set(
-    'R3.cap_template_when_plugin_ask',
-    'P0',
-    pInstall.action === 'install_template' && pInstall.template_id === 'git_history_tree',
-    `${pInstall.action}:${pInstall.template_id}`,
-  );
-  set(
-    'R3.cap_freeform_scaffold',
-    'P0',
-    pFree.action === 'scaffold_freeform',
-    `${pFree.action}:${pFree.scaffold_id}`,
+    srcHas('core/src/agent/agent-run-helpers.ts', /LOCAL PLUGINS \(capability plan/)
+      && typeof cap.resolveCapabilityPlan === 'undefined',
+    'builtin → template → freeform stated in system prompt; no NL plan in runtime',
   );
 
   // freeform HITL (template skips UI Accept; freeform needs it)
@@ -270,12 +255,13 @@ async function checkRisks(m) {
 
   // --- R5 UI surface ---
   set(
-    'R5.sidebar_plugins',
+    'R5.settings_plugins',
     'P0',
-    srcHas('ui/workspace/src/components/GeminiNavSidebar.tsx', /label=\"플러그인\"/)
-      && srcHas('ui/workspace/src/api/cqrClient.ts', /listAgentPlugins/)
-      && srcHas('ui/workspace/src/api/cqrClient.ts', /installAgentPluginFromTemplate/),
-    'nav + client APIs',
+    srcHas('ui/workspace/src/components/SettingsModal.tsx', /id: 'plugins'[\s\S]{0,120}label: '플러그인'/)
+      && srcHas('ui/workspace/src/components/SettingsPluginsPage.tsx', /installAgentPluginFromTemplate/)
+      && srcHas('ui/workspace/src/api/myAgentClient.ts', /listAgentPlugins/)
+      && srcHas('ui/workspace/src/api/myAgentClient.ts', /installAgentPluginFromTemplate/),
+    'Settings → 플러그인 + client APIs',
   );
   set(
     'R5.no_marketplace',
@@ -285,14 +271,32 @@ async function checkRisks(m) {
   );
 
   // --- R6 safety ---
-  const all = m.reg.getCodeAgentTools(root);
-  const ask = m.work.filterToolsForWorkMode(all, 'ask', '설명만');
-  const askNames = new Set(ask.map((t) => t.function.name));
+  const ro = m.pack.getCodeAgentToolsForPack('read_only', false, root);
+  const roNames = new Set(ro.map((t) => t.function.name));
   set(
-    'R6.ask_hides_install',
+    'R6.read_only_hides_install',
     'P0',
-    !askNames.has('plugin_install') && askNames.has('plugin_list'),
-    'ASK lock',
+    !roNames.has('plugin_install') && roNames.has('plugin_list'),
+    'read_only pack',
+  );
+  const planBlocked = await m.exec.executeAgentTool(
+    root,
+    {
+      id: 'plan1',
+      type: 'function',
+      function: {
+        name: 'plugin_install',
+        arguments: JSON.stringify({ template_id: 'git_history_tree', confirm: true }),
+      },
+    },
+    {},
+    { cqrRoot: root, sessionId: 'plan-audit', workspaceBehavior: 'plan' },
+  );
+  set(
+    'R6.plan_blocks_install',
+    'P0',
+    /WORKSPACE_BEHAVIOR_READ_ONLY/.test(planBlocked.output),
+    'Plan behavior',
   );
   const s2 = stage();
   try {
@@ -315,26 +319,12 @@ async function checkRisks(m) {
     rmSync(s2.cqrRoot, { recursive: true, force: true });
   }
 
-  // --- R7 auto-run after install: install-only opt-out exists ---
+  // --- R7 no runtime auto-invoke after install (model calls the plugin itself) ---
   set(
-    'R7.install_only_skips_auto',
+    'R7.no_runtime_auto_invoke_claim',
     'P1',
-    typeof m.helpers.inferToolFromUserMessage === 'function'
-      && srcHas(
-        'core/src/agent/agent-plugin-intent.ts',
-        /설치만|install\s\*only/,
-      )
-      && srcHas(
-        'core/src/agent/agent-plugin-intent.ts',
-        /wantsImmediatePluginUseAfterInstall/,
-      ),
-    'intent skips auto-exec when user says 설치만 / 실행하지 마',
-  );
-  set(
-    'R7.prompt_says_must_invoke',
-    'P1',
-    srcHas('core/src/agent/agent-run-helpers.ts', /immediately call the new plugin|narrating/),
-    'system note steers same-run invoke',
+    !srcHas('core/src/agent/agent-run-helpers.ts', /auto-invokes the new plugin/),
+    'system prompt does not promise runtime auto-invoke',
   );
 
   // --- R8 automated suite gate ---

@@ -470,15 +470,21 @@ async function executeAgentToolInner(
         }
         if (action === 'complete') {
           const evidence = ctx.getRunEvidence?.();
-          const strong = Boolean(
-            evidence
-            && evidence.mutatedPaths.length > 0
-            && evidence.acceptanceOk,
-          );
-          if (!strong) {
+          const mutated = (evidence?.mutatedPaths.length ?? 0) > 0;
+          const completionReason = String(args.reason || '').trim();
+          // File changes still need a check after the change. Work that changed no files in
+          // this run (analysis, terminal/browser/database work, checking earlier changes) had
+          // no way to close before and stayed reinjected every turn.
+          if (mutated && !evidence?.acceptanceOk) {
             return {
               label: 'active task completion rejected',
-              output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_MUTATE_AND_EXPLICIT_ACCEPTANCE',
+              output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_VERIFICATION — files changed in this run but no outcome check ran after the change. Run a relevant check after the last change (read back a changed file, git_diff, diagnostics, tests, terminal, or browser), then call complete again. The task stays active; this is not a blocker.',
+            };
+          }
+          if (!mutated && (!completionReason || !evidence?.workToolUsed)) {
+            return {
+              label: 'active task completion rejected',
+              output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_EVIDENCE — this run changed no files. To complete non-file work or work checked in this run, run the check first and pass reason with the outcome and its evidence. If work remains, keep the task active and continue; this is not a blocker.',
             };
           }
           const task: SessionActiveTask = {
@@ -486,8 +492,8 @@ async function executeAgentToolInner(
             updatedAt: new Date().toISOString(),
             status: 'done',
             blocker: undefined,
-            closeReason: String(args.reason || 'explicit Acceptance evidence').trim(),
-            relatedPaths: evidence!.mutatedPaths,
+            closeReason: completionReason || 'explicit Acceptance evidence',
+            relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
           return { label: 'active task complete', output: JSON.stringify({ ok: true, activeTask: task }) };
@@ -938,12 +944,48 @@ async function executeAgentToolInner(
             output: 'ERROR: cqrRoot missing — cannot rollback',
           };
         }
-        const checkpointId = String(args.checkpoint_id ?? args.id ?? '');
+        const checkpointId = String(args.checkpoint_id ?? args.id ?? '').trim();
         const confirm = args.confirm === true;
+        const sessionKey = ctx?.sessionId ?? 'default';
+        const paths = Array.isArray(args.paths)
+          ? args.paths.map((p) => String(p)).filter((p) => p.trim())
+          : [];
+        // Auto checkpoints are never shown to the model, so an unknown or empty id
+        // answers with the ids this conversation can roll back to.
+        const known = listWorkspaceCheckpoints(cqrRoot, sessionKey);
+        if (!known.some((m) => m.id === checkpointId)) {
+          return {
+            label: 'workspace_rollback',
+            output: JSON.stringify(
+              {
+                ok: false,
+                error: checkpointId
+                  ? `checkpoint not found: ${checkpointId}`
+                  : 'checkpoint_id required',
+                available_checkpoints: known
+                  .slice(-5)
+                  .reverse()
+                  .map((m) => ({
+                    id: m.id,
+                    created_at: m.createdAt,
+                    label: m.label,
+                    stored_files: m.fileCount,
+                    created_paths: (m.absentPaths ?? []).length,
+                  })),
+                hint: 'Pick an id from available_checkpoints (newest first) and call again.',
+              },
+              null,
+              2,
+            ),
+          };
+        }
+        // No paths: undo the whole checkpoint, including files created after it.
+        // With paths: undo only those (a renamed file brings its other path along).
         const output = rollbackWorkspaceCheckpoint(workspaceRoot, cqrRoot, checkpointId, {
-          sessionKey: ctx?.sessionId ?? 'default',
+          sessionKey,
           confirm,
           guard,
+          ...(paths.length ? { paths } : { removeCreated: true }),
         });
         return { label: `rollback ${checkpointId}`, output };
       }

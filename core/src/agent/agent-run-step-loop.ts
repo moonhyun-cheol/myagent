@@ -23,16 +23,6 @@ import {
   type AgentToolCall,
 } from './tools.js';
 import { parseToolArgs, unreadPathsFromReadBeforeWriteError, WorkspaceReadGate } from './tool-read-gate.js';
-import {
-  contentClaimsStaleShellTitleBar,
-  defaultUiReadFallback,
-  resolveUiBootstrapPath,
-  SHELL_WINDOW_PATH,
-  toolCallReadOrList,
-  UI_TARGET_MAP_PATH,
-  UI_TASK_RE,
-  UI_TITLEBAR_RE,
-} from './agent-ui-bootstrap.js';
 
 import {
   awaitWithWaitStatus,
@@ -46,14 +36,6 @@ import {
 import { addAgentUsage } from './agent-usage-carry.js';
 import { extractUncOrDrivePaths } from './path-hints.js';
 import { normalizeAgentPath, collectReadPathsFromMessages } from './agent-grounding.js';
-import {
-  formatToolDeferralRetryNote,
-  formatUncheckedAbsenceClaimNote,
-  isMinDepthTool,
-  shouldFlagUncheckedAbsenceClaim,
-  shouldHoldPublicationUntilToolDeferralCheck,
-  shouldWithholdToolDeferralPublication,
-} from './agent-claim-gates.js';
 import { diagnosticsEvidenceStatus } from './agent-outcome-gate.js';
 import { formatLockedConstraintsSystemNote } from './agent-locked-constraints.js';
 import {
@@ -107,6 +89,8 @@ import {
 import {
   clearOldCheckpoints,
   createWorkspaceCheckpoint,
+  extendWorkspaceCheckpoint,
+  recordCheckpointMovePairs,
 } from './agent-checkpoint.js';
 import { appendAgentAuditEvent } from './agent-audit-ledger.js';
 import { isAuditedWebTool, recordWebActionAudit } from './web-action-audit.js';
@@ -116,6 +100,8 @@ import {
 } from './agent-run-types.js';
 import {
   collectAutoCheckpointPaths,
+  collectMovePairsForTool,
+  collectMutatedPathsForTool,
   estimateChatPayloadChars,
   extractToolCodeSnippet,
   isOwuiOrGatewayError,
@@ -216,12 +202,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   // Run ends when tools fail this many times in a row (successes reset it).
   let consecutiveToolFailures = 0;
   const maxConsecutiveFailures = maxConsecutiveToolFailures();
-  // One same-turn retry when the model promises to inspect or edit but emits no tool call.
-  let deferralRetryUsed = false;
-  /** One required search when the reply says something is missing/invented without looking. */
-  let absenceRetryUsed = false;
-  let deferralForceTool = false;
-  let deferralNote: string | null = null;
   // Budget-band convergence signal. Emits once when the per-run step budget
   // crosses the converge (70%) then finalize (90%) threshold. We surface the
   // phase, never the raw step number, to avoid early rush / anchoring.
@@ -426,10 +406,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       forceRebuild: state.steps === 1 && state.priorSteps > 0,
     });
     state.messages = preparedContext.messages;
-    if (deferralNote) {
-      state.messages.push({ role: 'user', content: deferralNote });
-      deferralNote = null;
-    }
     const budgetBand = resolveAgentBudgetBand(state.steps, stepLimit);
     if (budgetBand && budgetBand !== lastBudgetBand) {
       lastBudgetBand = budgetBand;
@@ -522,37 +498,15 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     state.hooks.onEvent?.({ type: 'model_start', step: state.steps });
 
     const streamAnswer = true;
-    // A short promise must not reach the timeline or bubble before the one tool retry is decided.
-    const toolsAvailableThisStep = state.agentTools.length > 0 || state.toolNames.length > 0;
-    const depthToolUsedThisRun = [...state.toolsUsedThisRun].some((name) => isMinDepthTool(name));
-    const holdPublication = shouldHoldPublicationUntilToolDeferralCheck({
-      retryAlreadyUsed: deferralRetryUsed,
-      toolsAvailable: toolsAvailableThisStep,
-      toolsUsed: state.toolsUsedThisRun.size > 0 || state.toolCallCount > 0,
-    })
-      // An unchecked 「없다/지어냈다」 must not reach the bubble before its one search retry.
-      || (!absenceRetryUsed && toolsAvailableThisStep && !depthToolUsedThisRun);
-    let heldPublicationReleased = false;
+    // Model output is published as it streams. The runtime does not classify the prose
+    // (e.g. a short "I will check" reply) to withhold or discard it.
     const publishModelThought = (delta: string) => {
       state.thoughtBuf += delta;
-      if (!holdPublication) state.publishThoughtPanel();
+      state.publishThoughtPanel();
     };
     const publishModelAnswer = (delta: string) => {
       state.answerBuf += delta;
-      // Main chat bubble: only stream when this step is an answer turn (not tool-first).
-      if (!holdPublication && streamAnswer) state.opts.onAnswer?.(delta);
-    };
-    const releaseHeldPublication = () => {
-      if (!holdPublication || heldPublicationReleased) return;
-      heldPublicationReleased = true;
-      if (state.thoughtBuf) state.publishThoughtPanel();
-      if (streamAnswer && state.answerBuf.trim()) state.opts.onAnswer?.(state.answerBuf);
-    };
-    const dropHeldPublication = (dropped: string) => {
-      state.thoughtBuf = '';
-      state.answerBuf = '';
-      heldPublicationReleased = true;
-      if (dropped && state.lastModelOutput.trim() === dropped.trim()) state.lastModelOutput = '';
+      if (streamAnswer) state.opts.onAnswer?.(delta);
     };
     // Always mirror Open WebUI content into the thought panel (even on tool-first state.steps).
     const streamHandlers = {
@@ -564,9 +518,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       .filter((record) => !record.observedByModel)
       .map((record) => record.evidenceId);
     let result: ToolCompletionResult;
-
-    const toolChoiceThisStep = deferralForceTool ? 'required' as const : 'auto' as const;
-    deferralForceTool = false;
 
     if (state.toolProtocol === 'client') {
       result = await waitForModel(modelWaitLabel, () =>
@@ -593,9 +544,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           withApiTimeout({
             streamHandlers,
             stream: true,
-            // A bare "I will check" with zero tool calls gets one required retry.
-            // Any other prose still finishes; user wording is not classified.
-            toolChoice: toolChoiceThisStep,
+            toolChoice: 'auto' as const,
           }),
           state.protocolCacheKey,
         ),
@@ -611,11 +560,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
     addAgentUsage(state.llmUsage, result.usage);
 
-    // Non-stream completions never call onContent. Keep the text in the buffer;
-    // a held promise is published only after this step is classified.
+    // Non-stream completions never call onContent. Keep the text in the buffer.
     if (result.content?.trim() && !state.answerBuf.trim()) {
       state.answerBuf = result.content.trim();
-      if (!holdPublication) state.publishThoughtPanel();
+      state.publishThoughtPanel();
     }
 
     // Legacy TEXT mode may embed XML/<invoke> tool mimetics in content. Never
@@ -667,7 +615,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         const retryText = (retry.content ?? '').trim();
         if (retryText) {
           if (!state.answerBuf.trim()) state.answerBuf = retryText;
-          releaseHeldPublication();
           if (!streamAnswer) state.opts.onAnswer?.(retryText);
           clearContinuationOnComplete();
           return state.finish({ content: retryText, model: state.lastModel, steps: state.steps });
@@ -691,42 +638,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         }
       }
 
-      if (shouldWithholdToolDeferralPublication({
-        text,
-        retryAlreadyUsed: deferralRetryUsed,
-        toolsAvailable: state.agentTools.length > 0 || state.toolNames.length > 0,
-        toolsUsed: state.toolsUsedThisRun.size > 0 || state.toolCallCount > 0,
-      })) {
-        deferralRetryUsed = true;
-        deferralForceTool = true;
-        deferralNote = formatToolDeferralRetryNote();
-        dropHeldPublication(text);
-        state.reportStatus('도구 없는 약속 답변 — 도구 호출 1회 재요구');
-        continue;
-      }
-
-      if (shouldFlagUncheckedAbsenceClaim({
-        text,
-        retryAlreadyUsed: absenceRetryUsed,
-        toolsAvailable: toolsAvailableThisStep,
-        depthToolUsed: depthToolUsedThisRun,
-      })) {
-        absenceRetryUsed = true;
-        deferralForceTool = true;
-        deferralNote = formatUncheckedAbsenceClaimNote();
-        dropHeldPublication(text);
-        state.reportStatus('검색 없이 「없다」고 답함 — 검색 1회 재요구');
-        continue;
-      }
-
       if (text && !state.answerBuf.trim()) state.answerBuf = text;
-      releaseHeldPublication();
       if (!streamAnswer && text) state.opts.onAnswer?.(text);
       clearContinuationOnComplete();
       return state.finish({ content: text, model: state.lastModel, steps: state.steps });
     }
 
-    releaseHeldPublication();
     const toolCalls = result.tool_calls.map((call) => normalizeToolCall(call as AgentToolCall));
     const batchToolCtx = {
       ...state.toolCtx,
@@ -1140,7 +1057,17 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           .filter((p) => !covered.has(p));
         if (fresh.length) {
           try {
-            const meta = createWorkspaceCheckpoint(state.opts.workspaceRoot, state.opts.cqrRoot, {
+            // One checkpoint per run: the UI receives a single id, and rollback only
+            // knows the paths stored under it. Extend it instead of replacing it.
+            const extended = state.lastAutoCheckpointId
+              ? extendWorkspaceCheckpoint(
+                  state.opts.workspaceRoot,
+                  state.opts.cqrRoot,
+                  state.lastAutoCheckpointId,
+                  { sessionKey: state.opts.sessionId ?? 'default', paths: fresh, guard: state.guard },
+                )
+              : null;
+            const meta = extended ?? createWorkspaceCheckpoint(state.opts.workspaceRoot, state.opts.cqrRoot, {
               sessionKey: state.opts.sessionId ?? 'default',
               label: `before-model-approval:${approvedByReviewer}`.slice(0, 120),
               paths: fresh, guard: state.guard,
@@ -1177,17 +1104,33 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         }
       }
 
-      if (isMutatingAgentTool(execCall.function.name) && !state.autoCheckpointTaken) {
+      // Snapshot every target before its first mutation, into the run's single
+      // checkpoint. Covering only the first mutating call left later files out, and
+      // rejecting the change then deleted those pre-existing files.
+      if (isMutatingAgentTool(execCall.function.name)) {
         try {
+          const firstAttempt = !state.autoCheckpointTaken;
           const focusPaths = collectAutoCheckpointPaths(
             execCall.function.name,
             args,
-            state.successfulReadsThisRun,
+            firstAttempt ? state.successfulReadsThisRun : new Set<string>(),
           );
-          if (!focusPaths.length) {
-            state.reportStatus(
-              'checkpoint skipped: 대상 경로 없음 (전체 폴더 스냅샷 생략 — 지연 방지)',
-            );
+          const extended = state.lastAutoCheckpointId && focusPaths.length
+            ? extendWorkspaceCheckpoint(
+                state.opts.workspaceRoot,
+                state.opts.cqrRoot,
+                state.lastAutoCheckpointId,
+                { sessionKey: state.opts.sessionId ?? 'default', paths: focusPaths, guard: state.guard },
+              )
+            : null;
+          if (extended) {
+            /* covered by the existing checkpoint */
+          } else if (!focusPaths.length) {
+            if (firstAttempt) {
+              state.reportStatus(
+                'checkpoint skipped: 대상 경로 없음 (전체 폴더 스냅샷 생략 — 지연 방지)',
+              );
+            }
             state.autoCheckpointTaken = true;
           } else {
             const meta = createWorkspaceCheckpoint(state.opts.workspaceRoot, state.opts.cqrRoot, {
@@ -1397,28 +1340,30 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           && typeof args.path === 'string'
         ) {
           state.readGate.noteWritten(args.path);
-          state.mutatedPathsThisRun.add(normalizeAgentPath(args.path));
           // Cursor-like: do not sticky-open workspace:build Exit Gate on every src mutate.
           // Same-turn outcome may still nudge once; next turns are not hijacked.
-        } else if (execCall.function.name === 'apply_patch') {
-          if (typeof args.path === 'string') {
-            state.mutatedPathsThisRun.add(normalizeAgentPath(args.path));
+        }
+        // Change-review list. rename_file and apply_patch moves add both the old and the
+        // new path: reject only rolls back listed paths, and listing just one side lost
+        // the file (new path deleted, old path never restored).
+        const mutatedNow = collectMutatedPathsForTool(execCall.function.name, args);
+        for (const p of mutatedNow) {
+          state.mutatedPathsThisRun.add(normalizeAgentPath(p));
+        }
+        // A new file change invalidates any check that ran before it.
+        if (mutatedNow.length > 0) state.explicitAcceptanceOk = false;
+        // A rename is one change with two rows in the review list. Tell the checkpoint,
+        // so rejecting only the new path restores the old one instead of losing the file.
+        const movePairs = collectMovePairsForTool(execCall.function.name, args);
+        if (movePairs.length && state.lastAutoCheckpointId) {
+          try {
+            recordCheckpointMovePairs(state.opts.cqrRoot, state.lastAutoCheckpointId, {
+              sessionKey: state.opts.sessionId ?? 'default',
+              moves: movePairs,
+            });
+          } catch {
+            /* best effort: full reject still covers both paths */
           }
-          if (Array.isArray(args.files)) {
-            for (const f of args.files) {
-              if (f && typeof f === 'object' && typeof (f as { path?: string }).path === 'string') {
-                const p = (f as { path: string }).path;
-                state.mutatedPathsThisRun.add(normalizeAgentPath(p));
-              }
-            }
-          }
-          const patchText = typeof args.patch === 'string' ? args.patch : '';
-          for (const m of patchText.matchAll(/\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*([^\n]+)/gi)) {
-            const p = m[1]?.trim();
-            if (p) state.mutatedPathsThisRun.add(normalizeAgentPath(p));
-          }
-        } else if (execCall.function.name === 'delete_file' && typeof args.path === 'string') {
-          state.mutatedPathsThisRun.add(normalizeAgentPath(args.path));
         }
         if (isMutatingAgentTool(execCall.function.name)) {
           // Disk write landed (even if SYNTAX_BROKEN). Silent verify / syntax repair still run.
@@ -1431,7 +1376,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         if (
           state.mutatedPathsThisRun.size > 0
           && (
-            execCall.function.name === 'read_file'
+            // Reading back counts only for a file this run changed.
+            (execCall.function.name === 'read_file'
+              && typeof args.path === 'string'
+              && state.mutatedPathsThisRun.has(normalizeAgentPath(args.path)))
             || execCall.function.name === 'git_diff'
             || execCall.function.name === 'run_diagnostics'
             || execCall.function.name === 'run_tests'

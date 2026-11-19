@@ -4,7 +4,6 @@
 import type { ChatMessage } from '../providers/openai-compatible.js';
 import type { AgentToolContext, AgentToolDefinition } from './tools.js';
 import type { AgentToolProtocol } from './agent-llm-step.js';
-import type { UiFacts } from './agent-grounding.js';
 import type { DiagnosticsEvidenceStatus } from './agent-outcome-gate.js';
 import type { CodeAgentOptions, CodeAgentResult } from './agent-run-types.js';
 import type { WorkspaceReadGate } from './tool-read-gate.js';
@@ -61,7 +60,6 @@ export interface AgentRunStepState {
   hadStoredContinuationAtStart: boolean;
   /** When false, skip prose outcome-gate (MAR intermediate roles). */
   selfWorkspace: boolean;
-  uiFacts: UiFacts | null;
   reportStatus: (text: string) => void;
   pushThought: (line: string) => void;
   publishThoughtPanel: () => void;
@@ -140,13 +138,6 @@ export interface AgentRunStepState {
   readBodiesFetchedThisRun: Set<string>;
   /** Cursor-like auto-read heals for read_before_write (cap per run). */
   readBeforeWriteAutoHeals: number;
-  /**
-   * After plugin_install success: tool names that must still be invoked this run
-   * (install-without-use is a common live model failure).
-   */
-  pendingPluginInvoke: string[];
-  /** Force-TOOL_CALL rounds for pendingPluginInvoke (cap 2). */
-  pluginInvokeForceCount: number;
   /** Last auto workspace_checkpoint id this run (for UI Reject). */
   lastAutoCheckpointId: string | null;
   /** Paths already snapshotted before a decision-model-approved mutation (lazy). */

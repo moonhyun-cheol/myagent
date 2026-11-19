@@ -69,10 +69,7 @@ import {
   sanitizeHistoryForModel,
 } from './chat-filters.js';
 import { applyHistoryContentBudget, getHistoryTurns } from './history-budget.js';
-import {
-  buildSessionHistoryBudgetOpts,
-  rememberMessagePins,
-} from './session-history-budget.js';
+import { buildSessionHistoryBudgetOpts } from './session-history-budget.js';
 import type { ResolvedModelRoute } from '../providers/types.js';
 import { normalizeExecutionPolicy } from '../execution-policy.js';
 import { resolveSessionReasoningEffort } from '../providers/harness-policy.js';
@@ -713,8 +710,7 @@ export class ChatOrchestrator {
     let histBudget = { modelId: histModelId } as ReturnType<typeof buildSessionHistoryBudgetOpts>;
     const systemPrompt = await appendBrandManualIfNeeded(
       this.cqrRoot,
-      message,
-      skillMode ? resolveSkillSystemPrompt(skillMode, this.cqrRoot, message) ?? undefined : undefined,
+      skillMode ? resolveSkillSystemPrompt(skillMode, this.cqrRoot) ?? undefined : undefined,
     );
     const attachmentCtx = await buildAttachmentContext(
       attachmentContextIds,
@@ -729,7 +725,6 @@ export class ChatOrchestrator {
       sessionId,
       { cqrRoot: this.cqrRoot },
     );
-    rememberMessagePins(this.cqrRoot, sessionId, message);
     histBudget = buildSessionHistoryBudgetOpts({
       cqrRoot: this.cqrRoot,
       sessionId,
@@ -1554,7 +1549,6 @@ export class ChatOrchestrator {
       ? resolveSessionReasoningEffort(requestedExecutionPolicy.reasoning, process.env, {
           providerId: generalProviderId,
           modelId: generalModelId,
-          userMessage: message,
         })
       : null;
     sseEvent(res, {
@@ -1583,8 +1577,7 @@ export class ChatOrchestrator {
     let histBudget = { modelId: histModelId } as ReturnType<typeof buildSessionHistoryBudgetOpts>;
     const systemPrompt = await appendBrandManualIfNeeded(
       this.cqrRoot,
-      message,
-      skillMode ? resolveSkillSystemPrompt(skillMode, this.cqrRoot, message) ?? undefined : undefined,
+      skillMode ? resolveSkillSystemPrompt(skillMode, this.cqrRoot) ?? undefined : undefined,
     );
     const attachmentCtx = await buildAttachmentContext(
       attachmentContextIds,
@@ -1599,7 +1592,6 @@ export class ChatOrchestrator {
       sessionId,
       { cqrRoot: this.cqrRoot },
     );
-    rememberMessagePins(this.cqrRoot, sessionId, message);
     histBudget = buildSessionHistoryBudgetOpts({
       cqrRoot: this.cqrRoot,
       sessionId,
