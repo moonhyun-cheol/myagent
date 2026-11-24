@@ -7,16 +7,18 @@
  *   DPAPI-encrypted copy stored (ssh-secret-store); the plain value is never written to disk.
  * - `ssh2` is loaded on first use, so a PC whose node_modules predates this feature still
  *   starts the core and gets SSH_RUNTIME_MISSING instead of a crash.
+ * - Managed connections (signed Organization Feature) arrive with a pinned fingerprint, so
+ *   they need no 「이 지문 신뢰」; a different host key is refused like any trusted server.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import type { Client, ClientChannel } from 'ssh2';
+import type { Client, ClientChannel, ConnectConfig } from 'ssh2';
 import { SECRET_MATERIAL_RE } from '../agent/agent-hooks.js';
 import {
   describeSshTarget,
   findSshServer,
-  loadSshServers,
+  listSshProfiles,
   trustSshServer,
   type SshServerProfile,
   type SshShell,
@@ -39,7 +41,7 @@ export class SshError extends Error {
 }
 
 export const SSH_DEFAULT_TIMEOUT_MS = 30_000;
-export const SSH_MAX_TIMEOUT_MS = 120_000;
+export const SSH_MAX_TIMEOUT_MS = 600_000;
 export const SSH_MAX_OUTPUT_BYTES = 64 * 1024;
 const CONNECT_TIMEOUT_MS = 15_000;
 
@@ -61,6 +63,11 @@ export interface SshExecRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void;
+  /**
+   * Internal callers only (fixed dataset export): keep up to this many output bytes from the
+   * start instead of the 16KB head + 48KB tail window; more output sets `truncated`.
+   */
+  captureLimitBytes?: number;
 }
 
 /** In-process copy. Cleared on restart, key-file change, or server removal. */
@@ -129,8 +136,8 @@ export interface SshOutputDecoder {
  * posix servers send UTF-8. Windows servers (cmd / powershell) are read as euc-kr (CP949,
  * Korean Windows). Falls back to UTF-8 when this Node build has no euc-kr table.
  */
-export function createSshOutputDecoder(shell: SshShell = 'posix'): SshOutputDecoder {
-  if (shell === 'cmd' || shell === 'powershell') {
+export function createSshOutputDecoder(shell: SshShell = 'posix', encoding?: SshServerProfile['encoding']): SshOutputDecoder {
+  if (encoding === 'cp949' || (!encoding && shell !== 'posix')) {
     try {
       const decoder = new TextDecoder('euc-kr');
       return {
@@ -150,6 +157,9 @@ export function clampSshTimeout(timeoutMs: unknown): number {
 }
 
 function readKeyFile(server: SshServerProfile): Buffer {
+  if (!server.keyPath) {
+    throw new SshError('SSH_KEY_NOT_FOUND', `No key file is selected for ${server.label}.`);
+  }
   if (!existsSync(server.keyPath)) {
     throw new SshError('SSH_KEY_NOT_FOUND', `Key file not found: ${server.keyPath}`);
   }
@@ -174,21 +184,53 @@ function looksEncrypted(problem: string): boolean {
  * Passphrase for this key: the in-process copy, else the remembered one (loaded once).
  * A remembered passphrase that no longer opens the key is deleted from disk.
  */
-function usablePassphrase(cqrRoot: string, lib: Ssh2Module, server: SshServerProfile, key: Buffer): string | undefined {
+const pendingRecall = new Map<string, Promise<string | undefined>>();
+const mutations = new Map<string, symbol>();
+interface Connection { client: Client; target: string; idle?: NodeJS.Timeout }
+// Dedicated bastion transports, including probes and handshakes not yet in the idle pool.
+const tunnels = new Map<Client, [string, string]>();
+const connections = new Map<string, Connection>();
+function closeConnection(id: string) {
+  const entry = connections.get(id);
+  if (!entry) return;
+  connections.delete(id);
+  clearTimeout(entry.idle);
+  entry.client.destroy();
+}
+export function closeSshConnections() {
+  for (const id of connections.keys()) closeConnection(id);
+}
+function invalidate(id: string) {
+  for (const [client, [via, target]] of tunnels) {
+    if (id === via || id === target) { closeConnection(target); client.destroy(); }
+  }
+  closeConnection(id);
+  pendingRecall.delete(id);
+  mutations.set(id, Symbol());
+}
+async function usablePassphrase(cqrRoot: string, lib: Ssh2Module, server: SshServerProfile, key?: Buffer): Promise<string | undefined> {
   const held = passphrases.get(server.id);
   if (held) return held;
   if (recallFailed.has(server.id) || !hasRememberedPassphrase(cqrRoot, server.id)) return undefined;
-  const recalled = recallPassphrase(cqrRoot, server.id);
-  if (recalled === null) {
-    recallFailed.add(server.id);
-    return undefined;
-  }
-  if (keyParseProblem(lib, key, recalled)) {
-    try { forgetPassphrase(cqrRoot, server.id); } catch { /* stays stored; rejected again next start */ }
-    return undefined;
-  }
-  passphrases.set(server.id, recalled);
-  return recalled;
+  const pending = pendingRecall.get(server.id);
+  if (pending) return pending;
+  const generation = mutations.get(server.id);
+  const work = (async () => {
+    const recalled = await recallPassphrase(cqrRoot, server.id);
+    if (mutations.get(server.id) !== generation) return undefined;
+    if (recalled === null) {
+      recallFailed.add(server.id);
+      return undefined;
+    }
+    if (key && keyParseProblem(lib, key, recalled)) {
+      try { forgetPassphrase(cqrRoot, server.id); } catch { /* stays stored; rejected again next start */ }
+      return undefined;
+    }
+    passphrases.set(server.id, recalled);
+    return recalled;
+  })();
+  pendingRecall.set(server.id, work);
+  try { return await work; } finally { if (pendingRecall.get(server.id) === work) pendingRecall.delete(server.id); }
 }
 
 async function keyStateOf(cqrRoot: string, server: SshServerProfile): Promise<SshKeyState> {
@@ -198,15 +240,28 @@ async function keyStateOf(cqrRoot: string, server: SshServerProfile): Promise<Ss
   } catch {
     return 'unknown';
   }
+  if (server.auth === 'password') return await usablePassphrase(cqrRoot, lib, server) ? 'ready' : 'locked';
   let key: Buffer;
   try {
     key = readKeyFile(server);
   } catch {
     return 'missing';
   }
-  const problem = keyParseProblem(lib, key, usablePassphrase(cqrRoot, lib, server, key));
+  const problem = keyParseProblem(lib, key, await usablePassphrase(cqrRoot, lib, server, key));
   if (!problem) return 'ready';
   return looksEncrypted(problem) ? 'locked' : 'invalid';
+}
+
+/** Password auth, or a key file that does not open without a passphrase. */
+async function secretRequired(server: SshServerProfile): Promise<boolean> {
+  if (server.auth === 'password') return true;
+  try {
+    const lib = await loadSsh2();
+    const problem = keyParseProblem(lib, readKeyFile(server));
+    return Boolean(problem && looksEncrypted(problem));
+  } catch {
+    return false;
+  }
 }
 
 export interface SshServerView extends SshServerProfile {
@@ -214,19 +269,25 @@ export interface SshServerView extends SshServerProfile {
   keyState: SshKeyState;
   /** An encrypted copy of the key passphrase is stored on this PC. */
   remembered: boolean;
+  rememberState: 'none' | 'stored' | 'unreadable';
+  /** A password or key passphrase is needed to unlock (false for a key without passphrase). */
+  needsSecret: boolean;
 }
 
 /** Settings view: every stored field plus trust and key state. Never a secret. */
 export async function listSshServerViews(cqrRoot: string): Promise<SshServerView[]> {
-  const { servers } = loadSshServers(cqrRoot);
+  const servers = listSshProfiles(cqrRoot);
   return Promise.all(servers.map(async (server) => {
     // Key state first: it drops a remembered passphrase that no longer opens the key.
     const keyState = await keyStateOf(cqrRoot, server);
+    const remembered = hasRememberedPassphrase(cqrRoot, server.id);
     return {
       ...server,
       trusted: Boolean(server.hostKeySha256),
       keyState,
-      remembered: hasRememberedPassphrase(cqrRoot, server.id),
+      remembered,
+      rememberState: !remembered ? 'none' : recallFailed.has(server.id) ? 'unreadable' : 'stored',
+      needsSecret: await secretRequired(server),
     };
   }));
 }
@@ -238,25 +299,33 @@ export async function listSshServerSummaries(cqrRoot: string): Promise<Array<{
   target: string;
   defaultCwd?: string;
   shell: SshShell;
+  auth: 'key' | 'password';
+  encoding: 'utf8' | 'cp949';
   trusted: boolean;
   unlocked: boolean;
   keyState: SshKeyState;
+  managed?: boolean;
 }>> {
   const views = await listSshServerViews(cqrRoot);
   return views.map((server) => ({
     id: server.id,
     label: server.label,
-    target: `${server.username}@${server.host}:${server.port}`,
+    target: `${server.username || '?'}@${server.host}:${server.port}`,
     ...(server.defaultCwd ? { defaultCwd: server.defaultCwd } : {}),
+    auth: server.auth ?? 'key',
     shell: server.shell ?? 'posix',
+    encoding: server.encoding ?? (!server.shell || server.shell === 'posix' ? 'utf8' : 'cp949'),
     trusted: server.trusted,
     unlocked: server.keyState === 'ready',
     keyState: server.keyState,
+    ...(server.managed ? { managed: true } : {}),
   }));
 }
 
 /** Key file changed or server removed: drop the in-process passphrase and the remembered copy. */
 export function lockSshKey(cqrRoot: string, serverId: string): void {
+  lastProbed.delete(serverId);
+  invalidate(serverId);
   passphrases.delete(serverId);
   recallFailed.delete(serverId);
   forgetPassphrase(cqrRoot, serverId);
@@ -265,12 +334,20 @@ export function lockSshKey(cqrRoot: string, serverId: string): void {
 /** 「기억 지우기」: delete only the remembered copy. The key stays usable until restart. */
 export function forgetSshKey(cqrRoot: string, serverId: string): void {
   requireServer(cqrRoot, serverId);
+  invalidate(serverId);
   recallFailed.delete(serverId);
   forgetPassphrase(cqrRoot, serverId);
 }
 
+export async function retrySshRecall(cqrRoot: string, serverId: string) {
+  const server = requireServer(cqrRoot, serverId);
+  recallFailed.delete(serverId);
+  await keyStateOf(cqrRoot, server);
+}
+
 /** Drops in-process passphrases only, as an app restart does. Used by verify scripts. */
 export function clearSshPassphraseMemory(): void {
+  closeSshConnections();
   passphrases.clear();
   recallFailed.clear();
 }
@@ -282,18 +359,30 @@ export function clearSshPassphraseMemory(): void {
 export async function unlockSshKey(cqrRoot: string, serverId: string, passphrase: string, remember = false): Promise<void> {
   const server = findSshServer(cqrRoot, serverId);
   if (!server) throw new SshError('SSH_SERVER_NOT_FOUND', `Unknown server: ${serverId}`);
+  invalidate(serverId);
+  const generation = mutations.get(serverId);
+  const current = () => mutations.get(serverId) === generation;
   const lib = await loadSsh2();
-  const key = readKeyFile(server);
-  const problem = keyParseProblem(lib, key, passphrase || undefined);
-  if (problem) {
-    throw new SshError(
-      looksEncrypted(problem) || passphrase ? 'SSH_KEY_PASSPHRASE_WRONG' : 'SSH_KEY_INVALID',
-      passphrase ? 'The passphrase does not open this key file.' : 'This key file needs a passphrase.',
-    );
+  if (!current()) return;
+  if (server.auth === 'password') {
+    if (!passphrase) throw new SshError('SSH_AUTH_FAILED', '비밀번호를 입력하세요.');
+    const client = await openAuthenticated(cqrRoot, lib, server, undefined, passphrase);
+    if (client === 'cancelled') return;
+    client.end();
+    if (!current()) return;
+  } else {
+    const key = readKeyFile(server);
+    const problem = keyParseProblem(lib, key, passphrase || undefined);
+    if (problem) {
+      throw new SshError(
+        looksEncrypted(problem) || passphrase ? 'SSH_KEY_PASSPHRASE_WRONG' : 'SSH_KEY_INVALID',
+        passphrase ? 'The passphrase does not open this key file.' : 'This key file needs a passphrase.',
+      );
+    }
   }
   if (passphrase) {
     passphrases.set(serverId, passphrase);
-    if (remember && rememberPassphrase(cqrRoot, serverId, passphrase)) recallFailed.delete(serverId);
+    if (remember && await rememberPassphrase(cqrRoot, serverId, passphrase, current)) recallFailed.delete(serverId);
   } else {
     passphrases.delete(serverId);
     forgetPassphrase(cqrRoot, serverId);
@@ -317,6 +406,7 @@ export async function probeSshFingerprint(
   const server = requireServer(cqrRoot, serverId);
   const lib = await loadSsh2();
   const client: Client = new lib.Client();
+  const tunnel = await openTunnel(cqrRoot, lib, server);
   const fingerprint = await new Promise<string>((resolve, reject) => {
     let seen = '';
     let settled = false;
@@ -337,7 +427,9 @@ export async function probeSshFingerprint(
       client.connect({
         host: server.host,
         port: server.port,
-        username: server.username,
+        // The verifier aborts during key exchange, before any user name is sent.
+        username: server.username || 'probe',
+        sock: tunnel?.sock,
         readyTimeout: CONNECT_TIMEOUT_MS,
         hostVerifier: (key: Buffer) => {
           seen = sshFingerprint(key);
@@ -347,7 +439,7 @@ export async function probeSshFingerprint(
     } catch (error) {
       finish(() => reject(new SshError('SSH_CONNECT_FAILED', error instanceof Error ? error.message : String(error))));
     }
-  });
+  }).finally(() => tunnel?.via.destroy());
   if (!fingerprint) throw new SshError('SSH_CONNECT_FAILED', 'host key was not received');
   lastProbed.set(server.id, fingerprint);
   return {
@@ -368,8 +460,7 @@ export function trustProbedSshFingerprint(cqrRoot: string, serverId: string, fin
 function connectTrusted(
   lib: Ssh2Module,
   server: SshServerProfile,
-  privateKey: Buffer,
-  passphrase: string | undefined,
+  config: ConnectConfig,
   signal: AbortSignal | undefined,
 ): Promise<Client | 'cancelled'> {
   const client: Client = new lib.Client();
@@ -411,8 +502,7 @@ function connectTrusted(
         host: server.host,
         port: server.port,
         username: server.username,
-        privateKey,
-        ...(passphrase ? { passphrase } : {}),
+        ...config,
         readyTimeout: CONNECT_TIMEOUT_MS,
         hostVerifier: (key: Buffer) => {
           seen = sshFingerprint(key);
@@ -423,6 +513,65 @@ function connectTrusted(
       fail(new SshError('SSH_CONNECT_FAILED', error instanceof Error ? error.message : String(error)));
     }
   });
+}
+
+async function credentials(root: string, lib: Ssh2Module, server: SshServerProfile, password?: string): Promise<ConnectConfig> {
+  if (!server.hostKeySha256) throw new SshError('SSH_HOST_NOT_TRUSTED', `${server.label}: 서버 지문을 먼저 신뢰하세요.`);
+  if (!server.username) throw new SshError('SSH_ACCOUNT_REQUIRED', `${server.label}: 설정에서 계정을 먼저 입력하세요.`);
+  if (server.auth === 'password') {
+    password ??= await usablePassphrase(root, lib, server);
+    if (!password) throw new SshError('SSH_KEY_LOCKED', '설정에서 비밀번호로 잠금을 해제하세요.');
+    return { password, authHandler: ['password'] };
+  }
+  const privateKey = readKeyFile(server);
+  const passphrase = await usablePassphrase(root, lib, server, privateKey);
+  const problem = keyParseProblem(lib, privateKey, passphrase);
+  if (problem) throw looksEncrypted(problem)
+    ? new SshError('SSH_KEY_LOCKED', `The key for ${server.label} is locked.`)
+    : new SshError('SSH_KEY_INVALID', `The key file for ${server.label} cannot be used.`);
+  return { privateKey, passphrase };
+}
+
+async function openTunnel(root: string, lib: Ssh2Module, server: SshServerProfile, signal?: AbortSignal) {
+  if (!server.jumpServerId) return;
+  const jump = requireServer(root, server.jumpServerId);
+  if (jump.jumpServerId) throw new SshError('SSH_SERVER_INVALID', '경유 서버는 한 단계만 사용할 수 있습니다.');
+  const generation = mutations.get(jump.id);
+  const via = await connectTrusted(lib, jump, await credentials(root, lib, jump), signal);
+  if (via === 'cancelled') throw new SshError('SSH_CANCELLED', '연결이 취소됐습니다.');
+  if (generation !== mutations.get(jump.id)) { via.destroy(); throw new SshError('SSH_KEY_LOCKED', '경유 서버 설정이 변경됐습니다.'); }
+  tunnels.set(via, [jump.id, server.id]);
+  via.once('close', () => tunnels.delete(via));
+  const abort = () => via.destroy();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, CONNECT_TIMEOUT_MS);
+  try {
+    const sock = await new Promise<ClientChannel>((resolve, reject) => {
+      const closed = () => reject(new SshError('SSH_CONNECT_FAILED', '경유 서버 연결이 종료됐습니다.'));
+      via.once('close', closed);
+      via.forwardOut('127.0.0.1', 0, server.host, server.port, (err, channel) => {
+        via.off('close', closed);
+        if (err) reject(new SshError('SSH_CONNECT_FAILED', '경유 서버에서 목적지로 연결하지 못했습니다.')); else resolve(channel);
+      });
+      if (signal?.aborted) abort();
+    });
+    return { via, sock };
+  } catch (err) { via.destroy(); throw err; }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+
+async function openAuthenticated(root: string, lib: Ssh2Module, server: SshServerProfile, signal?: AbortSignal, password?: string) {
+  const config = await credentials(root, lib, server, password);
+  const tunnel = await openTunnel(root, lib, server, signal).catch(err => { if (!signal?.aborted) throw err; });
+  if (signal?.aborted) { tunnel?.via.destroy(); return 'cancelled' as const; }
+  try {
+    const client = await connectTrusted(lib, server, { ...config, sock: tunnel?.sock }, signal);
+    if (tunnel) {
+      if (client === 'cancelled') tunnel.via.destroy();
+      else client.once('close', () => tunnel.via.destroy());
+    }
+    return client;
+  } catch (err) { tunnel?.via.destroy(); throw err; }
 }
 
 /** Run exactly one command on a trusted server. Approval is the caller's (step loop) duty. */
@@ -452,22 +601,39 @@ export async function execSshCommand(cqrRoot: string, req: SshExecRequest): Prom
   busyServers.add(server.id);
   try {
     const lib = await loadSsh2();
-    const privateKey = readKeyFile(server);
-    const passphrase = usablePassphrase(cqrRoot, lib, server, privateKey);
-    const problem = keyParseProblem(lib, privateKey, passphrase);
-    if (problem) {
-      throw looksEncrypted(problem)
-        ? new SshError('SSH_KEY_LOCKED', `The key for ${server.label} is locked. The user must use 「키 잠금 해제」 in Settings > SSH 서버.`)
-        : new SshError('SSH_KEY_INVALID', `The key file for ${server.label} cannot be used.`);
+    const jump = server.jumpServerId ? requireServer(cqrRoot, server.jumpServerId) : null;
+    const target = JSON.stringify([cqrRoot, server.host, server.port, server.username, server.keyPath, server.auth, server.hostKeySha256, jump]);
+    let entry = connections.get(server.id);
+    if (entry?.target !== target) { closeConnection(server.id); entry = undefined; }
+    if (!entry) {
+      const generation = mutations.get(server.id);
+      const client = await openAuthenticated(cqrRoot, lib, server, req.signal);
+      if (client === 'cancelled') return empty('cancelled');
+      if (generation !== mutations.get(server.id)) { client.destroy(); return empty('disconnected'); }
+      entry = { client, target };
+      connections.set(server.id, entry);
+      const discard = () => { if (connections.get(server.id)?.client === client) closeConnection(server.id); };
+      client.once('close', discard).once('error', discard).once('end', discard);
     }
-    const client = await connectTrusted(lib, server, privateKey, passphrase, req.signal);
-    if (client === 'cancelled') return empty('cancelled');
-
+    clearTimeout(entry.idle);
+    const connection = entry;
+    const { client } = entry;
     return await new Promise<SshExecResult>((resolve) => {
-      const decoders = { stdout: createSshOutputDecoder(shell), stderr: createSshOutputDecoder(shell) };
-      const text = { stdout: '', stderr: '' };
-      let captured = 0;
-      let truncated = false;
+      type Piece = { stream: 'stdout' | 'stderr'; data: Buffer };
+      const head: Piece[] = [], tail: Piece[] = [];
+      let headBytes = 0, tailBytes = 0, truncated = false;
+      const capture = Number.isSafeInteger(req.captureLimitBytes) && (req.captureLimitBytes ?? 0) > 0 ? req.captureLimitBytes! : 0;
+      const headLimit = capture || 16384;
+      const tailLimit = capture ? 0 : 49152;
+      const render = (stream: Piece['stream']) => {
+        const decoder = () => createSshOutputDecoder(shell, server.encoding);
+        const decode = (parts: Piece[]) => { const d = decoder(); return parts.filter(p => p.stream === stream).map(p => d.write(p.data)).join('') + d.end(); };
+        if (!truncated) return redactSshOutput(decode([...head, ...tail]));
+        const first = decode(head), last = decode(tail);
+        return first || last ? redactSshOutput(first + '\n[… 생략 …]\n' + last) : '';
+      };
+      const live = { stdout: createSshOutputDecoder(shell, server.encoding), stderr: createSshOutputDecoder(shell, server.encoding) };
+      let displayed = 0;
       let exitCode: number | null = null;
       let channel: ClientChannel | null = null;
       let settled = false;
@@ -477,12 +643,16 @@ export async function execSshCommand(cqrRoot: string, req: SshExecRequest): Prom
         settled = true;
         clearTimeout(timer);
         req.signal?.removeEventListener('abort', onAbort);
-        try { client.end(); } catch { /* already closed */ }
+        client.off('error', disconnected).off('close', disconnected).off('end', disconnected);
+        if (connections.get(server.id) === connection) {
+          if (state === 'ok') connection.idle = setTimeout(() => closeConnection(server.id), 60_000).unref();
+          else closeConnection(server.id);
+        }
         resolve({
           state,
           exitCode: state === 'ok' ? exitCode : null,
-          stdout: redactSshOutput(text.stdout + decoders.stdout.end()),
-          stderr: redactSshOutput(text.stderr + decoders.stderr.end()),
+          stdout: render('stdout'),
+          stderr: render('stderr'),
           truncated,
           durationMs: Date.now() - started,
         });
@@ -500,23 +670,26 @@ export async function execSshCommand(cqrRoot: string, req: SshExecRequest): Prom
 
       const take = (stream: 'stdout' | 'stderr', data: Buffer) => {
         if (settled) return;
-        const room = SSH_MAX_OUTPUT_BYTES - captured;
-        if (room <= 0) {
-          truncated = true;
-          return;
+        const n = Math.min(data.length, headLimit - headBytes);
+        if (n) { head.push({ stream, data: Buffer.from(data.subarray(0,n)) }); headBytes += n; }
+        if (n < data.length) {
+          tail.push({ stream, data: Buffer.from(data.subarray(n)) }); tailBytes += data.length - n;
+          while (tailBytes > tailLimit) {
+            truncated = true;
+            const first = tail[0]!, drop = Math.min(first.data.length, tailBytes - tailLimit);
+            if (drop === first.data.length) tail.shift(); else first.data = Buffer.from(first.data.subarray(drop));
+            tailBytes -= drop;
+          }
         }
-        const slice = data.length > room ? data.subarray(0, room) : data;
-        if (slice.length < data.length) truncated = true;
-        captured += slice.length;
-        const chunk = decoders[stream].write(slice);
-        text[stream] += chunk;
-        if (chunk) {
-          try { req.onOutput?.(stream, redactSshOutput(chunk)); } catch { /* display observer only */ }
+        const count = Math.min(data.length, SSH_MAX_OUTPUT_BYTES - displayed);
+        if (count && req.onOutput) {
+          displayed += count;
+          const chunk = live[stream].write(data.subarray(0, count));
+          try { if (chunk) req.onOutput(stream, redactSshOutput(chunk)); } catch { /* display only */ }
         }
       };
-
-      client.on('error', () => settle('disconnected'));
-      client.on('close', () => settle('disconnected'));
+      const disconnected = () => settle('disconnected');
+      client.once('error', disconnected).once('close', disconnected).once('end', disconnected);
       if (req.signal?.aborted) return kill('cancelled');
       client.exec(remoteCommand, (error, stream) => {
         if (error) return settle('disconnected');
@@ -530,7 +703,8 @@ export async function execSshCommand(cqrRoot: string, req: SshExecRequest): Prom
         stream.on('exit', (code: number | null) => {
           exitCode = typeof code === 'number' ? code : null;
         });
-        stream.on('close', () => settle('ok'));
+        stream.on('error', disconnected);
+        stream.on('close', () => settle(exitCode === null ? 'disconnected' : 'ok'));
       });
     });
   } finally {

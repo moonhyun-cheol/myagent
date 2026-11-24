@@ -8,24 +8,28 @@
  * key-file change), model-facing summaries (shell + keyState, no key path).
  */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import ssh2 from 'ssh2';
 import { readFileSync } from 'node:fs';
 import { createToolActivity } from '../core/dist/agent/tool-activity.js';
-import { saveSshServers, trustSshServer, loadSshServers, sshServersPath } from '../core/dist/ssh/ssh-profile-store.js';
+import { describeSshTarget, findSshServer, saveSshServers, trustSshServer, loadSshServers, sshServersPath } from '../core/dist/ssh/ssh-profile-store.js';
 import { sshKeySecretsPath } from '../core/dist/ssh/ssh-secret-store.js';
 import {
   buildRemoteCommand,
   clearSshPassphraseMemory,
+  closeSshConnections,
+  clampSshTimeout,
   createSshOutputDecoder,
   execSshCommand,
   forgetSshKey,
   listSshServerSummaries,
   listSshServerViews,
   lockSshKey,
+  retrySshRecall,
   probeSshFingerprint,
   trustProbedSshFingerprint,
   unlockSshKey,
@@ -33,20 +37,23 @@ import {
 
 const { Server, utils } = ssh2;
 const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-sshsvc-'));
-const hostKey = utils.generateKeyPairSync('ed25519');
+const hostKey = () => generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } }).privateKey;
+const finalHostKey = hostKey();
 const userKey = utils.generateKeyPairSync('ed25519', { passphrase: 'correct horse', cipher: 'aes256-ctr' });
 const userPublic = utils.parseKey(userKey.public);
 const keyPath = path.join(root, 'id_test');
 writeFileSync(keyPath, userKey.private, 'utf8');
 
-let authAttempts = 0;
+let authAttempts = 0, accepts = 0;
 const commands = [];
-const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
+const server = new Server({ hostKeys: [finalHostKey] }, (client) => {
+  accepts++;
   client.on('error', () => {});
   client.on('authentication', (ctx) => {
     authAttempts += 1;
     if (ctx.method === 'publickey' && ctx.key.data.equals(userPublic.getPublicSSH())) return ctx.accept();
-    return ctx.reject(['publickey']);
+    if (ctx.method === 'password' && ctx.username === 'pw-user' && ctx.password === 'verified fixture') return ctx.accept();
+    return ctx.reject(['publickey', 'password']);
   });
   client.on('ready', () => {
     client.on('session', (accept) => {
@@ -55,7 +62,9 @@ const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
         commands.push(info.command);
         if (info.command.includes('hang')) return; // never exits: timeout / cancel cases
         if (info.command.includes('flood')) {
+          stream.write('HEAD');
           stream.write(Buffer.alloc(200 * 1024, 0x61));
+          stream.write('TAIL');
         } else if (info.command.includes('korean')) {
           // "한글\n" in euc-kr (CP949), as a Korean Windows console sends it.
           stream.write(Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x0a]));
@@ -87,7 +96,7 @@ try {
   assert.equal(authAttempts, 0);
 
   // 2. Probe returns the real fingerprint and never authenticates or trusts.
-  const expected = `SHA256:${createHash('sha256').update(utils.parseKey(hostKey.public).getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
+  const expected = `SHA256:${createHash('sha256').update(utils.parseKey(finalHostKey).getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
   const probe = await probeSshFingerprint(root, 'dev');
   assert.deepEqual(probe, { fingerprint: expected, trusted: false, changed: false });
   assert.equal(authAttempts, 0, 'probe sends no credentials');
@@ -100,7 +109,7 @@ try {
 
   // 4. Locked key -> unlock in memory.
   assert.deepEqual((await listSshServerSummaries(root))[0], {
-    id: 'dev', label: '개발 서버', target: `deploy@127.0.0.1:${port}`, defaultCwd: '/srv/app', shell: 'posix', trusted: true, unlocked: false, keyState: 'locked',
+    id: 'dev', label: '개발 서버', target: `deploy@127.0.0.1:${port}`, defaultCwd: '/srv/app', shell: 'posix', encoding: 'utf8', auth: 'key', trusted: true, unlocked: false, keyState: 'locked',
   });
   await fail(execSshCommand(root, { serverId: 'dev', command: 'id' }), 'SSH_KEY_LOCKED');
   await fail(unlockSshKey(root, 'dev', 'wrong'), 'SSH_KEY_PASSPHRASE_WRONG');
@@ -117,22 +126,39 @@ try {
   assert.equal(ok.stderr, 'warn\n');
   assert.equal(ok.truncated, false);
   assert.ok(chunks.includes("stdout:ran:cd -- '/srv/app' && df -h\n"));
+  const connected = accepts;
   const custom = await execSshCommand(root, { serverId: 'dev', command: 'ls', cwd: "/tmp/it's" });
   assert.equal(custom.stdout, "ran:cd -- '/tmp/it'\\''s' && ls\n");
 
+  assert.equal(accepts, connected, 'second exec reuses authenticated transport');
+  // Accelerate only the actual 60-second idle timer.
+  const realTimer = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => realTimer(fn, ms === 60000 ? 5 : ms, ...args);
+  try { await execSshCommand(root, {serverId:'dev',command:'idle'}); } finally { globalThis.setTimeout = realTimer; }
+  await new Promise(r => setTimeout(r, 50));
+  await execSshCommand(root, {serverId:'dev',command:'again'});
+  assert.equal(accepts, connected + 1, 'expired idle connection replaced');
+  lockSshKey(root, 'dev');
+  await unlockSshKey(root, 'dev', 'correct horse');
+  assert.equal(clampSshTimeout(999999), 600000);
   // 6. Output cap.
   const flood = await execSshCommand(root, { serverId: 'dev', command: 'flood' });
   assert.equal(flood.truncated, true);
-  assert.equal(flood.stdout.length, 64 * 1024);
+  assert.equal(accepts, connected + 2, 'lock discards the connection');
+  assert.match(flood.stdout, /^HEADa{16380}\n\[… 생략 …\]\na{49148}TAIL$/);
 
   // 7. Timeout and cancel end the call; the server slot is free again afterwards.
   const slow = await execSshCommand(root, { serverId: 'dev', command: 'hang', timeoutMs: 1000 });
   assert.equal(slow.state, 'timeout');
   assert.equal(slow.exitCode, null);
+  const afterTimeout = accepts;
+  assert.equal((await execSshCommand(root, {serverId:'dev',command:'after-timeout'})).state, 'ok');
+  assert.equal(accepts, afterTimeout + 1, 'timeout drops the authenticated transport');
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 300);
   const cancelled = await execSshCommand(root, { serverId: 'dev', command: 'hang', signal: controller.signal });
   assert.equal(cancelled.state, 'cancelled');
+  assert.equal(accepts, afterTimeout + 1);
   const [first, second] = await Promise.allSettled([
     execSshCommand(root, { serverId: 'dev', command: 'hang', timeoutMs: 1000 }),
     execSshCommand(root, { serverId: 'dev', command: 'id' }),
@@ -145,7 +171,7 @@ try {
   assert.equal(summary.shell, 'posix');
   assert.equal(summary.keyState, 'ready');
   assert.equal(summary.unlocked, true);
-  assert.deepEqual(Object.keys(summary).sort(), ['defaultCwd', 'id', 'keyState', 'label', 'shell', 'target', 'trusted', 'unlocked']);
+  assert.deepEqual(Object.keys(summary).sort(), ['auth', 'defaultCwd', 'encoding', 'id', 'keyState', 'label', 'shell', 'target', 'trusted', 'unlocked']);
   assert.doesNotMatch(JSON.stringify(summary), /id_test|SHA256:|correct horse/, 'no key path, fingerprint or passphrase in the summary');
 
   // 7c. Remembered passphrase (Windows DPAPI). Skipped where DPAPI does not exist.
@@ -166,6 +192,21 @@ try {
     assert.ok(!readFileSync(secretsFile).includes(Buffer.from('correct horse', 'utf16le')), 'no UTF-16 plain passphrase either');
     assert.doesNotMatch(readFileSync(sshServersPath(root), 'utf8'), /passphrase|password|secret|dpapi|remember|correct horse/i, 'ssh-servers.json gains no secret field');
 
+    clearSshPassphraseMemory();
+    const corrupt = JSON.parse(storedText);
+    corrupt.secrets.dev.dpapi = 'AAAA';
+    writeFileSync(secretsFile, JSON.stringify(corrupt));
+    let ticked = false;
+    const reading = view();
+    setTimeout(() => { ticked = true; }, 0);
+    assert.equal((await reading).rememberState, 'unreadable');
+    assert.equal(ticked, true, 'DPAPI recall leaves event loop responsive');
+    writeFileSync(secretsFile, storedText);
+    await retrySshRecall(root, 'dev');
+    assert.equal((await view()).keyState, 'ready');
+    lockSshKey(root, 'dev');
+    await fail(execSshCommand(root, { serverId: 'dev', command: 'id' }), 'SSH_KEY_LOCKED');
+    await unlockSshKey(root, 'dev', 'correct horse', true);
     // Restart: memory is empty, the stored copy opens the key without asking again.
     clearSshPassphraseMemory();
     assert.equal((await execSshCommand(root, { serverId: 'dev', command: 'id' })).state, 'ok', 'exec works after memory loss');
@@ -226,7 +267,8 @@ try {
     // Split inside a 2-byte character: stream mode must hold the first byte.
     assert.equal(decoder.write(eucKr.subarray(0, 1)) + decoder.write(eucKr.subarray(1)) + decoder.end(), '한글');
   }
-  const utf8 = createSshOutputDecoder('posix');
+  assert.equal(createSshOutputDecoder('posix', 'cp949').write(eucKr), '한글');
+  const utf8 = createSshOutputDecoder('cmd', 'utf8');
   assert.equal(utf8.write(Buffer.from('한글', 'utf8')) + utf8.end(), '한글');
 
   const baseServer = { id: 'dev', label: '개발 서버', host: '127.0.0.1', port, username: 'deploy', keyPath, defaultCwd: '/srv/app' };
@@ -269,11 +311,63 @@ try {
   assert.equal(commands.length, sent);
   assert.equal((await probeSshFingerprint(root, 'dev')).changed, true);
 
+  const gateway = new Server({ hostKeys: [hostKey()] }, client => {
+    client.on('error', () => {});
+    client.on('authentication', ctx => ctx.method === 'publickey' && ctx.key.data.equals(userPublic.getPublicSSH()) ? ctx.accept() : ctx.reject(['publickey']));
+    client.on('tcpip', (accept, reject, info) => {
+      if (info.destIP !== 'inner.invalid' || info.destPort !== port) return reject();
+      const stream = accept();
+      const socket = net.connect(port, '127.0.0.1');
+      stream.on('error', () => socket.destroy()).on('close', () => socket.destroy());
+      socket.on('error', () => stream.destroy());
+      socket.pipe(stream).pipe(socket);
+    });
+  });
+  await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+  try {
+    const jump = { ...baseServer, id: 'jump', label: '중계', port: gateway.address().port };
+    const pw = { id: 'pw', username: 'pw-user', host: 'inner.invalid', port, auth: 'password', jumpServerId: jump.id };
+    for (const bad of [[pw], [jump, { ...pw, jumpServerId: 'pw' }], [{ ...jump, jumpServerId: 'pw' }, pw]]) {
+      assert.throws(() => saveSshServers(root, bad), err => err.code === 'SSH_SERVER_INVALID');
+    }
+    saveSshServers(root, [jump, pw]);
+    assert.match(describeSshTarget(findSshServer(root, 'pw')), / · 경유: 중계$/);
+    await fail(probeSshFingerprint(root, 'pw'), 'SSH_HOST_NOT_TRUSTED');
+    trustProbedSshFingerprint(root, 'jump', (await probeSshFingerprint(root, 'jump')).fingerprint);
+    await unlockSshKey(root, 'jump', 'correct horse');
+    assert.equal((await probeSshFingerprint(root, 'pw')).fingerprint, expected);
+    await fail(unlockSshKey(root, 'pw', 'verified fixture'), 'SSH_HOST_NOT_TRUSTED');
+    trustProbedSshFingerprint(root, 'pw', expected);
+    await fail(unlockSshKey(root, 'pw', 'bad fixture', true), 'SSH_AUTH_FAILED');
+    const pwView = async () => (await listSshServerViews(root)).find(s => s.id === 'pw');
+    assert.deepEqual([(await pwView()).keyState, (await pwView()).remembered], ['locked', false]);
+    await unlockSshKey(root, 'pw', 'verified fixture', true);
+    if (process.platform === 'win32') {
+      assert.equal((await pwView()).remembered, true);
+      assert.doesNotMatch(readFileSync(secretsFile, 'utf8'), /verified fixture|bad fixture/);
+      clearSshPassphraseMemory();
+      await unlockSshKey(root, 'jump', 'correct horse');
+    }
+    assert.equal((await execSshCommand(root, { serverId: 'pw', command: 'id' })).stdout, 'ran:id\n');
+    const sums = await listSshServerSummaries(root);
+    assert.equal(sums.find(s => s.id === 'pw').auth, 'password');
+    assert.doesNotMatch(JSON.stringify(sums), /keyPath|id_test|SHA256:|fixture|passphrase/i);
+    assert.doesNotMatch(readFileSync(sshServersPath(root), 'utf8'), /"(?:password|passphrase|privateKey|keyBody|dpapi)"\s*:|fixture/i);
+    trustSshServer(root, 'jump', expected); // final host's key is not the gateway's key
+    const count = authAttempts;
+    await fail(execSshCommand(root, { serverId: 'pw', command: 'id' }), 'SSH_HOST_KEY_CHANGED');
+    assert.equal(authAttempts, count);
+    console.log('PASS: password verified before storage, pinned jump and target, forwarded exec, redacted summaries and profiles');
+  } finally {
+    closeSshConnections();
+    await new Promise(resolve => gateway.close(resolve));
+  }
   console.log(rememberChecked
     ? 'PASS: remembered passphrase is DPAPI ciphertext only, survives memory loss, and is dropped on forget / key change / server removal'
     : 'SKIP: remembered-passphrase checks need Windows DPAPI');
   console.log('PASS: ssh-service refuses untrusted/changed hosts, probes without auth, keeps the passphrase in memory, runs one command with cwd quoting, timeout, cancel and 64KB cap, enters folders on cmd/powershell servers, reads euc-kr output, stores no secret with shell, and names the server in the activity log');
 } finally {
+  closeSshConnections();
   await new Promise((resolve) => server.close(resolve));
   rmSync(root, { recursive: true, force: true });
 }
