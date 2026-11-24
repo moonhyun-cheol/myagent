@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0"
 
 REM Shipped at the root of MYAgent-v*-install.zip only (publish copies this file).
@@ -8,8 +8,8 @@ if exist "%~dp0app\MYAgent.exe" goto :path_ok
 if exist "%~dp0MYAgent.exe" goto :path_ok
 echo.
 echo [MY Agent] This folder is source, not the install package.
-echo Download MYAgent-v*-install.zip from the v* GitHub release.
-echo Do not use "Source code (zip)" or a git clone — those have no MYAgent.exe.
+echo Download MYAgent-v*-install.zip from the Assets of the GitHub release.
+echo Do not use "Source code (zip)" or a git clone - they do not include MYAgent.exe.
 echo Developers: npm start   (or tools\commands\dev-run.bat)
 echo.
 pause
@@ -17,10 +17,11 @@ exit /b 1
 :path_ok
 
 REM Shared folders (Windows Sandbox \\tsclient, UNC, mapped network drives)
-REM break CMD batch CALL ("배치 파일이 아닙니다"). Mirror to local disk first.
+REM break CMD batch CALL ("... is not a batch file"). Mirror to local disk first.
 set "NEED_LOCAL="
-echo %~dp0| findstr /B /C:"\\" >nul && set "NEED_LOCAL=1"
-echo %~dp0| findstr /I /C:"\\tsclient\\" >nul && set "NEED_LOCAL=1"
+set "CQR_DP0=%~dp0"
+REM SET output is data, not a second expansion of CMD metacharacters in the path.
+set CQR_DP0| findstr /L /B /C:"CQR_DP0=\\" >nul && set "NEED_LOCAL=1"
 for /f "tokens=2 delims==" %%A in ('wmic logicaldisk where "DeviceID='%~d0'" get DriveType /value 2^>nul') do (
   if "%%A"=="4" set "NEED_LOCAL=1"
 )
@@ -38,9 +39,9 @@ if not defined INSTALL_COPY_ID set "INSTALL_COPY_ID=%RANDOM%-%RANDOM%-%RANDOM%"
 set "LOCAL_SRC=%LOCALAPPDATA%\MYAgent-install-src-%INSTALL_COPY_ID%"
 echo.
 echo [MY Agent] Shared/network path detected:
-echo   %~dp0
+echo   "%~dp0"
 echo Copying package to local disk (required for Sandbox / mapped shares)...
-echo   %LOCAL_SRC%
+echo   "%LOCAL_SRC%"
 echo.
 
 if exist "%LOCAL_SRC%" rd /s /q "%LOCAL_SRC%" 2>nul
@@ -59,13 +60,13 @@ goto :relaunch
 
 :copy_fail
 echo [MY Agent] ERROR: could not copy from shared path.
-echo Copy the zip to C:\Temp on this PC, extract, run install.bat from that local folder.
+echo Copy the ZIP to C:\Temp on this PC, extract it there, and run install.bat from that local folder.
 pause
 exit /b 1
 
 :relaunch
 if not exist "%LOCAL_SRC%\install.bat" (
-  echo [MY Agent] ERROR: local copy missing install.bat
+  echo [MY Agent] ERROR: install.bat is missing from the local copy.
   pause
   exit /b 1
 )
