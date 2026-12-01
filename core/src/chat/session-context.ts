@@ -157,6 +157,21 @@ export function resolveWorkspaceRootForMediaRequest(
   return defaultRoot?.trim() || null;
 }
 
+/**
+ * Markdown report formatting rules. Countable triggers only, so the model does not
+ * decide by taste: diagrams/callouts appear only when a listed condition holds.
+ * Rendering: ui/workspace MermaidBlock.tsx + markdownCallouts.ts.
+ */
+export const MARKDOWN_DOCUMENT_FORMAT_RULES = [
+  '### Markdown 문서 서식 규칙',
+  '적용 범위: 작업 폴더의 .md 파일을 새로 쓰거나 절반 이상 다시 쓸 때만 적용한다. 채팅 답변과 짧은 수정에는 사용자가 도표·서식을 요청한 경우에만 쓴다. 사용자 요청이 아래 조건보다 우선한다.',
+  '- `> [!SUMMARY]`: 문서에 `##` 제목이 3개 이상일 때만, 맨 위에 1개.',
+  '- `> [!FACT]`·`> [!INFERENCE] 추론 전제`·`> [!UNVERIFIED]`: 문서에 추론 또는 미확인 내용이 실제로 있을 때만 쓴다. 모두 확인된 사실이면 쓰지 않는다.',
+  '- `> [!WARNING]`: 되돌리기 어려운 작업, 데이터 손실, 보안 위험을 적을 때만.',
+  '- ```mermaid 도표: (a) 4개 이상 구성요소 사이의 호출·데이터 흐름·의존 관계, (b) 순서가 중요한 5단계 이상 절차나 상태 전이 중 하나를 설명할 때만 쓴다. 문서당 최대 2개, 노드 15개 이하. 노드 이름은 본문에 나온 실제 파일·함수·단계 이름만 쓴다.',
+  '- 단순 나열, 수치 비교, 요소 3개 이하는 도표 대신 표나 목록으로 쓴다.',
+].join('\n');
+
 function buildDocumentCollaborationContext(
   sessionStore: SessionStore,
   projectStore: ProjectStore,
@@ -168,6 +183,8 @@ function buildDocumentCollaborationContext(
     '## 문서협업',
     '문서협업의 본문 원본은 이 작업 폴더 안의 Markdown(.md, .markdown) 파일입니다.',
     '사용자가 문서협업으로 올리거나 게시해 달라고 하면 프로젝트 상대 경로에 Markdown 파일을 생성·수정하고 그 경로를 답변에 명시하세요. UI가 파일을 자동 발견합니다.',
+    '',
+    MARKDOWN_DOCUMENT_FORMAT_RULES,
   ].join('\n');
 }
 
