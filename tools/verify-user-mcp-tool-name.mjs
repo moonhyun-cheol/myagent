@@ -5,6 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { resolveUserMcpToolTarget } from '../core/dist/agent/user-mcp.js';
+import {
+  matchMcpServerId,
+  mcpServerIdFromTool,
+  networkApprovalNeed,
+  rememberUserMcpServerIds,
+} from '../core/dist/agent/untrusted-content.js';
+import { isBodyToolSuccess } from '../core/dist/agent/agent-tool-result.js';
 
 const rea = { id: 'rea', url: 'http://127.0.0.1:8765/mcp', enabled: true };
 const reaX = { id: 'rea_x', url: 'http://127.0.0.1:8766/mcp', enabled: true };
@@ -28,5 +35,20 @@ assert.equal(t?.server.id, 'rea');
 assert.equal(resolveUserMcpToolTarget([off], 'mcp_off_tool'), null);
 assert.equal(resolveUserMcpToolTarget([rea], 'mcp_other_tool'), null);
 assert.equal(resolveUserMcpToolTarget([rea], 'mcp_rea_'), null);
+
+// Envelope label / network grant key use the same registered-id boundary.
+assert.equal(matchMcpServerId('mcp_rea_binary_session', ['rea']), 'rea');
+assert.equal(matchMcpServerId('mcp_rea_x_open', ['rea', 'rea_x']), 'rea_x');
+rememberUserMcpServerIds(['rea']);
+assert.equal(mcpServerIdFromTool('mcp_rea_binary_session'), 'rea');
+assert.equal(mcpServerIdFromTool('read_file'), null);
+// Unregistered names are still recognised as MCP (legacy split) so they stay gated.
+assert.equal(mcpServerIdFromTool('mcp_other_tool'), 'other');
+const need = networkApprovalNeed('mcp_rea_list_strings', {}, { grants: new Set(['mcp:rea']) }, {});
+assert.equal(need, null, 'one mcp:rea grant covers every REA tool');
+
+// A successful MCP report that mentions "not found" is not a failed call; isError is.
+assert.equal(isBodyToolSuccess('mcp_rea_binary_session', '{"result":{"reason":"adb binary was not found"}}'), true);
+assert.equal(isBodyToolSuccess('mcp_rea_binary_session', '{"ok":false,"error":"boom"}'), false);
 
 console.log('verify-user-mcp-tool-name: ok');
