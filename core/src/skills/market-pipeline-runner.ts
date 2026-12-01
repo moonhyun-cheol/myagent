@@ -61,6 +61,7 @@ export interface MarketEvidenceItem {
   title: string;
   url: string;
   domain: string;
+  /** `본문` (page read) | `요약문` (search snippet) | `데이터` (Google Trends metrics computed by the pipeline). */
   source: string;
   excerpt: string;
   detail?: string;
@@ -77,17 +78,101 @@ export interface MarketEvidenceItem {
   undated?: boolean;
   /** Found by a query without the target gender (market size): may cover every gender. */
   all_genders?: boolean;
+  /** Combined report: the item came from an earlier study with another target customer (its label). */
+  scope_note?: string;
+}
+
+/** One year of the Google Trends metrics, on the pipeline's fixed basis (`google_trends.py`). */
+export interface MarketTrendsYear {
+  year: number;
+  /** Average of the same calendar window (Jan 1 to the last complete point) in every year, spikes left out. */
+  window_avg: number | null;
+  window_avg_all?: number | null;
+  full_avg: number | null;
+  high: number | null;
+  high_label: string;
+  low: number | null;
+  low_label: string;
+  yoy_pct: number | null;
+  /** 증가 | 감소 | 보합 | '' */
+  direction: string;
+  full_yoy_pct: number | null;
+  recent_avg?: number | null;
+  recent_yoy_pct?: number | null;
+  recent_direction?: string;
+  /** False for the baseline year before the study period. */
+  in_period: boolean;
+}
+
+/** `trends` of a trend-study pack: Google Trends query conditions, rules and metrics. */
+export interface MarketTrends {
+  /** ok | unavailable (Google refused) | empty */
+  status: string;
+  error?: string;
+  source?: string;
+  /** Trends page with the same query. */
+  url?: string;
+  conditions?: {
+    keywords?: string[];
+    geo?: string;
+    category?: string;
+    property?: string;
+    time?: string;
+    timezone?: string;
+    fetched?: string;
+    resolution?: string;
+  };
+  rules?: Record<string, string>;
+  resolution?: string;
+  window?: string;
+  recent_window?: string;
+  last_complete?: string;
+  years?: MarketTrendsYear[];
+  spikes?: Array<{ label: string; value: number; typical: number }>;
+  level_shifts?: Array<{ label: string; value: number; typical: number }>;
+  keywords?: Array<{
+    keyword: string;
+    window_avg: Record<string, number | null>;
+    ratio_pct: number | null;
+    yoy_pct: number | null;
+    small: boolean;
+  }>;
+  scale_note?: string;
+  /** The metrics as sentences (the evidence item's text). */
+  lines?: string[];
+  /** Id of the evidence item carrying these metrics. */
+  evidence_id?: string;
+}
+
+/** One earlier study merged into a combined pack, with its old -> new evidence ids. */
+export interface MarketMergedRun {
+  session_id?: string;
+  output_dir: string;
+  created: string;
+  evidence: number;
+  target: string;
+  study?: string;
+  period?: string;
+  /** Old id -> new id ('' when the item was replaced: an older Google Trends reading). */
+  ids: Record<string, string>;
 }
 
 export interface MarketEvidencePack {
   schema?: string;
   market?: string;
   session_id?: string;
+  dry_run?: boolean;
   brief?: Record<string, unknown>;
   /** Searches the pipeline ran (`{query, kind}`), shown in the report's method appendix. */
   queries?: Array<{ query?: string; kind?: string }>;
   stats?: Record<string, unknown>;
   evidence: MarketEvidenceItem[];
+  /** Trend study: Google Trends search interest (absent from older modules and product studies). */
+  trends?: MarketTrends;
+  /** Combined report (/리서치종합): the studies of this chat it merges, oldest first. */
+  merged_from?: MarketMergedRun[];
+  /** Combined report: studies of this chat left out because they researched another product. */
+  combine_skipped?: Array<{ output_dir: string; scope: string }>;
 }
 
 export interface MarketPipelineRunResult {
@@ -138,6 +223,11 @@ export function resolveMarketStateDir(): string {
 
 export function marketOutputRoot(): string {
   return path.join(resolveMarketStateDir(), 'output');
+}
+
+/** Prefix of every output folder of one chat: `<key>-<run suffix>`. */
+export function marketSessionKey(sessionId: string | undefined): string {
+  return (sessionId || 'session').replace(/[^\w.-]+/g, '_').slice(0, 48);
 }
 
 function reportFileName(phase: MarketResearchPhase): string {
@@ -564,7 +654,7 @@ export async function runMarketPipeline(opts: {
 
   const stateDir = resolveMarketStateDir();
   const outputRoot = path.join(stateDir, 'output');
-  const sessionKey = (opts.sessionId || 'session').replace(/[^\w.-]+/g, '_').slice(0, 48);
+  const sessionKey = marketSessionKey(opts.sessionId);
   const outputDir = path.join(outputRoot, `${sessionKey}-${Date.now().toString(36).slice(-6)}`);
   const startedAtMs = opts.nowOverride ?? Date.now();
 
