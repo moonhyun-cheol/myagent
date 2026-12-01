@@ -220,8 +220,13 @@ function sendWorkspaceIndex(res: ServerResponse, workspaceUiDir: string, appVers
   } catch {
     /* ignore */
   }
+  // Never version-query JS: lazy chunks import the entry as `./index-<hash>.js` without a query,
+  // so `index-<hash>.js?v=…` would be a different ES module record and the whole app would boot
+  // a second time (first document/mermaid open reset the UI). Hashed names already bust caches.
   const html = readFileSync(indexPath, 'utf8')
-    .replace(/(src|href)="(\/assets\/[^"]+)"/g, `$1="$2?v=${encodeURIComponent(assetV)}"`);
+    .replace(/(src|href)="(\/assets\/[^"]+)"/g, (whole, attr: string, url: string) =>
+      /\.m?js$/i.test(url) ? whole : `${attr}="${url}?v=${encodeURIComponent(assetV)}"`,
+    );
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
