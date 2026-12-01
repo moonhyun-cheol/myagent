@@ -181,6 +181,27 @@ export async function callUserMcpTool(
   return (await callUserMcpToolWithImages(cqrRoot, toolNameFull, args, opts)).output;
 }
 
+/**
+ * Resolve which enabled server owns `mcp_{serverId}_{tool}`.
+ * Server ids and tool names may both contain `_`, so the name cannot be split by regex;
+ * match configured ids as prefixes and prefer the longest (e.g. `rea_x` over `rea`).
+ */
+export function resolveUserMcpToolTarget(
+  servers: UserMcpServerConfig[],
+  toolNameFull: string,
+): { server: UserMcpServerConfig; rawTool: string } | null {
+  let best: { server: UserMcpServerConfig; rawTool: string } | null = null;
+  for (const server of servers) {
+    if (server.enabled === false) continue;
+    const prefix = `mcp_${server.id}_`;
+    if (!toolNameFull.startsWith(prefix) || toolNameFull.length <= prefix.length) continue;
+    if (!best || server.id.length > best.server.id.length) {
+      best = { server, rawTool: toolNameFull.slice(prefix.length) };
+    }
+  }
+  return best;
+}
+
 /** Call mcp_{serverId}_{tool} through the configured remote MCP server. */
 export async function callUserMcpToolWithImages(
   cqrRoot: string,
@@ -188,15 +209,15 @@ export async function callUserMcpToolWithImages(
   args: Record<string, unknown>,
   opts?: { timeoutMs?: number },
 ): Promise<UserMcpToolResult> {
-  const m = /^mcp_([a-zA-Z0-9_-]+)_(.+)$/.exec(toolNameFull);
-  if (!m) return { output: JSON.stringify({ ok: false, error: 'invalid mcp tool name' }) };
-  const serverId = m[1];
-  const rawTool = m[2];
-  const cfg = loadUserMcpConfig(cqrRoot);
-  const server = cfg.servers.find((item) => item.id === serverId && item.enabled !== false);
-  if (!server) {
-    return { output: JSON.stringify({ ok: false, error: `mcp server not found/disabled: ${serverId}` }) };
+  if (!/^mcp_.+_.+$/.test(toolNameFull)) {
+    return { output: JSON.stringify({ ok: false, error: 'invalid mcp tool name' }) };
   }
+  const target = resolveUserMcpToolTarget(loadUserMcpConfig(cqrRoot).servers, toolNameFull);
+  if (!target) {
+    return { output: JSON.stringify({ ok: false, error: `mcp server not found/disabled for tool: ${toolNameFull}` }) };
+  }
+  const { server, rawTool } = target;
+  const serverId = server.id;
 
   try {
     const client = await connectUserMcpServer(cqrRoot, server);
