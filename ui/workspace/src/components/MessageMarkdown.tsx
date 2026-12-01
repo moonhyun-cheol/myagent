@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidBlock } from './MermaidBlock';
@@ -29,8 +29,16 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
   onOpenUrl: (url: string) => unknown;
   copyText: (text: string) => Promise<boolean>;
 }) {
-  return <div className="message-markdown">
-    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={safeMarkdownUrl} components={{
+  // Callers often pass inline callbacks. Keep the component map identity stable so a parent
+  // re-render does not hand react-markdown new `pre` types and remount every code/mermaid block
+  // (that remount loop reset diagrams to "그리는 중" and made the page flicker).
+  const openUrlRef = useRef(onOpenUrl);
+  const copyTextRef = useRef(copyText);
+  openUrlRef.current = onOpenUrl;
+  copyTextRef.current = copyText;
+  const components = useMemo<NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>>(() => {
+    const copy = (value: string) => copyTextRef.current(value);
+    return {
       pre({ node, children }) {
         const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code');
         if (!code || code.type !== 'element') return <pre>{children}</pre>;
@@ -39,8 +47,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
         const language = (Array.isArray(classes) ? classes : []).map(String).find(value => value.startsWith('language-'))?.slice(9) || '';
         // HAST adds one terminal newline; remove only that renderer-added delimiter.
         const source = value.replace(/\n$/, '');
-        if (language.toLowerCase() === 'mermaid') return <MermaidBlock source={source} copyText={copyText} />;
-        return <CodeBlock text={source} language={language} copyText={copyText} />;
+        if (language.toLowerCase() === 'mermaid') return <MermaidBlock source={source} copyText={copy} />;
+        return <CodeBlock text={source} language={language} copyText={copy} />;
       },
       blockquote({ node, children }) {
         const kind = typeof node?.properties?.dataCallout === 'string' ? node.properties.dataCallout : '';
@@ -53,11 +61,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
       },
       a({ href, children }) {
         const url = safeMarkdownUrl(href || '');
-        return url ? <a href={url} onClick={event => { event.preventDefault(); event.stopPropagation(); onOpenUrl(url); }}>{children}</a> : <span>{children}</span>;
+        return url ? <a href={url} onClick={event => { event.preventDefault(); event.stopPropagation(); openUrlRef.current(url); }}>{children}</a> : <span>{children}</span>;
       },
       img({ alt }) { return <span className="message-image-label">[이미지: {alt || '설명 없음'} · 자동 로딩 안 함]</span>; },
       table({ children }) { return <div className="message-table-scroll"><table>{children}</table></div>; },
       input({ checked }) { return <input type="checkbox" checked={checked ?? false} disabled readOnly aria-label="표시용 체크리스트" />; },
-    }}>{text}</ReactMarkdown>
+    };
+  }, []);
+  return <div className="message-markdown">
+    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={safeMarkdownUrl} components={components}>{text}</ReactMarkdown>
   </div>;
 });
