@@ -26,3 +26,28 @@
 .message-markdown th { background: color-mix(in srgb, currentColor 8%, transparent); font-weight: 600; }
 .message-markdown hr { margin: 1em 0; opacity: .3; }
 .message-image-label { opacity: .7; font-size: .9em; }
+.message-markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, currentColor 3%, transparent); }
+.message-markdown h2 { padding-bottom: .25em; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+
+/* Mermaid diagrams (SVG, rendered locally from the bundled library). */
+.mermaid-block-actions { display: inline-flex; gap: .25em; }
+.mermaid-block-svg { padding: .8em 1em; overflow: auto; max-height: 48rem; display: flex; justify-content: center; background: var(--color-panel, transparent); }
+.mermaid-block-svg svg { max-width: 100%; height: auto; }
+.mermaid-block-loading { padding: 1.2em 1em; opacity: .6; font-size: .9em; }
+.mermaid-block-error { margin: 0; padding: .5em 1em 0; font-size: .85em; color: #dc2626; white-space: pre-wrap; }
+
+/* Callouts: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION] / [!SUMMARY] / [!FACT] / [!INFERENCE] / [!UNVERIFIED] */
+.md-callout { --callout: #3b82f6; margin: .9em 0; padding: .65em 1em; border-left: 4px solid var(--callout); border-radius: 8px; background: color-mix(in srgb, var(--callout) 9%, transparent); }
+.md-callout-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5em; font-weight: 700; margin-bottom: .2em; }
+.md-callout-kind { color: var(--callout); font-size: .85em; letter-spacing: .02em; }
+.md-callout-body > :first-child { margin-top: 0; }
+.md-callout-body > :last-child { margin-bottom: 0; }
+.md-callout--note { --callout: #3b82f6; }
+.md-callout--tip { --callout: #16a34a; }
+.md-callout--important { --callout: #8b5cf6; }
+.md-callout--warning { --callout: #d97706; }
+.md-callout--caution { --callout: #dc2626; }
+.md-callout--summary { --callout: #0d9488; }
+.md-callout--fact { --callout: #2563eb; }
+.md-callout--inference { --callout: #a855f7; }
+.md-callout--unverified { --callout: #6b7280; }

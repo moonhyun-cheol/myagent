@@ -1,10 +1,13 @@
 import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MermaidBlock } from './MermaidBlock';
+import { CALLOUT_LABELS, rehypeCallouts } from '../lib/markdownCallouts';
 import './MessageMarkdown.css';
 
 // Presentation only: never write parsed content back to the conversation or task ledger.
 const plugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>['remarkPlugins']> = [[remarkGfm, { singleTilde: false }]];
+const rehypePlugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']> = [rehypeCallouts];
 export function safeMarkdownUrl(value: string): string {
   try {
     const url = new URL(value);
@@ -27,7 +30,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
   copyText: (text: string) => Promise<boolean>;
 }) {
   return <div className="message-markdown">
-    <ReactMarkdown remarkPlugins={plugins} skipHtml urlTransform={safeMarkdownUrl} components={{
+    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={safeMarkdownUrl} components={{
       pre({ node, children }) {
         const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code');
         if (!code || code.type !== 'element') return <pre>{children}</pre>;
@@ -35,7 +38,18 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
         const classes = code.properties.className;
         const language = (Array.isArray(classes) ? classes : []).map(String).find(value => value.startsWith('language-'))?.slice(9) || '';
         // HAST adds one terminal newline; remove only that renderer-added delimiter.
-        return <CodeBlock text={value.replace(/\n$/, '')} language={language} copyText={copyText} />;
+        const source = value.replace(/\n$/, '');
+        if (language.toLowerCase() === 'mermaid') return <MermaidBlock source={source} copyText={copyText} />;
+        return <CodeBlock text={source} language={language} copyText={copyText} />;
+      },
+      blockquote({ node, children }) {
+        const kind = typeof node?.properties?.dataCallout === 'string' ? node.properties.dataCallout : '';
+        if (!kind) return <blockquote>{children}</blockquote>;
+        const title = typeof node?.properties?.dataCalloutTitle === 'string' ? node.properties.dataCalloutTitle : '';
+        return <aside className={`md-callout md-callout--${kind}`} role="note">
+          <div className="md-callout-title"><span className="md-callout-kind">{CALLOUT_LABELS[kind] || kind}</span>{title && <span>{title}</span>}</div>
+          <div className="md-callout-body">{children}</div>
+        </aside>;
       },
       a({ href, children }) {
         const url = safeMarkdownUrl(href || '');
