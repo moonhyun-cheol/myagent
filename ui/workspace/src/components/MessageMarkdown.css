@@ -35,6 +35,16 @@
 .mermaid-block-svg svg { max-width: 100%; height: auto; }
 .mermaid-block-loading { padding: 1.2em 1em; opacity: .6; font-size: .9em; }
 .mermaid-block-error { margin: 0; padding: .5em 1em 0; font-size: .85em; color: #dc2626; white-space: pre-wrap; }
+.mermaid-block-svg.is-zoomable { cursor: zoom-in; }
+.mermaid-viewer { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; background: rgba(10, 12, 16, .92); color: #e5e7eb; }
+.mermaid-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: .5em 1em; font-size: .85em; border-bottom: 1px solid rgba(255,255,255,.12); }
+.mermaid-viewer-actions { display: inline-flex; align-items: center; gap: .35em; }
+.mermaid-viewer-actions button { padding: .25em .7em; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: inherit; cursor: pointer; }
+.mermaid-viewer-actions button:hover { background: rgba(255,255,255,.14); }
+.mermaid-viewer-zoom { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.mermaid-viewer-stage { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.mermaid-viewer-stage:active { cursor: grabbing; }
+.mermaid-viewer-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
 /* Callouts: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION] / [!SUMMARY] / [!FACT] / [!INFERENCE] / [!UNVERIFIED] */
 .md-callout { --callout: #3b82f6; margin: .9em 0; padding: .65em 1em; border-left: 4px solid var(--callout); border-radius: 8px; background: color-mix(in srgb, var(--callout) 9%, transparent); }
