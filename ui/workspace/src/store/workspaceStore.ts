@@ -2559,6 +2559,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         const messages = history.messages;
         const currentLive = liveJobs.get(sessionId);
         const previous = sessionViewCache.get(sessionId);
+        // Document tabs and canvas are client-only: the server page never carries them. While this
+        // conversation stays active the live store is newer than the switch-time cache, so keep it —
+        // otherwise a document opened before this refresh landed was reset to the blank start screen.
+        const stillActive = get().activeSessionId === sessionId;
         // A run this view does not stream (reloaded mid-turn / stop still finishing on the server).
         const detachedRun = !currentLive ? rec.active_run : undefined;
         const selectedModel = rec.preferred_model ?? 'auto';
@@ -2584,10 +2588,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           assets: currentLive && previous
             ? previous.assets
             : [...loadSessionAssets(sessionId), ...assetsFromMessages(messages)],
-          canvasNodes: previous?.canvasNodes ?? [],
-          canvasEdges: previous?.canvasEdges ?? [],
-          documentTabs: previous?.documentTabs ?? [newDraftDocumentTab([])],
-          activeDocumentTabId: previous?.activeDocumentTabId ?? null,
+          canvasNodes: stillActive ? get().canvasNodes : previous?.canvasNodes ?? [],
+          canvasEdges: stillActive ? get().canvasEdges : previous?.canvasEdges ?? [],
+          documentTabs: stillActive ? get().documentTabs : previous?.documentTabs ?? [newDraftDocumentTab([])],
+          activeDocumentTabId: stillActive ? get().activeDocumentTabId : previous?.activeDocumentTabId ?? null,
           // The skill toggle is client-only; keep the latest choice for this conversation.
           skillMode: get().activeSessionId === sessionId ? get().skillMode : previous?.skillMode ?? null,
           skillLabel: get().activeSessionId === sessionId ? get().skillLabel : previous?.skillLabel ?? null,
@@ -3169,6 +3173,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         });
         return;
       }
+      // Right after a conversation switch the workspace root is still being resolved; wait for it
+      // instead of reporting "connect a folder" and making the user open the file a second time.
+      if (!get().filesRoot) await get().refreshExplorer();
       if (!get().filesRoot) {
         const active = activeDocumentTab(get());
         if (active) set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '작업 폴더를 먼저 연결하세요.' } : tab), mode: 'document' });
