@@ -28,8 +28,35 @@ const BROWSER_CONTENT_TOOLS = new Set([
 
 export type UntrustedSource = 'web' | 'mcp' | 'download' | 'remote_repo' | 'ssh';
 
-export function mcpServerIdFromTool(toolName: string): string | null {
-  return /^mcp_([a-zA-Z0-9_-]+)_(.+)$/.exec(toolName)?.[1] ?? null;
+/** Configured user MCP server ids (filled by user-mcp when the config is loaded). */
+const knownMcpServerIds = new Set<string>();
+
+export function rememberUserMcpServerIds(ids: Iterable<string>): void {
+  knownMcpServerIds.clear();
+  for (const id of ids) if (id) knownMcpServerIds.add(id);
+}
+
+/**
+ * Longest configured id `x` with `toolName` = `mcp_{x}_{tool}`. Server ids and tool names
+ * may both contain `_`, so a regex split cannot find the boundary.
+ */
+export function matchMcpServerId(toolName: string, ids: Iterable<string>): string | null {
+  let best: string | null = null;
+  for (const id of ids) {
+    const prefix = `mcp_${id}_`;
+    if (!toolName.startsWith(prefix) || toolName.length <= prefix.length) continue;
+    if (!best || id.length > best.length) best = id;
+  }
+  return best;
+}
+
+export function mcpServerIdFromTool(
+  toolName: string,
+  ids: Iterable<string> = knownMcpServerIds,
+): string | null {
+  if (!/^mcp_.+_.+$/.test(toolName)) return null;
+  // Unregistered names keep the legacy split so they are still labelled and gated as MCP.
+  return matchMcpServerId(toolName, ids) ?? /^mcp_([a-zA-Z0-9_-]+)_(.+)$/.exec(toolName)?.[1] ?? null;
 }
 
 export function untrustedSourceForTool(toolName: string): UntrustedSource | null {

@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { AgentToolDefinition } from './agent-tool-types.js';
 import { TOOL_IMAGE_MAX_BYTES, TOOL_IMAGE_MAX_COUNT, toolImageFromBase64 } from './tool-image.js';
-import { formatUntrustedMcpDescription } from './untrusted-content.js';
+import { formatUntrustedMcpDescription, rememberUserMcpServerIds } from './untrusted-content.js';
 
 export type UserMcpServerConfig = {
   id: string;
@@ -47,13 +47,17 @@ function parseServers(raw: { servers?: unknown[] } | null | undefined): UserMcpS
 
 export function loadUserMcpConfig(cqrRoot: string): UserMcpConfigFile {
   const p = configPath(cqrRoot);
-  if (!existsSync(p)) return { version: 3, servers: [] };
-  try {
-    const raw = JSON.parse(readFileSync(p, 'utf8')) as { servers?: unknown[] };
-    return { version: 3, servers: parseServers(raw) };
-  } catch {
-    return { version: 3, servers: [] };
+  let servers: UserMcpServerConfig[] = [];
+  if (existsSync(p)) {
+    try {
+      servers = parseServers(JSON.parse(readFileSync(p, 'utf8')) as { servers?: unknown[] });
+    } catch {
+      servers = [];
+    }
   }
+  // Envelope label and run-scoped network grant key resolve tool → server from this list.
+  rememberUserMcpServerIds(servers.map((server) => server.id));
+  return { version: 3, servers };
 }
 
 export function saveUserMcpConfig(cqrRoot: string, cfg: UserMcpConfigFile): void {

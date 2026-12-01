@@ -71,7 +71,9 @@ const BODY_RESULT_TOOLS = new Set([
  * (source code, search hits). Never re-label them as call failures.
  */
 export function isBodyToolSuccess(toolName: string, output: string): boolean {
-  return BODY_RESULT_TOOLS.has(toolName) && agentToolOutputOk(output);
+  // User MCP results are server-authored text (e.g. "adb binary was not found" inside a
+  // successful status report); only the structured `ok:false` from isError counts as failure.
+  return (BODY_RESULT_TOOLS.has(toolName) || toolName.startsWith('mcp_')) && agentToolOutputOk(output);
 }
 
 export type AgentToolOutcome = 'ok' | 'command_failed' | 'call_failed';
