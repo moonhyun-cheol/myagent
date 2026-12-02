@@ -1,5 +1,6 @@
 import { loadDeployDefaults } from '../config/deploy-defaults.js';
 import { resolveOrganizationBrandManualUrl } from '../skills/organization-module-root.js';
+import { loadOrganizationContextBlocks } from './organization-context-sources.js';
 
 const BRAND_SKILL_RE = /ORGANIZATION_BRAND_CONTEXT/i;
 const DEFAULT_TTL_MS = 5 * 60_000;
@@ -99,17 +100,23 @@ export async function loadBrandManualContext(
   }
 }
 
-/** Append the live brand manual when the selected skill prompt opts in. */
+/**
+ * Append the live brand manual (ORGANIZATION_BRAND_CONTEXT) and every
+ * organization context source whose marker the selected skill prompt contains
+ * (declared in module.json context_sources).
+ */
 export async function appendBrandManualIfNeeded(
   cqrRoot: string | undefined,
   systemPrompt: string | undefined,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const brand = await loadBrandManualContext(cqrRoot, {
-    systemPrompt,
-    signal,
-  });
-  if (!brand) return systemPrompt;
-  if (!systemPrompt?.trim()) return brand;
-  return `${systemPrompt.trim()}\n\n---\n\n${brand}`;
+  const [brand, sources] = await Promise.all([
+    loadBrandManualContext(cqrRoot, { systemPrompt, signal }),
+    loadOrganizationContextBlocks(cqrRoot, { systemPrompt, signal }),
+  ]);
+  const blocks = [brand, ...sources].filter((block): block is string => Boolean(block));
+  if (blocks.length === 0) return systemPrompt;
+  const appended = blocks.join('\n\n---\n\n');
+  if (!systemPrompt?.trim()) return appended;
+  return `${systemPrompt.trim()}\n\n---\n\n${appended}`;
 }

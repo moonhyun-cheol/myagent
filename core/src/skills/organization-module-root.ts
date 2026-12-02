@@ -16,16 +16,27 @@ export function resolveOrganizationModuleRoot(cqrRoot: string): string | null {
   return null;
 }
 
-export function resolveOrganizationBrandManualUrl(cqrRoot: string): string | undefined {
+/** Parsed module.json of the installed organization module, or undefined. */
+export function readOrganizationModuleJson(cqrRoot: string): Record<string, unknown> | undefined {
   const root = resolveOrganizationModuleRoot(cqrRoot);
   if (!root) return undefined;
   const moduleJsonPath = path.join(root, 'module.json');
   if (!existsSync(moduleJsonPath)) return undefined;
   try {
-    const doc = JSON.parse(readFileSync(moduleJsonPath, 'utf8')) as { brand_manual_url?: unknown };
-    const url = typeof doc.brand_manual_url === 'string' ? doc.brand_manual_url.trim() : '';
-    return url || undefined;
+    const doc = JSON.parse(readFileSync(moduleJsonPath, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? (doc as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }
 }
+
+function readOrganizationModuleUrl(cqrRoot: string, key: string): string | undefined {
+  const value = readOrganizationModuleJson(cqrRoot)?.[key];
+  const url = typeof value === 'string' ? value.trim() : '';
+  return url || undefined;
+}
+
+export function resolveOrganizationBrandManualUrl(cqrRoot: string): string | undefined {
+  return readOrganizationModuleUrl(cqrRoot, 'brand_manual_url');
+}
+
