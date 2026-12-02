@@ -5,9 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
-$sg = Join-Path $Root 'runtime\oss-sidecars\bin\ast-grep.exe'
-if (Test-Path -LiteralPath $sg) { exit 0 }
-
-Write-Host 'bootstrap-ast-grep-if-needed: structural code search (internet)'
+# The bootstrap skips only when the installed build matches the catalog pin
+# (.cqr-pin.json / exact version); an older or unpinned copy is replaced.
+Write-Host 'bootstrap-ast-grep-if-needed: pinned structural code search (internet unless cached)'
 & (Join-Path $PSScriptRoot 'bootstrap-oss-sidecars.ps1') -Root $Root -SkipIfExists -OnlyAstGrep
 exit $LASTEXITCODE

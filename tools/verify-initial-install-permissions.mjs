@@ -20,9 +20,12 @@ assert.match(installer, /Installed folder is not fully writable/);
 for (const required of ["'data\\vault'", "'data\\config'", "'data\\sessions'"]) {
   assert.ok(installer.includes(required), `missing post-copy writable probe: ${required}`);
 }
-assert.match(installerUi, /Controlled Folder Access/);
-assert.match(installerUi, /Folder permissions blocked the install/);
-assert.match(installerUi, /\$failBlob -like '\*does not allow create, rename, and delete\*' -or \$failBlob -like '\*not fully writable\*' -or \$failBlob -like '\*not writable\*'/);
+// Korean guidance lives in the installer catalog (install-ui.ps1 must stay ASCII).
+const installerText = JSON.parse(read('core/config/defaults/optional-runtimes.json')).installer_ui;
+assert.match(installerText.default_not_writable, /제어된 폴더 액세스/);
+assert.match(installerText.causes.FOLDER_NOT_WRITABLE, /폴더 권한/);
+assert.match(installerUi, /Get-UiText 'default_not_writable'/);
+assert.match(installerUi, /\$Blob -like '\*does not allow create, rename, and delete\*' -or \$Blob -like '\*not fully writable\*' -or \$Blob -like '\*not writable\*'.*FOLDER_NOT_WRITABLE/);
 
 const temp = mkdtempSync(path.join(os.tmpdir(), 'my-agent-install-permissions-'));
 try {

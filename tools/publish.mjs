@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 /**
  * Build the neutral product install zip (no secrets, user data, or organization modules).
- * Usage: node tools/publish.mjs [--no-node] [--node-mode=bundled|deferred]
+ * Usage: node tools/publish.mjs [--no-vendor-node-modules]
+ *
+ * Release installers are fully offline for the core: the pinned official Node.js
+ * (node.exe + npm, core/config/defaults/optional-runtimes.json node.pin) is always
+ * embedded. `--no-node` / `--node-mode=deferred` (install-time Node download) are
+ * rejected because they made every PC depend on nodejs.org during install.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -17,8 +22,17 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { readPeImports, VC_RUNTIME_DLLS } from './pe-imports.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const nodeModeArg = process.argv.find((a) => a.startsWith('--node-mode='));
+if (process.argv.includes('--no-node') || (nodeModeArg && nodeModeArg !== '--node-mode=bundled')) {
+  console.error(
+    'publish: --no-node / --node-mode=deferred are no longer supported. Release installers always '
+    + 'bundle the pinned Node.js + npm so install never downloads Node (offline PCs, proxies).',
+  );
+  process.exit(1);
+}
 const preflightDone = process.env.MY_AGENT_BUILD_PREFLIGHT_DONE === '1';
 if (!preflightDone) {
   const preflightArgs = [path.join(root, 'tools', 'release-preflight.mjs')];
@@ -29,19 +43,65 @@ if (!preflightDone) {
 const outDir = path.join(root, 'deploy', 'output');
 const stageDir = path.join(outDir, 'stage');
 const appDir = path.join(stageDir, 'app');
-const skipNodeFlag = process.argv.includes('--no-node');
-const nodeModeArg = process.argv.find((a) => a.startsWith('--node-mode='));
-const nodeMode = nodeModeArg?.split('=')[1] ?? 'bundled';
-if (nodeMode !== 'bundled' && nodeMode !== 'deferred') {
-  console.error('publish: --node-mode must be bundled or deferred');
-  process.exit(1);
-}
-const nodeDeferred = nodeMode === 'deferred';
-const skipNode = skipNodeFlag || nodeDeferred;
 // Offline install: bundle core production node_modules into the zip unless opted out.
 const skipVendor = process.argv.includes('--no-vendor-node-modules');
 const manifest = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 const ver = manifest.version ?? '1.0.0';
+const runtimeCatalog = JSON.parse(readFileSync(path.join(root, 'core', 'config', 'defaults', 'optional-runtimes.json'), 'utf8'));
+const nodePin = runtimeCatalog?.node?.pin;
+if (!nodePin?.version || !/^[a-f0-9]{64}$/i.test(String(nodePin?.sha256 ?? ''))) {
+  console.error('publish: optional-runtimes.json node.pin {version,url,sha256} missing');
+  process.exit(1);
+}
+const MAX_BUNDLE_REL_PATH = 160;
+
+/** All files under dir as posix paths relative to dir. */
+function listFilesRel(dir, base = '') {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const rel = base ? `${base}/${name}` : name;
+    if (statSync(full).isDirectory()) out.push(...listFilesRel(full, rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
+function tarExe() {
+  const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  return existsSync(sys) ? sys : 'tar';
+}
+
+/**
+ * Pack a deep node_modules tree into ONE tar so Compress-Archive / Expand-Archive
+ * never see npm's deep paths (260-char limit). `installPrefix` is where the tree
+ * lands relative to the install root; the longest resulting relative path must
+ * stay <= 160 chars so any install root up to ~100 chars is safe.
+ */
+function packBundleTar(srcDir, tarPath, installPrefix) {
+  const files = listFilesRel(srcDir);
+  let longest = '';
+  for (const rel of files) {
+    const full = `${installPrefix}/${rel}`;
+    if (full.length > longest.length) longest = full;
+  }
+  if (longest.length > MAX_BUNDLE_REL_PATH) {
+    console.error(`publish: bundle path too long (${longest.length} > ${MAX_BUNDLE_REL_PATH}): ${longest}`);
+    process.exit(1);
+  }
+  rmSync(tarPath, { force: true });
+  mkdirSync(path.dirname(tarPath), { recursive: true });
+  const tar = spawnSync(tarExe(), ['-cf', tarPath, '-C', srcDir, '.'], { encoding: 'utf8' });
+  if (tar.status !== 0 || !existsSync(tarPath)) {
+    console.error(`publish: tar pack failed for ${srcDir}: ${tar.stderr || tar.stdout}`);
+    process.exit(1);
+  }
+  const sha256 = createHash('sha256').update(readFileSync(tarPath)).digest('hex');
+  const doc = { schema: 1, sha256, files: files.length, max_rel_path: longest.length, install_prefix: installPrefix };
+  writeFileSync(`${tarPath}.json`, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+  console.log(`publish: packed ${installPrefix} -> ${path.relative(appDir, tarPath)} (${files.length} files, longest ${longest.length} chars)`);
+  return doc;
+}
 
 const norm = spawnSync(
   process.execPath,
@@ -84,14 +144,27 @@ if (!parity.ok) {
 }
 console.log('publish: deploy parity OK (dev test === activation features)');
 
-if (nodeDeferred) {
-  console.log('publish: deferred node mode — runtime/node created at install (nodejs.org required)');
-} else if (!skipNode) {
+{
   const emb = spawnSync(process.execPath, [path.join(root, 'tools', 'embed-portable-node.mjs')], {
     cwd: root,
     stdio: 'inherit',
   });
   if (emb.status !== 0) process.exit(emb.status ?? 1);
+}
+const portableNode = path.join(root, 'runtime', 'node', 'node.exe');
+const portableNpmCli = path.join(root, 'runtime', 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+{
+  const probe = spawnSync(portableNode, ['-p', 'process.versions.node'], { encoding: 'utf8' });
+  const embedded = probe.status === 0 ? String(probe.stdout).trim() : `(failed: ${probe.stderr || probe.error?.message})`;
+  if (embedded !== nodePin.version) {
+    console.error(`publish: runtime/node/node.exe is ${embedded}, pin is ${nodePin.version} — aborting`);
+    process.exit(1);
+  }
+  if (!existsSync(portableNpmCli)) {
+    console.error('publish: runtime/node/node_modules/npm/bin/npm-cli.js missing — aborting (installer needs bundled npm)');
+    process.exit(1);
+  }
+  console.log(`publish: Node pin OK (${embedded}, npm-cli present)`);
 }
 
 const skipDirs = new Set([
@@ -210,38 +283,38 @@ mkdirSync(appDir, { recursive: true });
 copyTree(root, appDir);
 
 // runtime/node is in skipRelPrefixes (avoid copying while embed runs / size control);
-// bundled mode must still ship node.exe into the stage explicitly.
-if (!skipNode && !nodeDeferred) {
+// ship node.exe + its top-level files explicitly and npm's deep node_modules as one tar.
+{
   const nodeSrc = path.join(root, 'runtime', 'node');
-  const nodeExe = path.join(nodeSrc, 'node.exe');
   const nodeDst = path.join(appDir, 'runtime', 'node');
-  if (!existsSync(nodeExe)) {
-    console.error('publish: runtime/node/node.exe missing (run embed-portable-node)');
-    process.exit(1);
-  }
   mkdirSync(path.dirname(nodeDst), { recursive: true });
   if (existsSync(nodeDst)) rmSync(nodeDst, { recursive: true, force: true });
-  cpSync(nodeSrc, nodeDst, { recursive: true });
-  console.log('publish: bundled runtime/node -> stage');
+  mkdirSync(nodeDst, { recursive: true });
+  for (const name of readdirSync(nodeSrc)) {
+    if (name === 'node_modules') continue;
+    cpSync(path.join(nodeSrc, name), path.join(nodeDst, name), { recursive: true });
+  }
+  packBundleTar(path.join(nodeSrc, 'node_modules'), path.join(nodeDst, 'node_modules.tar'), 'runtime/node/node_modules');
+  console.log('publish: bundled runtime/node (node.exe + npm tar) -> stage');
 }
 
 // --- Offline core node_modules bundling ----------------------------------
 // Restricted / air-gapped PCs cannot reach registry.npmjs.org, so the three
-// production deps (@modelcontextprotocol/sdk, mammoth, pdf-parse — all pure JS,
-// no native build) are vendored into the zip under a short `nm/` dir. `nm` is
-// intentionally short to keep paths under the 260-char Compress-Archive limit.
-// install.ps1 restores `nm` -> node_modules before the npm step, so
-// bootstrap-npm-deps sees the sdk and skips npm entirely (zero network).
+// production deps (@modelcontextprotocol/sdk, mammoth, pdf-parse, ssh2) are
+// vendored into the zip as one `nm.tar` (deep npm paths never touch the
+// 260-char Compress-Archive limit). pdf-parse needs the prebuilt
+// @napi-rs/canvas Windows binary: `--omit=optional` drops it, so its exact
+// lock version is added explicitly. Lifecycle scripts are disabled
+// (`--ignore-scripts`), so no node-gyp / Python / VS Build Tools are needed.
+// install.ps1 restores `nm.tar` -> node_modules (zero network).
 // devDependencies and optionalDependencies (Playwright) are excluded here just
 // like the runtime bootstrap, so this never pulls the ~300MB browser download.
+let vendModulesForPe = null;
 if (!skipVendor) {
   const vendorBuild = path.join(outDir, 'vendor-build');
   const vendModules = path.join(vendorBuild, 'node_modules');
   const vendorKeyFile = path.join(vendorBuild, '.vendor-key');
-  const installArgs = ['install', '--omit=dev', '--omit=optional', '--no-fund', '--no-audit'];
-  const portableNode = path.join(root, 'runtime', 'node', 'node.exe');
-  const portableNpmCli = path.join(root, 'runtime', 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  const usePortableNpm = existsSync(portableNode) && existsSync(portableNpmCli);
+  const installArgs = ['install', '--omit=dev', '--omit=optional', '--no-fund', '--no-audit', '--ignore-scripts'];
 
   // Cache key = the dependency graph only. package.json / package-lock.json
   // carry the product `version`, which changes every release, so hashing the
@@ -252,16 +325,24 @@ if (!skipVendor) {
   const lockPackages = { ...(lockDoc?.packages ?? {}) };
   const lockRoot = lockPackages[''] ?? {};
   delete lockPackages[''];
+  const canvasPackage = String(runtimeCatalog?.canvas?.package ?? '@napi-rs/canvas-win32-x64-msvc');
+  const canvasBinary = String(runtimeCatalog?.canvas?.binary ?? 'skia.win32-x64-msvc.node');
+  const canvasVersion = lockPackages['node_modules/@napi-rs/canvas']?.version;
+  if (!canvasVersion) {
+    console.error('publish: package-lock.json has no node_modules/@napi-rs/canvas version — cannot pin the canvas binary');
+    process.exit(1);
+  }
   const vendorKey = createHash('sha256')
     .update(JSON.stringify({
-      schema: 1,
+      schema: 2,
       dependencies: pkgDoc.dependencies ?? {},
       optionalDependencies: pkgDoc.optionalDependencies ?? {},
       lockRootDependencies: lockRoot.dependencies ?? {},
       lockRootOptional: lockRoot.optionalDependencies ?? {},
       lockPackages,
       installArgs,
-      npm: usePortableNpm ? 'portable' : 'system',
+      canvas: `${canvasPackage}@${canvasVersion}`,
+      npm: `portable-node-${nodePin.version}`,
     }))
     .digest('hex');
   const cachedKey = existsSync(vendorKeyFile) ? readFileSync(vendorKeyFile, 'utf8').trim() : '';
@@ -282,25 +363,16 @@ if (!skipVendor) {
       if (name === '.npm-cache') continue;
       rmSync(path.join(vendorBuild, name), { recursive: true, force: true });
     }
-    cpSync(path.join(root, 'package.json'), path.join(vendorBuild, 'package.json'));
+    const vendorPkg = { ...pkgDoc, dependencies: { ...(pkgDoc.dependencies ?? {}), [canvasPackage]: canvasVersion } };
+    writeFileSync(path.join(vendorBuild, 'package.json'), `${JSON.stringify(vendorPkg, null, 2)}\n`, 'utf8');
     if (lockDoc) cpSync(lockSrc, path.join(vendorBuild, 'package-lock.json'));
 
-    let vend;
-    if (usePortableNpm) {
-      vend = spawnSync(portableNode, [portableNpmCli, ...installArgs], {
-        cwd: vendorBuild,
-        env: vendorEnv,
-        stdio: 'inherit',
-      });
-    } else {
-      const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-      vend = spawnSync(npmCmd, installArgs, {
-        cwd: vendorBuild,
-        env: vendorEnv,
-        stdio: 'inherit',
-        shell: true,
-      });
-    }
+    // Always the bundled, pinned node + npm-cli (never the build PC's npm).
+    const vend = spawnSync(portableNode, [portableNpmCli, ...installArgs], {
+      cwd: vendorBuild,
+      env: vendorEnv,
+      stdio: 'inherit',
+    });
     if (vend.status !== 0) {
       console.error(
         'publish: vendoring core node_modules failed — offline install would break. '
@@ -313,15 +385,22 @@ if (!skipVendor) {
     path.join('@modelcontextprotocol', 'sdk', 'package.json'),
     path.join('mammoth', 'package.json'),
     path.join('pdf-parse', 'package.json'),
+    path.join('ssh2', 'package.json'),
+    path.join('@napi-rs', 'canvas', 'package.json'),
+    path.join(...canvasPackage.split('/'), canvasBinary),
   ];
   for (const rel of requiredCorePackages) {
     if (!existsSync(path.join(vendModules, rel))) {
       console.error(`publish: vendored node_modules missing ${rel} — aborting.`);
+      rmSync(vendorKeyFile, { force: true });
       process.exit(1);
     }
   }
-  const verifyCore = spawnSync(process.execPath, ['--input-type=module', '-e',
-    "await Promise.all([import('@modelcontextprotocol/sdk/client/index.js'), import('mammoth'), import('pdf-parse')]);"], {
+  // Load check with the SAME pinned node that ships (native addon ABI included).
+  const verifyCore = spawnSync(portableNode, ['--input-type=module', '-e',
+    "await Promise.all([import('@modelcontextprotocol/sdk/client/index.js'), import('mammoth'), import('pdf-parse'), import('ssh2')]);"
+    + " const { createCanvas } = await import('@napi-rs/canvas'); const c = createCanvas(2, 2);"
+    + " if (!c.getContext('2d')) throw new Error('canvas 2d context unavailable'); console.log('publish: canvas createCanvas(2,2) OK');"], {
     cwd: vendorBuild,
     env: vendorEnv,
     stdio: 'inherit',
@@ -335,14 +414,72 @@ if (!skipVendor) {
   // Written only after the package + runtime load checks pass (also on reuse),
   // so a half-finished or broken install is never treated as reusable.
   writeFileSync(vendorKeyFile, `${vendorKey}\n`, 'utf8');
-  const vendorDst = path.join(appDir, 'nm');
-  if (existsSync(vendorDst)) rmSync(vendorDst, { recursive: true, force: true });
-  cpSync(vendModules, vendorDst, { recursive: true });
-  console.log('publish: vendored core node_modules -> stage/app/nm (offline install)');
+  vendModulesForPe = vendModules;
+  for (const stale of ['nm', 'nm.tar', 'nm.tar.json']) rmSync(path.join(appDir, stale), { recursive: true, force: true });
+  packBundleTar(vendModules, path.join(appDir, 'nm.tar'), 'node_modules');
+  console.log('publish: vendored core node_modules -> stage/app/nm.tar (offline install)');
 } else {
   console.log('publish: --no-vendor-node-modules — offline core deps NOT bundled (install needs network)');
   const onlineMarker = path.join(appDir, 'tools', 'install', 'ALLOW-ONLINE-CORE-DEPS');
   writeFileSync(onlineMarker, 'developer/slim package explicitly allows online core dependency install\n', 'utf8');
+}
+
+// --- Visual C++ runtime dependency check (PE import tables) ---------------
+// App-local VC++ DLLs are shipped only when a bundled native binary imports
+// them; the result is recorded for the installer preflight either way.
+{
+  const canvasPackage = String(runtimeCatalog?.canvas?.package ?? '@napi-rs/canvas-win32-x64-msvc');
+  const canvasBinary = String(runtimeCatalog?.canvas?.binary ?? 'skia.win32-x64-msvc.node');
+  const peTargets = [
+    ['runtime/node/node.exe', portableNode],
+    [`node_modules/${canvasPackage}/${canvasBinary}`, vendModulesForPe ? path.join(vendModulesForPe, ...canvasPackage.split('/'), canvasBinary) : null],
+    ['runtime/oss-sidecars/bin/ast-grep.exe', path.join(root, 'runtime', 'oss-sidecars', 'bin', 'ast-grep.exe')],
+  ];
+  const binaries = [];
+  for (const [rel, file] of peTargets) {
+    if (!file || !existsSync(file)) {
+      binaries.push({ path: rel, present: false, note: 'not present at build time (installed later or not bundled)' });
+      continue;
+    }
+    const { imports } = readPeImports(file);
+    const vc = imports.filter((name) => VC_RUNTIME_DLLS.includes(name));
+    binaries.push({ path: rel, present: true, imports, vc_runtime: vc });
+    console.log(`publish: PE imports ${rel}: ${vc.length ? `needs ${vc.join(', ')}` : 'no VC++ runtime DLL'}`);
+  }
+  const needed = [...new Set(binaries.flatMap((b) => b.vc_runtime ?? []))];
+  const pinned = Array.isArray(runtimeCatalog?.vc_runtime?.dlls) ? runtimeCatalog.vc_runtime.dlls : [];
+  const shipped = [];
+  if (needed.length) {
+    for (const dll of needed) {
+      const entry = pinned.find((d) => String(d?.name ?? '').toLowerCase() === dll);
+      const src = entry ? path.join(root, 'tools', 'cache', 'vc-runtime', String(entry.name)) : null;
+      if (!entry || !existsSync(src)
+        || createHash('sha256').update(readFileSync(src)).digest('hex') !== String(entry.sha256 ?? '').toLowerCase()) {
+        console.error(
+          `publish: ${dll} is imported by a bundled binary but no SHA-pinned redistributable copy is configured `
+          + '(optional-runtimes.json vc_runtime.dlls + tools/cache/vc-runtime/). Aborting.',
+        );
+        process.exit(1);
+      }
+      for (const dstDir of ['runtime/node', 'runtime/oss-sidecars/bin']) {
+        mkdirSync(path.join(appDir, ...dstDir.split('/')), { recursive: true });
+        cpSync(src, path.join(appDir, ...dstDir.split('/'), String(entry.name)));
+      }
+      shipped.push({ name: String(entry.name), sha256: String(entry.sha256).toLowerCase() });
+    }
+  }
+  const prereqs = {
+    schema: 1,
+    generated_at: new Date().toISOString(),
+    node: { version: nodePin.version, sha256: String(nodePin.sha256).toLowerCase() },
+    vc_runtime_required: needed.length > 0,
+    vc_runtime_dlls: shipped,
+    vc_runtime_dirs: needed.length ? ['runtime/node', 'runtime/oss-sidecars/bin'] : [],
+    binaries,
+  };
+  mkdirSync(path.join(appDir, 'runtime'), { recursive: true });
+  writeFileSync(path.join(appDir, 'runtime', 'runtime-prereqs.json'), `${JSON.stringify(prereqs, null, 2)}\n`, 'utf8');
+  console.log(`publish: runtime-prereqs.json written (vc_runtime_required=${prereqs.vc_runtime_required})`);
 }
 
 const deployDefaultsPath = path.join(appDir, 'core', 'config', 'defaults', 'deploy-defaults.json');
@@ -385,11 +522,6 @@ if (existsSync(shellProj)) {
     if (existsSync(junkPath)) rmSync(junkPath, { recursive: true, force: true });
   }
   // Slim: MYAgent.exe is the entry. bin/my-agent is the same self-contained publish (~70 MB extra).
-  if (nodeDeferred) {
-    const dupBin = path.join(appDir, 'bin');
-    if (existsSync(dupBin)) rmSync(dupBin, { recursive: true, force: true });
-    console.log('publish: slim — dropped duplicate bin/my-agent');
-  }
 }
 
 // Same for the `updater` lane: bin/my-agent-updater is already fresh.
@@ -441,17 +573,12 @@ zip 구조: install.bat (루트) + app\\ (본체)
 업데이트: UPDATE.bat (delta zip, data/ 보존)
 관리자 명령: tools\commands\
 
-Node: ${
-  skipNode
-    ? nodeDeferred
-      ? 'install 시 nodejs.org 에서 다운로드 (인터넷 필요)'
-      : '이번 빌드: 미포함'
-    : 'runtime/node/node.exe 포함'
-}
+Node: runtime/node — Node.js ${nodePin.version} + npm 포함 (설치 중 다운로드 없음)
 조직 전용 기능: 별도의 서명된 모듈 업데이트로 설치
 
-install 시 필수 다운로드 (인터넷 필요 · 모든 PC 동일 런타임 경험 · 토큰/유료키 불필요):
-  · runtime/node — Node.js
+설치 로그: C:\\ProgramData\\MYAgent\\install-logs\\install-<날짜시각>-<PC명>-<사용자>-<runId>.log
+
+선택 기능만 설치 때 다운로드 (체크한 경우 · 토큰/유료키 불필요):
   · runtime/ffmpeg — 영상 첨부 키프레임
   · runtime/playwright/browsers — web_dev 브라우저 도구 (Chromium)
   · runtime/oss-sidecars — markitdown / repomix / ast-grep
@@ -472,10 +599,7 @@ if (existsSync(koreanInstall)) {
 }
 
 mkdirSync(outDir, { recursive: true });
-const slimZip = nodeDeferred;
-const zipName = slimZip
-  ? `MYAgent-v${ver}-install-slim.zip`
-  : `MYAgent-v${ver}-install.zip`;
+const zipName = `MYAgent-v${ver}-install.zip`;
 const zipPath = path.join(outDir, zipName);
 
 if (process.platform === 'win32') {
@@ -510,18 +634,26 @@ const verifyArgs = [
   '--zip-path',
   zipPath,
 ];
-if (skipNode) verifyArgs.push('--no-node');
-if (nodeDeferred) verifyArgs.push('--node-mode=deferred');
 if (skipVendor) verifyArgs.push('--no-vendor-node-modules');
 const verify = spawnSync(process.execPath, verifyArgs, { cwd: root, stdio: 'inherit' });
 if (verify.status !== 0) process.exit(verify.status ?? 1);
 
+// Release gate on the final archive itself: extract it outside the source tree
+// and load canvas / pdf-parse / MCP / mammoth / ssh2 with the bundled node.exe.
+if (!skipVendor) {
+  const isolated = spawnSync(
+    process.execPath,
+    [path.join(root, 'tools', 'verify-install-zip-isolated.mjs'), '--zip', zipPath],
+    { cwd: root, stdio: 'inherit' },
+  );
+  if (isolated.status !== 0) {
+    console.error('publish: final install ZIP failed the isolated load check; not marking it as latest');
+    process.exit(isolated.status ?? 1);
+  }
+}
+
 // Update the latest pointer only after the actual archive—not merely stage/app—
 // has passed the root/app/offline-dependency inventory contract.
-if (slimZip) {
-  writeFileSync(path.join(outDir, 'LATEST_SLIM_INSTALL_ZIP.txt'), zipPath + '\n');
-} else {
-  writeFileSync(path.join(outDir, 'LATEST_INSTALL_ZIP.txt'), zipPath + '\n');
-}
+writeFileSync(path.join(outDir, 'LATEST_INSTALL_ZIP.txt'), zipPath + '\n');
 
 console.log('Published ->', zipPath);

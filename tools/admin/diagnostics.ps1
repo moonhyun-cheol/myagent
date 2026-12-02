@@ -19,7 +19,16 @@ if (Test-Path (Join-Path $Root 'manifest.json')) {
 }
 
 $nodeEmb = Join-Path $Root 'runtime\node\node.exe'
-Write-Host "Node   : $(if (Test-Path $nodeEmb) { 'embedded ' + $nodeEmb } else { 'system PATH' })"
+Write-Host "Node   : $(if (Test-Path $nodeEmb) { 'embedded ' + $nodeEmb } else { 'MISSING (RUNTIME_PREREQ_MISSING:node) - reinstall from the complete install ZIP' })"
+
+# Installer logs always live in one absolute folder on every PC.
+$installLogDir = 'C:\ProgramData\MYAgent\install-logs'
+if (-not (Test-Path -LiteralPath $installLogDir) -and (Test-Path -LiteralPath 'C:\MYAgent-logs')) { $installLogDir = 'C:\MYAgent-logs' }
+Write-Host "Install logs: $installLogDir"
+foreach ($name in @('last-install.log', 'last-failure.log')) {
+  $p = Join-Path $installLogDir $name
+  if (Test-Path -LiteralPath $p) { Write-Host "  $name : $p ($((Get-Item -LiteralPath $p).LastWriteTime))" }
+}
 
 Write-Host ''
 Write-Host '--- API health ---' -ForegroundColor Yellow
@@ -37,10 +46,9 @@ try {
   $diag | ConvertTo-Json -Depth 5 | Write-Host
 } catch {
   Write-Host '(start API with MYAgent.exe for full diagnostics)'
-  if (Test-Path (Join-Path $Root 'core\dist\main.js')) {
+  if ((Test-Path (Join-Path $Root 'core\dist\main.js')) -and (Test-Path $nodeEmb)) {
     $env:MY_AGENT_ROOT = $Root
-    $node = if (Test-Path $nodeEmb) { $nodeEmb } else { 'node' }
-    & $node (Join-Path $Root 'tools\cqr-admin.mjs') machine-id 2>$null
+    & $nodeEmb (Join-Path $Root 'tools\cqr-admin.mjs') machine-id 2>$null
   }
 }
 

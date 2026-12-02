@@ -71,7 +71,7 @@ for (const name of ['budget.xlsx', 'legacy.xls', 'macro.xlsm', 'brief.pptx', 'ma
 assert.equal(isMarkitdownAttachment('notes.txt'), false);
 const markitdownRequirements = readFileSync(path.join(root, 'tools/requirements-oss-sidecars.txt'), 'utf8');
 assert.match(markitdownRequirements, /markitdown\[pptx,xlsx,xls,outlook\]/);
-assert.match(bootstrap, /\$bundleVersion\s*=\s*4/);
+assert.match(bootstrap, /\$bundleVersion\s*=\s*5/);
 
 const settingsModal = [
   'ui/workspace/src/components/SettingsModal.tsx',

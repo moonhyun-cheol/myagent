@@ -5,18 +5,132 @@ function Get-OptionalRuntimeIds {
   return @('playwright', 'ffmpeg', 'markitdown', 'repomix', 'ast_grep')
 }
 
+function Get-OptionalRuntimeStepWeight([string]$Id) {
+  switch ($Id) {
+    'playwright' { return 20 }
+    'ffmpeg' { return 8 }
+    'markitdown' { return 8 }
+    'repomix' { return 5 }
+    'ast_grep' { return 3 }
+    default { return 5 }
+  }
+}
+
+<#
+.SYNOPSIS
+  Ordered install step plan shared by install.ps1 (emits ##CQR-STEP) and
+  install-ui.ps1 (renders the list and weight-based progress before any output).
+#>
+function Get-CqrInstallStepPlan {
+  param([string]$Root = '', [string[]]$Optional = @())
+  $catalog = if ($Root) { Get-OptionalRuntimeCatalog $Root } else { $null }
+  $labels = $null
+  if ($catalog -and $catalog.installer_ui) { $labels = $catalog.installer_ui.steps }
+  $plan = New-Object System.Collections.Generic.List[object]
+  foreach ($step in @(
+    @{ Id = 'preflight'; Weight = 5; Fallback = 'Preflight' },
+    @{ Id = 'copy'; Weight = 30; Fallback = 'Copy product files' },
+    @{ Id = 'node'; Weight = 5; Fallback = 'Node/npm check' },
+    @{ Id = 'core_restore'; Weight = 20; Fallback = 'Restore core components' },
+    @{ Id = 'core_verify'; Weight = 10; Fallback = 'Verify core components (canvas)' }
+  )) {
+    $label = if ($labels -and $labels.($step.Id)) { [string]$labels.($step.Id) } else { $step.Fallback }
+    [void]$plan.Add([pscustomobject]@{ Id = $step.Id; Weight = $step.Weight; Label = $label })
+  }
+  foreach ($id in @(Get-OptionalRuntimeIds)) {
+    if (@($Optional) -notcontains $id) { continue }
+    $label = $id
+    if ($catalog) {
+      $hit = @($catalog.optional_runtimes | Where-Object { [string]$_.id -eq $id } | Select-Object -First 1)
+      if ($hit.Count -gt 0 -and $hit[0].label) { $label = [string]$hit[0].label }
+    }
+    [void]$plan.Add([pscustomobject]@{ Id = "opt_$id"; Weight = (Get-OptionalRuntimeStepWeight $id); Label = $label })
+  }
+  $finishLabel = if ($labels -and $labels.finish) { [string]$labels.finish } else { 'Finish' }
+  [void]$plan.Add([pscustomobject]@{ Id = 'finish'; Weight = 5; Label = $finishLabel })
+  return $plan.ToArray()
+}
+
+<#
+.SYNOPSIS
+  {version, sha256} recorded for one optional runtime: the catalog pin version and
+  the pinned artifact SHA-256 (or the lock file SHA-256 for lock-based installs).
+#>
+function Get-OptionalRuntimePinInfo([string]$Root, [string]$Id) {
+  $info = [ordered]@{ version = $null; sha256 = $null }
+  $catalog = Get-OptionalRuntimeCatalog $Root
+  if (-not $catalog) { return $info }
+  $hit = @($catalog.optional_runtimes | Where-Object { [string]$_.id -eq $Id } | Select-Object -First 1)
+  if ($hit.Count -eq 0 -or -not $hit[0].pin) { return $info }
+  $pin = $hit[0].pin
+  if ($pin.version) { $info.version = [string]$pin.version }
+  if ($pin.sha256) {
+    $info.sha256 = ([string]$pin.sha256).ToLowerInvariant()
+  } elseif ($pin.lock) {
+    $lock = Join-Path $Root ([string]$pin.lock)
+    if (Test-Path -LiteralPath $lock) { $info.sha256 = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() }
+  }
+  return $info
+}
+
+<#
+.SYNOPSIS
+  Pinned downloads (url/sha256/file) needed by the selected optional runtimes, for
+  the parallel SHA-cache prefetch. Lock-based installs (npm/pip) are not listed.
+#>
+function Get-OptionalRuntimePrefetchList([string]$Root, [string[]]$Selected = @()) {
+  $out = New-Object System.Collections.Generic.List[object]
+  $catalog = Get-OptionalRuntimeCatalog $Root
+  if (-not $catalog) { return @() }
+  foreach ($id in @($Selected)) {
+    $hit = @($catalog.optional_runtimes | Where-Object { [string]$_.id -eq $id } | Select-Object -First 1)
+    if ($hit.Count -eq 0 -or -not $hit[0].pin) { continue }
+    $pin = $hit[0].pin
+    foreach ($p in @($pin, $pin.uv, $pin.python)) {
+      if ($p -and $p.url -and $p.sha256 -and $p.file) {
+        [void]$out.Add([pscustomobject]@{ Url = [string]$p.url; Sha256 = [string]$p.sha256; FileName = [string]$p.file })
+      }
+    }
+  }
+  return $out.ToArray()
+}
+
+function Resolve-OptionalRuntimeFailureCode([string[]]$Lines = @()) {
+  $pattern = '\b(DOWNLOAD_HASH_MISMATCH|DOWNLOAD_FAILED|RUNTIME_PREREQ_MISSING(?::[a-z_]+)?|RUNTIME_PIN_MISSING(?::[a-z_]+)?|RUNTIME_PIN_INVALID|NPM_FILE_LOCKED|NPM_INSTALL_FAILED|PIP_INSTALL_FAILED|ARCHIVE_EXTRACT_FAILED)\b'
+  foreach ($line in @($Lines)) {
+    $m = [regex]::Match([string]$line, $pattern)
+    if ($m.Success) { return $m.Groups[1].Value }
+  }
+  return 'OPTIONAL_INSTALL_FAILED'
+}
+
+function Write-OptionalRuntimeResultLine([object]$Result) {
+  $ver = if ($Result.installed_version) { [string]$Result.installed_version } else { '-' }
+  $code = if ($Result.failure_code) { [string]$Result.failure_code } else { '-' }
+  Write-Host ('##CQR-RUNTIME id={0} state={1} version={2} ms={3} code={4}' -f $Result.id, $Result.state, $ver, [int]$Result.duration_ms, $code)
+}
+
+function Write-OptionalRuntimeStep([string]$Id, [string]$State, [int]$Weight, [string]$Label) {
+  if (Get-Command Write-CqrStep -ErrorAction SilentlyContinue) {
+    Write-CqrStep -Id $Id -State $State -Weight $Weight -Label $Label
+  } else {
+    Write-Host ('##CQR-STEP id={0} state={1} weight={2} label={3}' -f $Id, $State, $Weight, $Label)
+  }
+}
+
 function Test-OptionalRuntimeCommand {
   param(
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$FilePath,
-    [string[]]$ArgumentList = @('--version')
+    [string[]]$ArgumentList = @('--version'),
+    [int]$TimeoutSec = 20
   )
   if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
   try {
     if (-not (Get-Command Invoke-CqrNativeTimed -ErrorAction SilentlyContinue)) {
       . (Join-Path $Root 'tools\cqr-native.ps1')
     }
-    return (Invoke-CqrNativeTimed -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSec 20 -WorkingDirectory $Root) -eq 0
+    return (Invoke-CqrNativeTimed -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSec $TimeoutSec -WorkingDirectory $Root) -eq 0
   } catch {
     return $false
   }
@@ -39,7 +153,7 @@ function Test-OptionalRuntimeInstalled {
       return $versionOk -and (Test-Path -LiteralPath $marker) -and $browser.Count -gt 0
     }
     'ffmpeg' { return Test-OptionalRuntimeCommand -Root $Root -FilePath (Join-Path $Root 'runtime\ffmpeg\ffmpeg.exe') -ArgumentList @('-version') }
-    'markitdown' { return Test-OptionalRuntimeCommand -Root $Root -FilePath (Join-Path $Root 'runtime\oss-sidecars\venv\Scripts\markitdown.exe') -ArgumentList @('--help') }
+    'markitdown' { return Test-OptionalRuntimeCommand -Root $Root -FilePath (Join-Path $Root 'runtime\oss-sidecars\venv\Scripts\markitdown.exe') -ArgumentList @('--help') -TimeoutSec 120 }
     'repomix' {
       $packageRoot = Join-Path $Root 'runtime\oss-sidecars\node_modules\repomix'
       $pkgPath = Join-Path $packageRoot 'package.json'
@@ -165,7 +279,8 @@ function Save-OptionalRuntimeSelection {
     [Parameter(Mandatory = $true)][string]$Root,
     [string[]]$Selected = @(),
     [string[]]$Installed = @(),
-    [string[]]$Failed = @()
+    [string[]]$Failed = @(),
+    [object[]]$Results = @()
   )
   $valid = Get-OptionalRuntimeIds
   $sel = New-Object System.Collections.Generic.List[string]
@@ -183,14 +298,33 @@ function Save-OptionalRuntimeSelection {
   $destDir = Join-Path $Root 'data\config'
   New-Item -ItemType Directory -Force -Path $destDir | Out-Null
   $stamp = Get-Date -Format o
+  # Per-runtime install record: installed_version, sha256, duration_ms,
+  # failure_code and log_path (the run log that produced it).
+  $runtimeMap = [ordered]@{}
+  foreach ($r in @($Results)) {
+    if (-not $r -or -not $r.id -or ($valid -notcontains [string]$r.id)) { continue }
+    $runtimeMap[[string]$r.id] = [ordered]@{
+      state = [string]$r.state
+      installed_version = $r.installed_version
+      sha256 = $r.sha256
+      duration_ms = [int]$r.duration_ms
+      failure_code = $r.failure_code
+      log_path = $r.log_path
+      at = $r.at
+    }
+  }
+  $runtimesJson = if ($runtimeMap.Count -gt 0) { $runtimeMap | ConvertTo-Json -Depth 4 -Compress } else { '{}' }
+  $logJson = if ($env:MY_AGENT_INSTALL_LOG) { '"' + ($env:MY_AGENT_INSTALL_LOG -replace '\\', '\\' -replace '"', '\"') + '"' } else { 'null' }
   $json = @"
 {
-  "version": 2,
+  "version": 3,
   "selected": $(ConvertTo-JsonStringArray @($sel)),
   "requested": $(ConvertTo-JsonStringArray @($sel)),
   "installed": $(ConvertTo-JsonStringArray @($Installed)),
   "failed": $(ConvertTo-JsonStringArray @($Failed)),
   "skipped": $(ConvertTo-JsonStringArray @($skipped)),
+  "runtimes": $runtimesJson,
+  "log_path": $logJson,
   "updated_at": "$stamp"
 }
 "@
@@ -235,8 +369,8 @@ function Install-SelectedOptionalRuntimes {
   }
   $labels = @{
     playwright   = 'Installing Playwright (browser tools, ~300MB)...'
-    ffmpeg       = 'Installing ffmpeg (video attachments, ~80MB)...'
-    markitdown   = 'Installing MarkItDown (Excel/PowerPoint/email, ~60MB)...'
+    ffmpeg       = 'Installing pinned ffmpeg (video attachments, ~220MB)...'
+    markitdown   = 'Installing pinned MarkItDown + Python (Excel/PowerPoint/email, ~270MB)...'
     repomix      = 'Installing Repomix (repo pack, ~20MB)...'
     ast_grep     = 'Installing ast-grep (code structure search, ~15MB)...'
   }
@@ -254,20 +388,50 @@ function Install-SelectedOptionalRuntimes {
   if (-not (Test-Path -LiteralPath $psHost)) { $psHost = 'powershell.exe' }
   $optionalFailures = New-Object System.Collections.Generic.List[string]
   $optionalInstalled = New-Object System.Collections.Generic.List[string]
+  $results = New-Object System.Collections.Generic.List[object]
+  $stepLabels = @{}
+  foreach ($s in @(Get-CqrInstallStepPlan -Root $Root -Optional @($Selected))) { $stepLabels[$s.Id] = $s.Label }
+
+  # Independent pinned downloads go into the SHA cache first, up to 3 at a time;
+  # extraction, npm and pip below stay sequential and then hit the cache.
+  $prefetch = @(Get-OptionalRuntimePrefetchList -Root $Root -Selected @($Selected))
+  if ($prefetch.Count -gt 0) {
+    try {
+      if (-not (Get-Command Invoke-CqrPrefetchArtifacts -ErrorAction SilentlyContinue)) { . (Join-Path $Root 'tools\cqr-native.ps1') }
+      Invoke-CqrPrefetchArtifacts -Artifacts $prefetch -MaxParallel 3
+    } catch {
+      Write-Warning "optional prefetch skipped: $($_.Exception.Message)"
+    }
+  }
 
   foreach ($id in @(Get-OptionalRuntimeIds)) {
+    $pinInfo = Get-OptionalRuntimePinInfo $Root $id
     if (@($Selected) -notcontains $id) {
       Write-Host ""
       Write-Host "[SKIP] $id (not selected)"
-      if (Test-OptionalRuntimeInstalled -Root $Root -Id $id) { [void]$optionalInstalled.Add($id) }
+      if (Test-OptionalRuntimeInstalled -Root $Root -Id $id) {
+        [void]$optionalInstalled.Add($id)
+        $kept = [pscustomobject]@{ id = $id; state = 'kept'; installed_version = $pinInfo.version; sha256 = $pinInfo.sha256; duration_ms = 0; failure_code = $null; log_path = $env:MY_AGENT_INSTALL_LOG; at = (Get-Date -Format o) }
+        [void]$results.Add($kept)
+      }
       continue
     }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $childLines = New-Object System.Collections.Generic.List[string]
     $rel = $map[$id]
     $scriptPath = Join-Path $Root $rel
+    $stepId = "opt_$id"
+    $stepWeight = Get-OptionalRuntimeStepWeight $id
+    $stepLabel = if ($stepLabels.ContainsKey($stepId)) { [string]$stepLabels[$stepId] } else { $id }
+    Write-OptionalRuntimeStep $stepId 'start' $stepWeight $stepLabel
     if (-not (Test-Path -LiteralPath $scriptPath)) {
       Write-Host ""
       Write-Host "WARN: missing $rel - skipping $id"
       [void]$optionalFailures.Add($id)
+      $missing = [pscustomobject]@{ id = $id; state = 'failed'; installed_version = $null; sha256 = $pinInfo.sha256; duration_ms = [int]$sw.ElapsedMilliseconds; failure_code = 'RUNTIME_PREREQ_MISSING:bootstrap'; log_path = $env:MY_AGENT_INSTALL_LOG; at = (Get-Date -Format o) }
+      [void]$results.Add($missing)
+      Write-OptionalRuntimeResultLine $missing
+      Write-OptionalRuntimeStep $stepId 'fail' $stepWeight $stepLabel
       continue
     }
     Write-Host ""
@@ -280,7 +444,7 @@ function Install-SelectedOptionalRuntimes {
       # required product transaction.
       $ErrorActionPreference = 'Continue'
       & $psHost -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Root $Root 2>&1 |
-        ForEach-Object { Write-Host ([string]$_) }
+        ForEach-Object { $s = [string]$_; [void]$childLines.Add($s); Write-Host $s }
       if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
     } catch {
       Write-Warning "optional runtime '$id' could not start: $($_.Exception.Message)"
@@ -288,11 +452,21 @@ function Install-SelectedOptionalRuntimes {
     } finally {
       $ErrorActionPreference = $previousErrorAction
     }
+    $sw.Stop()
     if ($code -ne 0 -or -not (Test-OptionalRuntimeInstalled -Root $Root -Id $id)) {
-      Write-Warning "optional runtime '$id' did not finish (exit $code). The core app is still installed; to add it later, run install.bat again with internet access and check it."
+      $failureCode = Resolve-OptionalRuntimeFailureCode @($childLines)
+      Write-Warning "optional runtime '$id' did not finish (exit $code, $failureCode). The core app is still installed; to add it later, run install.bat again with internet access and check it."
       [void]$optionalFailures.Add($id)
+      $failed = [pscustomobject]@{ id = $id; state = 'failed'; installed_version = $null; sha256 = $pinInfo.sha256; duration_ms = [int]$sw.ElapsedMilliseconds; failure_code = $failureCode; log_path = $env:MY_AGENT_INSTALL_LOG; at = (Get-Date -Format o) }
+      [void]$results.Add($failed)
+      Write-OptionalRuntimeResultLine $failed
+      Write-OptionalRuntimeStep $stepId 'fail' $stepWeight $stepLabel
     } else {
       [void]$optionalInstalled.Add($id)
+      $ok = [pscustomobject]@{ id = $id; state = 'installed'; installed_version = $pinInfo.version; sha256 = $pinInfo.sha256; duration_ms = [int]$sw.ElapsedMilliseconds; failure_code = $null; log_path = $env:MY_AGENT_INSTALL_LOG; at = (Get-Date -Format o) }
+      [void]$results.Add($ok)
+      Write-OptionalRuntimeResultLine $ok
+      Write-OptionalRuntimeStep $stepId 'ok' $stepWeight $stepLabel
     }
   }
 
@@ -301,5 +475,5 @@ function Install-SelectedOptionalRuntimes {
     Write-Host ("Optional runtimes not installed: " + ($optionalFailures -join ', '))
     Write-Host "These are optional and the core app is installed. To add them, run install.bat again with internet access."
   }
-  return [pscustomobject]@{ Installed = @($optionalInstalled); Failed = @($optionalFailures) }
+  return [pscustomobject]@{ Installed = @($optionalInstalled); Failed = @($optionalFailures); Results = $results.ToArray() }
 }

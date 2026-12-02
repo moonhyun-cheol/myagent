@@ -30,6 +30,12 @@ const optionalHelpers = read('tools/install/optional-runtimes.ps1');
 const installOptional = read('tools/install/install-optional.ps1');
 const installUi = read('tools/install/install-ui.ps1');
 const ossSidecars = read('tools/bootstrap-oss-sidecars.ps1');
+const cqrNative = read('tools/cqr-native.ps1');
+const preflight = read('tools/install/install-preflight.ps1');
+const npmDeps = read('tools/bootstrap-npm-deps.ps1');
+const coreDeps = read('tools/core-npm-deps.ps1');
+const publishSrc = read('tools/publish.mjs');
+const embedSrc = read('tools/embed-portable-node.mjs');
 const catalog = JSON.parse(read('core/config/defaults/optional-runtimes.json'));
 
 assert.ok(
@@ -116,7 +122,36 @@ assert.match(restore, /RetainBackup/);
 assert.match(playwright, /Chromium launch smoke failed/);
 assert.match(playwrightRuntime, /preserved the invalid user-overrides\.json unchanged/);
 assert.match(playwright, /Enable-PlaywrightLocalhostPolicy/);
-assert.match(optionalHelpers, /ForEach-Object \{ Write-Host/);
+assert.match(optionalHelpers, /ForEach-Object \{ [^}]*Write-Host \$s \}/, 'optional child output must stay visible in the install log');
+assert.match(optionalHelpers, /Invoke-CqrPrefetchArtifacts -Artifacts \$prefetch -MaxParallel 3/, 'pinned optional downloads are prefetched up to 3 at a time');
+assert.match(optionalHelpers, /##CQR-RUNTIME id=/, 'optional results are reported for the finish-screen summary');
+for (const field of ['installed_version', 'sha256', 'duration_ms', 'failure_code', 'log_path']) {
+  assert.match(optionalHelpers, new RegExp(`${field} =`), `optional-runtimes.json must record ${field}`);
+}
+{
+  // P2 pins: every downloadable optional runtime is fixed by version + SHA-256 (or an exact lock).
+  const pinCatalog = JSON.parse(read('core/config/defaults/optional-runtimes.json'));
+  const pinOf = (id) => pinCatalog.optional_runtimes.find((item) => item.id === id)?.pin;
+  const sha = /^[0-9a-f]{64}$/;
+  for (const id of ['ffmpeg', 'ast_grep']) {
+    const pin = pinOf(id);
+    assert.ok(pin?.version && sha.test(pin.sha256) && /^https:\/\//.test(pin.url) && pin.file, `${id} needs a version/url/sha256/file pin`);
+    assert.doesNotMatch(pin.url, /release-essentials|latest/, `${id} pin must not be a moving URL`);
+  }
+  const md = pinOf('markitdown');
+  for (const sub of ['uv', 'python']) assert.ok(md?.[sub]?.version && sha.test(md[sub].sha256), `markitdown ${sub} pin required`);
+  const mdLock = read(md.lock);
+  assert.match(mdLock, /--hash=sha256:/, 'markitdown lock must carry hashes');
+  assert.match(mdLock, new RegExp(`^markitdown==${md.version.replace(/\./g, '\\.')}`, 'm'));
+  const rx = pinOf('repomix');
+  const rxLock = JSON.parse(read(rx.lock));
+  assert.equal(rxLock.packages?.['node_modules/repomix']?.version, rx.version, 'repomix lock must match the pin');
+  assert.equal(JSON.parse(read('tools/oss-sidecars-package.json')).dependencies?.repomix, rx.version, 'repomix dependency must be the exact pin');
+  assert.doesNotMatch(ossSidecars, /pip['"]?, ['"]install['"]?, ['"]--upgrade/, 'no pip self-upgrade');
+  assert.match(ossSidecars, /--require-hashes/);
+  assert.match(ossSidecars, /Arguments @\('ci'\)/, 'repomix installs with npm ci from the lock');
+  assert.match(read('tools/bootstrap-ffmpeg.ps1'), /Get-CqrPinnedArtifact/);
+}
 assert.match(install, /Run id: \$InstallRunId/);
 assert.ok(
   install.indexOf('$targetFull = Get-FullPath $target') < install.indexOf("$completionMarker = Join-Path $targetFull 'INSTALL-DONE.txt'"),
@@ -128,7 +163,8 @@ assert.match(installUi, /Show-FeatureChecklist \$sourceFull \$TargetDir/);
 assert.match(installUi, /Installation complete \(some features skipped\)/);
 assert.match(installUi, /OPTIONAL_RUNTIME_STATE_WRITE_FAILED/);
 assert.doesNotMatch(installUi, /treating as success/, 'a stale completion marker must never override a failed exit code');
-assert.match(optionalHelpers, /"version": 2/);
+assert.match(optionalHelpers, /"version": 3/);
+assert.match(optionalHelpers, /"runtimes": \$runtimesJson/);
 assert.match(optionalHelpers, /"requested"/);
 assert.match(optionalHelpers, /"installed"/);
 assert.match(optionalHelpers, /"failed"/);
@@ -139,7 +175,57 @@ assert.match(optionalHelpers, /markitdown\.exe.*--help/s);
 assert.match(optionalHelpers, /ast-grep\.exe.*--version/s);
 assert.match(ossSidecars, /requested features are incomplete/);
 assert.match(read('tools/cqr-native.ps1'), /ConvertTo-CqrNativeArgument/);
-assert.match(playwright, /ConvertTo-CqrNativeArgument/);
+assert.doesNotMatch(playwright, /function Invoke-CqrNativeTimed/, 'playwright must use the shared captured-output runner');
+assert.match(playwright, /Invoke-CqrNpm/);
+
+// Node pin: one source of truth, bundled with npm, never downloaded by a release install.
+assert.match(catalog.node?.pin?.version ?? '', /^\d+\.\d+\.\d+$/);
+assert.match(catalog.node?.pin?.sha256 ?? '', /^[a-f0-9]{64}$/);
+assert.match(bootstrapNodeIfNeeded, /CORE_BUNDLE_INCOMPLETE:node/);
+assert.match(bootstrapNodeIfNeeded, /node_modules\.tar/);
+assert.doesNotMatch(bootstrapNodeIfNeeded, /releaseVersion = '22/, 'Node version must come from optional-runtimes.json node.pin');
+assert.doesNotMatch(bootstrapNode, /CQR_NODE_VERSION/, 'bootstrap-node reads only the catalog pin (or explicit params)');
+assert.doesNotMatch(embedSrc, /=\s*process\.execPath|\(process\.execPath/, 'embed must use the pinned official zip, not the build PC node');
+assert.match(publishSrc, /Node pin OK/);
+assert.match(publishSrc, /createCanvas\(2, 2\)/);
+assert.match(publishSrc, /schema: 2/);
+assert.match(publishSrc, /readPeImports/);
+assert.match(publishSrc, /MAX_BUNDLE_REL_PATH = 160/);
+assert.doesNotMatch(publishSrc, /npm\.cmd/, 'vendor build must always use the bundled npm-cli');
+// canvas binary is a hard core dependency.
+assert.match(coreDeps, /skia\.win32-x64-msvc\.node/);
+assert.match(coreDeps, /CORE_DEPENDENCY_CANVAS_BINARY_MISSING/);
+// No PC-installed node/npm/python fallbacks in installer bootstraps.
+for (const [name, src] of [['bootstrap-npm-deps', npmDeps], ['bootstrap-oss-sidecars', ossSidecars], ['bootstrap-playwright', playwright]]) {
+  assert.doesNotMatch(src, /Get-Command (node|npm|python)/, `${name} must not fall back to PATH tools`);
+  assert.doesNotMatch(src, /ProgramFiles/, `${name} must not use Program Files\\nodejs`);
+  assert.doesNotMatch(src, /npm\.cmd/, `${name} must not call npm.cmd`);
+}
+// Shared helpers: fixed log location, hermetic env, bundled npm, curl/tar, step protocol.
+assert.match(cqrNative, /C:\\ProgramData\\MYAgent/);
+assert.match(cqrNative, /C:\\MYAgent-logs/);
+assert.match(cqrNative, /function Set-CqrHermeticEnv/);
+assert.match(cqrNative, /function Invoke-CqrNpm/);
+assert.match(cqrNative, /--ignore-scripts/);
+assert.match(cqrNative, /NODE_EXTRA_CA_CERTS/);
+assert.match(cqrNative, /NPM_FILE_LOCKED/);
+assert.match(cqrNative, /--retry-all-errors/);
+assert.match(cqrNative, /'tar\.exe'/);
+assert.match(cqrNative, /##CQR-STEP id=/);
+assert.match(install, /Write-CqrSummary/);
+assert.match(install, /Invoke-InstallPreflight/);
+assert.match(preflight, /INSTALL_PATH_TOO_LONG/);
+assert.match(preflight, /RUNTIME_PREREQ_MISSING:vcruntime/);
+assert.match(preflight, /registry\.npmjs\.org/);
+assert.doesNotMatch(installUi, /function Get-StageText/, 'UI must read only ##CQR-STEP, never raw log text');
+assert.match(installUi, /Update-StepFromLine/);
+for (const step of ['preflight', 'copy', 'node', 'core_restore', 'core_verify', 'finish']) {
+  assert.ok(catalog.installer_ui?.steps?.[step], `installer_ui.steps.${step} label missing`);
+}
+for (const code of ['CANVAS_BINARY_MISSING', 'RUNTIME_PREREQ_MISSING', 'CORE_BUNDLE_INCOMPLETE', 'NPM_FILE_LOCKED',
+  'WEBVIEW2_RUNTIME_MISSING', 'INSTALL_DISK_SPACE_LOW', 'DOWNLOAD_FAILED', 'INSTALL_TARGET_IN_USE']) {
+  assert.ok(catalog.installer_ui?.causes?.[code], `installer_ui.causes.${code} guidance missing`);
+}
 
 const repomix = catalog.optional_runtimes.find((item) => item.id === 'repomix');
 const playwrightCatalog = catalog.optional_runtimes.find((item) => item.id === 'playwright');
@@ -150,6 +236,7 @@ assert.ok(
 );
 
 const psFiles = [
+  'tools/cqr-native.ps1',
   'tools/core-npm-deps.ps1',
   'tools/bootstrap-node-if-needed.ps1',
   'tools/bootstrap-node.ps1',
@@ -164,6 +251,7 @@ const psFiles = [
   'tools/bootstrap-markitdown-if-needed.ps1',
   'tools/bootstrap-ast-grep-if-needed.ps1',
   'tools/install/install-paths.ps1',
+  'tools/install/install-preflight.ps1',
   'tools/install/install-transaction.ps1',
   'tools/install/install.ps1',
   'tools/install/install-ui.ps1',
@@ -234,9 +322,14 @@ const optionalStateCheck = [
   `$fixture='${escapePs(path.join(os.tmpdir(), `my-agent-optional-state-${process.pid}`))}'`,
   'Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue',
   'New-Item -ItemType Directory -Force -Path $fixture|Out-Null',
-  "Save-OptionalRuntimeSelection -Root $fixture -Selected @('repomix','ast_grep') -Installed @('ast_grep') -Failed @('repomix')",
+  "$env:MY_AGENT_INSTALL_LOG='C:\\ProgramData\\MYAgent\\install-logs\\install-test.log'",
+  "$res=@([pscustomobject]@{id='ast_grep';state='installed';installed_version='0.45.0';sha256=('a'*64);duration_ms=1200;failure_code=$null;log_path=$env:MY_AGENT_INSTALL_LOG;at='t'},[pscustomobject]@{id='repomix';state='failed';installed_version=$null;sha256=('b'*64);duration_ms=900;failure_code='DOWNLOAD_FAILED';log_path=$env:MY_AGENT_INSTALL_LOG;at='t'})",
+  "Save-OptionalRuntimeSelection -Root $fixture -Selected @('repomix','ast_grep') -Installed @('ast_grep') -Failed @('repomix') -Results $res",
   '$doc=Read-OptionalRuntimeSelection $fixture',
-  "if($doc.version -ne 2){throw 'optional state schema was not upgraded'}",
+  "if($doc.version -ne 3){throw 'optional state schema was not upgraded'}",
+  "if($doc.runtimes.ast_grep.installed_version -ne '0.45.0' -or $doc.runtimes.ast_grep.duration_ms -ne 1200){throw 'runtime install record missing'}",
+  "if($doc.runtimes.repomix.failure_code -ne 'DOWNLOAD_FAILED' -or -not $doc.runtimes.repomix.log_path){throw 'runtime failure record missing'}",
+  "if($doc.log_path -ne $env:MY_AGENT_INSTALL_LOG){throw 'log_path missing'}",
   "if(@($doc.requested) -notcontains 'repomix'){throw 'requested state missing'}",
   "if(@($doc.installed) -notcontains 'ast_grep'){throw 'installed state missing'}",
   "if(@($doc.failed) -notcontains 'repomix'){throw 'failed state missing'}",
@@ -420,7 +513,7 @@ try {
   const runtimeNode = path.join(temp, 'runtime', 'node');
   mkdirSync(tools, { recursive: true });
   mkdirSync(runtimeNode, { recursive: true });
-  for (const name of ['core-npm-deps.ps1', 'restore-core-npm-deps.ps1']) {
+  for (const name of ['core-npm-deps.ps1', 'restore-core-npm-deps.ps1', 'cqr-native.ps1']) {
     copyFileSync(path.join(root, 'tools', name), path.join(tools, name));
   }
   copyFileSync(process.execPath, path.join(runtimeNode, 'node.exe'));
@@ -433,6 +526,11 @@ try {
   seedModule(temp, 'mammoth', 'mammoth');
   seedModule(temp, 'pdf-parse', 'pdf-parse');
   seedModule(temp, 'ssh2', 'ssh2');
+  const canvas = seedModule(temp, '@napi-rs/canvas', '@napi-rs/canvas');
+  writeFileSync(path.join(canvas, 'index.js'), 'export function createCanvas() { return { getContext: () => ({}) }; }\n');
+  const canvasBin = path.join(temp, 'nm', '@napi-rs', 'canvas-win32-x64-msvc');
+  mkdirSync(canvasBin, { recursive: true });
+  writeFileSync(path.join(canvasBin, 'skia.win32-x64-msvc.node'), 'fixture');
   mkdirSync(path.join(temp, 'node_modules'), { recursive: true });
   writeFileSync(path.join(temp, 'node_modules', 'old-runtime.txt'), 'old');
 
@@ -478,5 +576,11 @@ if (existsSync(builtProbePath)) {
     rmSync(isolated, { recursive: true, force: true });
   }
 }
+
+// Release gate runs on the final install ZIP, and delta-shipped ffmpeg bootstrap
+// must keep working with the older tools\cqr-native.ps1 left by an update.
+assert.match(publishSrc, /verify-install-zip-isolated\.mjs/, 'publish must gate on the isolated final-ZIP load check');
+assert.match(read('tools/verify-install-zip-isolated.mjs'), /createCanvas\(1, 1\)[\s\S]*ssh loopback/, 'isolated ZIP gate must load canvas and run ssh loopback');
+assert.match(read('tools/bootstrap-ffmpeg.ps1'), /delta-compatible path/, 'bootstrap-ffmpeg needs the delta-compatible pinned path');
 
 console.log('verify-installer-runtime-layout: ok');

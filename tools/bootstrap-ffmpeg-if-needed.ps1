@@ -5,10 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
-
-$ffmpegExe = Join-Path $Root 'runtime\ffmpeg\ffmpeg.exe'
-if (Test-Path -LiteralPath $ffmpegExe) { exit 0 }
-
-Write-Host 'bootstrap-ffmpeg-if-needed: first-run ffmpeg setup (internet required)'
+# The bootstrap skips only when the installed build matches the catalog pin
+# (.cqr-pin.json / exact version); an older or unpinned copy is replaced.
+Write-Host 'bootstrap-ffmpeg-if-needed: pinned ffmpeg (internet unless cached)'
 & (Join-Path $PSScriptRoot 'bootstrap-ffmpeg.ps1') -Root $Root -SkipIfExists
 exit $LASTEXITCODE

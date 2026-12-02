@@ -1,5 +1,7 @@
 #requires -Version 5.1
-# MY Agent install - ASCII-first default (C:\MYAgent), no administrator required
+# MY Agent install - ASCII-first default (C:\MYAgent), no administrator required.
+# Every run writes one log to C:\ProgramData\MYAgent\install-logs (fallback
+# C:\MYAgent-logs) and reports progress as ##CQR-STEP lines for install-ui.ps1.
 param(
   [string]$SourceDir = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
   [string]$TargetDir = $env:MY_AGENT_INSTALL_TARGET,
@@ -8,12 +10,62 @@ param(
   [switch]$AllOptional,
   [string]$InstallRunId = ''
 )
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'cqr-native.ps1')
 . (Join-Path $PSScriptRoot 'optional-runtimes.ps1')
 . (Join-Path $PSScriptRoot 'install-paths.ps1')
 . (Join-Path $PSScriptRoot 'install-transaction.ps1')
 . (Join-Path $PSScriptRoot 'install-preflight.ps1')
 
 $ErrorActionPreference = 'Stop'
+
+if (-not $InstallRunId) { $InstallRunId = [Guid]::NewGuid().ToString('N') }
+if ($InstallRunId -notmatch '^[A-Za-z0-9_-]{8,80}$') { throw 'INVALID_INSTALL_RUN_ID' }
+
+# --- Fixed absolute log (same folder on every PC) -----------------------------
+$script:installLog = Initialize-CqrInstallLog -RunId $InstallRunId
+$script:ownsTranscript = $false
+if ($env:MY_AGENT_INSTALL_LOG_OWNER -ne 'ui') {
+  try {
+    Start-Transcript -LiteralPath $script:installLog.Path -Append | Out-Null
+    $script:ownsTranscript = $true
+  } catch {
+    Write-Warning "INSTALL_LOG_TRANSCRIPT_FAILED: $($_.Exception.Message)"
+  }
+}
+if ($script:installLog.Fallback) { Write-Host "LOG_DIR_FALLBACK: $($script:installLog.Reason)" }
+Write-Host "Install log: $($script:installLog.Path)"
+
+$script:CurrentStep = $null
+$script:StepInfo = @{}
+foreach ($s in @(Get-CqrInstallStepPlan -Root $SourceDir)) { $script:StepInfo[$s.Id] = $s }
+
+function Step-Begin([string]$Id) {
+  if ($script:CurrentStep) { Step-End 'ok' }
+  $info = $script:StepInfo[$Id]
+  $weight = if ($info) { [int]$info.Weight } else { 5 }
+  $label = if ($info) { [string]$info.Label } else { $Id }
+  $script:CurrentStep = [pscustomobject]@{ Id = $Id; Weight = $weight; Label = $label }
+  Write-CqrStep -Id $Id -State 'start' -Weight $weight -Label $label
+}
+
+function Step-End([string]$State = 'ok') {
+  $s = $script:CurrentStep
+  if (-not $s) { return }
+  $script:CurrentStep = $null
+  Write-CqrStep -Id $s.Id -State $State -Weight $s.Weight -Label $s.Label
+}
+
+function Exit-Install([int]$Code) {
+  if ($script:CurrentStep) { Step-End $(if ($Code -eq 0) { 'ok' } else { 'fail' }) }
+  Write-CqrSummary -ExitCode $Code
+  Write-Host "Install log: $($script:installLog.Path)"
+  if ($script:ownsTranscript) {
+    try { Stop-Transcript | Out-Null } catch { }
+    Publish-CqrInstallLogCopies -LogPath $script:installLog.Path -Failed ($Code -ne 0)
+  }
+  Remove-CqrRunTemp
+  exit $Code
+}
 
 function Get-FullPath([string]$p) {
   if (-not $p) { return $null }
@@ -140,10 +192,16 @@ function Repair-CopiedProductFiles([string]$folder, [string[]]$relativeFiles) {
   }
 }
 
+function Stop-InstallWithError([string]$Message, [string[]]$Hints = @()) {
+  Write-Host "ERROR: $Message"
+  foreach ($h in @($Hints)) { if ($h) { Write-Host $h } }
+  Exit-Install 1
+}
+
+Step-Begin 'preflight'
+
 if (Test-IsElevated) {
-  Write-Host 'ERROR: Do not run install.bat as administrator.'
-  Write-Host 'Double-click install.bat normally (without "Run as administrator") so your data folder stays writable.'
-  exit 1
+  Stop-InstallWithError 'RUN_AS_ADMIN: Do not run install.bat as administrator.' @('Double-click install.bat normally (without "Run as administrator") so your data folder stays writable.')
 }
 
 $source = Get-FullPath ((Resolve-Path -LiteralPath $SourceDir).Path)
@@ -161,6 +219,10 @@ if ($resolvedTarget) {
   $targetFull = Get-FullPath $resolvedTarget.Path
 }
 
+# Same TEMP / npm / pip / uv cache roots and no inherited Node/Python overrides on every PC.
+$hermetic = Set-CqrHermeticEnv -Root $targetFull -RunId $InstallRunId
+Write-CqrEnvSnapshot -Root $source -LogPath $script:installLog.Path
+
 Write-Host "Source: $source"
 Write-Host "Target: $targetFull"
 $recordedPath = Get-RecordedInstallPath
@@ -177,45 +239,30 @@ if (-not $sourceUnc) {
   } catch { }
 }
 if ($sourceUnc) {
-  Write-Host 'ERROR: Install source is on a UNC/shared/mapped network path.'
-  Write-Host 'Copy the ZIP to C:\Temp on this PC, extract it there, and run install.bat from that local folder.'
-  Write-Host "Source was: $source"
-  exit 1
+  Stop-InstallWithError 'Install source is on a UNC/shared/mapped network path.' @(
+    'Copy the ZIP to C:\Temp on this PC, extract it there, and run install.bat from that local folder.',
+    "Source was: $source")
 }
 
 if ($targetFull -eq $source) {
-  Write-Host 'ERROR: Install target cannot be the same folder as the source (app).'
-  Write-Host "Choose a different folder, e.g. $defaultPath"
-  exit 1
+  Stop-InstallWithError 'Install target cannot be the same folder as the source (app).' @("Choose a different folder, e.g. $defaultPath")
 }
 if (Test-IsSubPath $targetFull $source) {
-  Write-Host 'ERROR: Install target cannot be inside the unzipped app folder.'
-  Write-Host "Choose a folder outside the extracted installer, e.g. $defaultPath"
-  exit 1
+  Stop-InstallWithError 'Install target cannot be inside the unzipped app folder.' @("Choose a folder outside the extracted installer, e.g. $defaultPath")
 }
 if (Test-IsSubPath $source $targetFull) {
-  Write-Host 'ERROR: Install source cannot be inside the target install folder.'
-  Write-Host 'Move the extracted installer to a separate local folder and run it again.'
-  exit 1
+  Stop-InstallWithError 'Install source cannot be inside the target install folder.' @('Move the extracted installer to a separate local folder and run it again.')
 }
 if (Test-IsShellDumpFolder $targetFull) {
-  Write-Host 'ERROR: Do not install onto Desktop, Documents, Downloads, or the user profile root.'
-  Write-Host "The ZIP can stay on the Desktop, but install into a separate folder, e.g. $defaultPath"
-  exit 1
+  Stop-InstallWithError 'Do not install onto Desktop, Documents, Downloads, or the user profile root.' @("The ZIP can stay on the Desktop, but install into a separate folder, e.g. $defaultPath")
 }
 if (Test-IsDriveRoot $targetFull) {
-  Write-Host "ERROR: Do not install to a drive root ($targetFull)."
-  Write-Host "Use a folder such as $defaultPath, not $targetFull itself."
-  exit 1
+  Stop-InstallWithError "Do not install to a drive root ($targetFull)." @("Use a folder such as $defaultPath, not $targetFull itself.")
 }
 if (Test-IsProtectedSystemFolder $targetFull) {
-  Write-Host "ERROR: Do not install under Program Files, Windows, or ProgramData ($targetFull)."
-  Write-Host "Use a folder such as $defaultPath"
-  exit 1
+  Stop-InstallWithError "Do not install under Program Files, Windows, or ProgramData ($targetFull)." @("Use a folder such as $defaultPath")
 }
 
-if (-not $InstallRunId) { $InstallRunId = [Guid]::NewGuid().ToString('N') }
-if ($InstallRunId -notmatch '^[A-Za-z0-9_-]{8,80}$') { throw 'INVALID_INSTALL_RUN_ID' }
 $completionMarker = Join-Path $targetFull 'INSTALL-DONE.txt'
 
 $sourceIsDevTree = Test-Path -LiteralPath (Join-Path $source '.git')
@@ -268,33 +315,31 @@ function Should-SkipRel([string]$rel) {
   return $false
 }
 
+$finalExitCode = 0
+try {
 if (-not (Test-InstallFolderWritable $targetFull)) {
   $perUserPath = Get-CurrentUserInstallPath
   throw "ERROR: Install folder does not allow create, rename, and delete for this Windows account: $targetFull. Use the recommended per-user folder: $perUserPath. Do not run as administrator."
 }
 
+# Optional ids already known at preflight time (explicit/CLI); used only for the TLS check.
+$preflightOptional = if ($AllOptional) { @(Get-OptionalRuntimeIds) } elseif ($OptionalRuntimes) { @(ConvertTo-OptionalRuntimeIdList $OptionalRuntimes) } else { @() }
+
 $installMutex = Enter-InstallTargetLock $targetFull
 $installTransaction = $null
 try {
-  Assert-NoRunningInstalledProcess $targetFull
   # Required prerequisites must fail before recovery, product replacement or downloads.
-  Assert-InstallWebView2Runtime
-  Assert-InstallDiskSpace -SourceRoot $source -TargetRoot $targetFull
+  [void](Invoke-InstallPreflight -SourceRoot $source -TargetRoot $targetFull -SelectedOptional $preflightOptional -LogPath $script:installLog.Path)
+  Assert-NoRunningInstalledProcess $targetFull
+  Step-End 'ok'
+
+  Step-Begin 'copy'
   Recover-PendingInstallTransaction $targetFull
   Remove-OrphanedInstallArtifacts $targetFull
   # Read the prior choice before the product transaction moves this state file
   # into its rollback backup. CLI/silent reinstalls do not have the UI checklist
   # to pass the previous selection back explicitly.
   $existingOptionalSelection = Read-OptionalRuntimeSelection $targetFull
-
-$cacheRoot = Join-Path $targetFull 'tools\cache'
-$cacheTmp = Join-Path $cacheRoot 'tmp'
-$cacheNpm = Join-Path $cacheRoot 'npm'
-New-Item -ItemType Directory -Force -Path $cacheTmp | Out-Null
-New-Item -ItemType Directory -Force -Path $cacheNpm | Out-Null
-$env:TEMP = $cacheTmp
-$env:TMP = $cacheTmp
-$env:npm_config_cache = $cacheNpm
 
 Write-Host 'Staging and applying product files transactionally...'
 $installTransaction = Start-InstallProductTransaction -SourceRoot $source -TargetRoot $targetFull -RunId $InstallRunId
@@ -313,6 +358,7 @@ if ($useExistingOptionalSelection) {
 } else {
   $selectedOptionals = Resolve-OptionalRuntimeSelection -Root $targetFull -OptionalRuntimes $OptionalRuntimes -AllOptional:$AllOptional -ApplyCatalogDefaults:(-not $PSBoundParameters.ContainsKey('OptionalRuntimes'))
 }
+Write-Host ('Optional features selected: ' + $(if (@($selectedOptionals).Count) { @($selectedOptionals) -join ', ' } else { '(none)' }))
 
 try {
 @(
@@ -334,23 +380,28 @@ foreach ($requiredWritable in @($targetFull, (Join-Path $targetFull 'data\vault'
     throw "ERROR: Installed folder is not fully writable by this Windows account: $requiredWritable. Antivirus or inherited folder permissions may be blocking create, rename, or delete."
   }
 }
+Step-End 'ok'
 
+# Node + npm are bundled and pinned; this step never downloads (release installs).
+Step-Begin 'node'
 $bootstrapNode = Join-Path $targetFull 'tools\bootstrap-node-if-needed.ps1'
-if (Test-Path -LiteralPath $bootstrapNode) {
-  Write-Host ''
-  Write-Host 'Checking portable Node...'
-  & $bootstrapNode -Root $targetFull
-  if ($LASTEXITCODE -ne 0) { throw "PORTABLE_NODE_INSTALL_FAILED: exit $LASTEXITCODE" }
-}
+if (-not (Test-Path -LiteralPath $bootstrapNode)) { throw "CORE_BUNDLE_INCOMPLETE:node: $bootstrapNode missing" }
+Write-Host ''
+Write-Host 'Checking bundled Node.js and npm (offline)...'
+& $bootstrapNode -Root $targetFull
+if ($LASTEXITCODE -ne 0) { throw "CORE_BUNDLE_INCOMPLETE:node: bundled Node/npm check failed (exit $LASTEXITCODE)" }
+Step-End 'ok'
 
 # Restore and verify the core runtime before any optional feature can invoke npm.
-# Published installers always contain `nm`; only a source-tree/developer package
+# Published installers always contain nm.tar; only a source-tree/developer package
 # with an explicit marker may use the online fallback.
+Step-Begin 'core_restore'
 $vendoredModules = Join-Path $targetFull 'nm'
+$vendoredTar = Join-Path $targetFull 'nm.tar'
 $restoreCoreDeps = Join-Path $targetFull 'tools\restore-core-npm-deps.ps1'
 $onlineCoreMarker = Join-Path $targetFull 'tools\install\ALLOW-ONLINE-CORE-DEPS'
 $allowOnlineCoreDeps = (Test-Path -LiteralPath (Join-Path $source '.git')) -or (Test-Path -LiteralPath $onlineCoreMarker)
-if (Test-Path -LiteralPath $vendoredModules) {
+if ((Test-Path -LiteralPath $vendoredTar) -or (Test-Path -LiteralPath $vendoredModules)) {
   Write-Host ''
   Write-Host 'Restoring bundled runtime npm dependencies (offline)...'
   if (-not (Test-Path -LiteralPath $restoreCoreDeps)) {
@@ -359,23 +410,31 @@ if (Test-Path -LiteralPath $vendoredModules) {
   & $restoreCoreDeps -Root $targetFull -RetainBackup
   if ($LASTEXITCODE -ne 0) { throw "CORE_BUNDLE_RESTORE_FAILED: exit $LASTEXITCODE" }
   Remove-Item -LiteralPath $vendoredModules -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $vendoredTar, ($vendoredTar + '.json') -Force -ErrorAction SilentlyContinue
+  Step-End 'ok'
 } elseif (-not $allowOnlineCoreDeps) {
-  throw 'CORE_BUNDLE_MISSING: this installer does not contain nm. Download the complete install ZIP again; online npm fallback is disabled for release installers.'
+  throw 'CORE_BUNDLE_MISSING: this installer does not contain nm.tar. Download the complete install ZIP again; online npm fallback is disabled for release installers.'
+} else {
+  Step-End 'skip'
 }
 
+Step-Begin 'core_verify'
 $bootstrapNpmDeps = Join-Path $targetFull 'tools\bootstrap-npm-deps-if-needed.ps1'
 if (Test-Path -LiteralPath $bootstrapNpmDeps) {
   Write-Host ''
-  Write-Host 'Checking runtime npm dependencies...'
+  Write-Host 'Checking runtime npm dependencies (including canvas createCanvas)...'
   & $bootstrapNpmDeps -Root $targetFull -AllowOnlineInstall:$allowOnlineCoreDeps
   if ($LASTEXITCODE -ne 0) { throw "CORE_DEPENDENCIES_INVALID: exit $LASTEXITCODE" }
 }
 
+$nodePinVersion = ''
+try { $nodePinVersion = [string](Get-OptionalRuntimeCatalog $targetFull).node.pin.version } catch { }
 $readme = @"
 MY Agent install complete
 =======================
 Path: $targetFull
 Run id: $InstallRunId
+Install log: $($script:installLog.Path)
 
 Desktop shortcut: MY Agent.lnk
 
@@ -385,7 +444,8 @@ Desktop shortcut: MY Agent.lnk
 First run: optional activation and provider setup.
 Organization skills are installed separately through their signed module stream.
 Conversation skills are selected only from the composer + menu.
-Slim zip: first install may need internet for Node. Optional extras (ffmpeg, Playwright, OSS sidecars) download only if checked. Token-gated MCP is not auto-installed.
+Core install is offline: Node.js $nodePinVersion + npm and the core packages are bundled.
+Optional extras (ffmpeg, Playwright, OSS sidecars) download only if checked. Token-gated MCP is not auto-installed.
 "@
 $completionTemp = Join-Path $targetFull ('INSTALL-DONE.' + $InstallRunId + '.tmp')
 Set-Content -LiteralPath $completionTemp -Value $readme -Encoding UTF8
@@ -400,6 +460,7 @@ try {
 Complete-InstallProductTransaction $installTransaction
 $installTransaction = $null
 Write-Host 'Core installation committed. Preparing selected optional features...'
+Step-End 'ok'
 } catch {
   $installFailure = $_.Exception.Message
   Remove-Item -LiteralPath (Join-Path $targetFull ('INSTALL-DONE.' + $InstallRunId + '.tmp')) -Force -ErrorAction SilentlyContinue
@@ -420,8 +481,9 @@ try {
   Write-Warning "OPTIONAL_RUNTIME_PHASE_FAILED: $($_.Exception.Message)"
   $optionalResult = [pscustomobject]@{ Installed = @(); Failed = @($selectedOptionals) }
 }
+Step-Begin 'finish'
 try {
-  Save-OptionalRuntimeSelection -Root $targetFull -Selected $selectedOptionals -Installed @($optionalResult.Installed) -Failed @($optionalResult.Failed)
+  Save-OptionalRuntimeSelection -Root $targetFull -Selected $selectedOptionals -Installed @($optionalResult.Installed) -Failed @($optionalResult.Failed) -Results @($optionalResult.Results)
 } catch {
   $optionalStateWriteFailed = $true
   Write-Warning "OPTIONAL_RUNTIME_STATE_WRITE_FAILED: $($_.Exception.Message)"
@@ -442,7 +504,9 @@ Write-Host $optionalSummary
 }
 
 $productExe = Join-Path $targetFull 'MYAgent.exe'
-if (-not (Test-Path -LiteralPath $productExe)) {
+if ($env:MY_AGENT_INSTALL_SKIP_SHORTCUT -eq '1') {
+  Write-Host 'Desktop shortcut skipped (MY_AGENT_INSTALL_SKIP_SHORTCUT=1, verification run).'
+} elseif (-not (Test-Path -LiteralPath $productExe)) {
   Write-Warning 'MYAgent.exe not found - desktop shortcut was not created.'
 } else {
   try {
@@ -471,4 +535,8 @@ if (-not (Test-Path -LiteralPath $productExe)) {
 Write-Host ''
 Write-Host "Install complete: $targetFull"
 Write-Host 'Next: run MY Agent, then use the composer + menu to select a skill as needed'
-exit 0
+} catch {
+  $finalExitCode = 1
+  Write-Host ('ERROR: ' + $_.Exception.Message)
+}
+Exit-Install $finalExitCode

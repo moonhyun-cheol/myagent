@@ -116,6 +116,27 @@ for (const rel of ['tools/lab', '.playwright', '.my-agent', 'docs', 'Log History
   }
 }
 
+// Bundled npm: runtime/node/node_modules.tar (release) or an unpacked npm (legacy/fixture).
+const nodeOptional = process.argv.includes('--no-node') || nodeDeferred;
+const npmTar = path.join(appDir, 'runtime', 'node', 'node_modules.tar');
+const npmUnpacked = path.join(appDir, 'runtime', 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+if (existsSync(npmTar)) {
+  const entries = listTar(npmTar);
+  if (entries?.has('npm/bin/npm-cli.js') && existsSync(`${npmTar}.json`)) {
+    console.log('  OK   bundled npm (runtime/node/node_modules.tar contains npm/bin/npm-cli.js)');
+  } else {
+    console.error('  FAIL runtime/node/node_modules.tar lacks npm/bin/npm-cli.js or its manifest');
+    failed++;
+  }
+} else if (existsSync(npmUnpacked)) {
+  console.log('  OK   bundled npm (runtime/node/node_modules/npm)');
+} else if (nodeOptional) {
+  console.log('  SKIP bundled npm (optional)');
+} else {
+  console.error('  FAIL bundled npm missing (runtime/node/node_modules.tar)');
+  failed++;
+}
+
 const stagedRulebook = path.join(appDir, 'rulebook');
 if (existsSync(stagedRulebook)) {
   console.error('  FAIL rulebook must not be included in the product payload');
@@ -152,9 +173,46 @@ const requiredVendorPackages = [
   'nm/mammoth/package.json',
   'nm/pdf-parse/package.json',
   'nm/ssh2/package.json',
+  'nm/@napi-rs/canvas/package.json',
+  'nm/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
 ];
+
+function tarExe() {
+  const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  return existsSync(sys) ? sys : 'tar';
+}
+function listTar(tarPath) {
+  const r = spawnSync(tarExe(), ['-tf', tarPath], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0) return null;
+  return new Set(r.stdout.split(/\r?\n/).map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean));
+}
+
+// Release layout: nm.tar (+ nm.tar.json). Legacy/fixture layout: nm/ folders.
+const nmTar = path.join(appDir, 'nm.tar');
+const hasNmTar = existsSync(nmTar);
+const nmTarEntries = hasNmTar ? listTar(nmTar) : null;
+if (hasNmTar) {
+  if (!nmTarEntries) {
+    console.error('  FAIL nm.tar could not be listed with tar.exe');
+    failed++;
+  } else if (!existsSync(`${nmTar}.json`)) {
+    console.error('  FAIL nm.tar.json manifest missing');
+    failed++;
+  } else {
+    const doc = JSON.parse(readFileSync(`${nmTar}.json`, 'utf8'));
+    if (doc.max_rel_path > 160) {
+      console.error(`  FAIL nm.tar longest install path ${doc.max_rel_path} > 160`);
+      failed++;
+    } else {
+      console.log(`  OK   nm.tar manifest (${doc.files} files, longest ${doc.max_rel_path} chars)`);
+    }
+  }
+}
 for (const rel of requiredVendorPackages) {
-  if (existsSync(path.join(appDir, ...rel.split('/')))) {
+  const present = hasNmTar
+    ? Boolean(nmTarEntries?.has(rel.slice('nm/'.length)))
+    : existsSync(path.join(appDir, ...rel.split('/')));
+  if (present) {
     console.log(`  OK   offline core package bundled (${rel})`);
   } else if (allowNoVendor) {
     console.log(`  SKIP offline core package (${rel}; explicit developer online mode)`);
@@ -189,7 +247,10 @@ if (zipPath) {
         'app/tools/install/install.ps1',
         'app/tools/install/install-ui.ps1',
         'app/tools/install/install-preflight.ps1',
-        ...(!allowNoVendor ? requiredVendorPackages.map((rel) => `app/${rel}`) : []),
+        ...(!allowNoVendor
+          ? (hasNmTar ? ['app/nm.tar', 'app/nm.tar.json'] : requiredVendorPackages.map((rel) => `app/${rel}`))
+          : []),
+        ...(existsSync(npmTar) ? ['app/runtime/node/node_modules.tar', 'app/runtime/node/node_modules.tar.json'] : []),
       ];
       for (const rel of requiredEntries) {
         if (entries.has(rel)) console.log(`  OK   final ZIP entry: ${rel}`);

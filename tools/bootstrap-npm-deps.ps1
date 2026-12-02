@@ -36,33 +36,8 @@ if (-not (Test-Path -LiteralPath $pkgJson)) {
   Write-Error "bootstrap-npm-deps: package.json missing -> $pkgJson"
 }
 
-# Prefer portable Node from install bootstrap — target PCs often have no system npm.
-$npmCli = Join-Path $Root 'runtime\node\node_modules\npm\bin\npm-cli.js'
-$npmCmd = $null
-$npmViaNode = $false
-
-if ((Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath $npmCli)) {
-  $npmViaNode = $true
-} else {
-  foreach ($candidate in @(
-    (Join-Path $Root 'runtime\node\npm.cmd'),
-    (Join-Path $env:ProgramFiles 'nodejs\npm.cmd')
-  )) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate)) {
-      $npmCmd = $candidate
-      break
-    }
-  }
-  if (-not $npmCmd) {
-    $sys = Get-Command npm.cmd -ErrorAction SilentlyContinue
-    if (-not $sys) { $sys = Get-Command npm -ErrorAction SilentlyContinue }
-    if ($sys -and $sys.Source) { $npmCmd = $sys.Source }
-  }
-}
-
-if (-not $npmViaNode -and -not $npmCmd) {
-  Write-Error 'bootstrap-npm-deps: npm not found. Run tools\bootstrap-node-if-needed.ps1 first, or install Node.js 22+.'
-}
+# Only the bundled runtime\node node.exe + npm-cli.js is used (Invoke-CqrNpm);
+# a PC-installed Node/npm would make results differ per PC.
 
 # Core install must be deterministic and offline-safe: only the three production
 # dependencies (sdk/mammoth/pdf-parse). Playwright lives in optionalDependencies,
@@ -76,17 +51,21 @@ $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
 
 Push-Location $Root
 try {
-  if ($npmViaNode) {
-    Write-Host "bootstrap-npm-deps: installing production dependencies (node=$nodeExe npm-cli)"
-    $code = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList @($npmCli, 'install', '--omit=dev', '--omit=optional', '--no-fund', '--no-audit') -TimeoutSec $NpmTimeoutSec
-  } else {
-    Write-Host "bootstrap-npm-deps: installing production dependencies (npm=$npmCmd)"
-    $code = Invoke-CqrNativeTimed -FilePath $npmCmd -ArgumentList @('install', '--omit=dev', '--omit=optional', '--no-fund', '--no-audit') -TimeoutSec $NpmTimeoutSec
-  }
+  Write-Host "bootstrap-npm-deps: installing production dependencies (bundled node=$nodeExe npm-cli)"
+  $code = Invoke-CqrNpm -Root $Root -Arguments @('install', '--omit=dev', '--omit=optional') -WorkingDirectory $Root -TimeoutSec $NpmTimeoutSec
   if ($code -eq 124) {
     Write-Error "bootstrap-npm-deps: npm install timed out after ${NpmTimeoutSec}s. Check internet/proxy and retry."
   }
   if ($code -ne 0) { exit $code }
+
+  # --omit=optional drops the prebuilt canvas binary that pdf-parse needs.
+  $lockPath = Join-Path $Root 'package-lock.json'
+  $canvasVersion = $null
+  try { $canvasVersion = [string](([IO.File]::ReadAllText($lockPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json).packages.'node_modules/@napi-rs/canvas'.version) } catch { }
+  if ($canvasVersion -and -not (Test-Path -LiteralPath (Join-Path $Root 'node_modules\@napi-rs\canvas-win32-x64-msvc\skia.win32-x64-msvc.node'))) {
+    $code = Invoke-CqrNpm -Root $Root -Arguments @('install', '--no-save', "@napi-rs/canvas-win32-x64-msvc@$canvasVersion") -WorkingDirectory $Root -TimeoutSec $NpmTimeoutSec
+    if ($code -ne 0) { exit $code }
+  }
 
   Assert-CoreNpmDependencies -Root $Root -NodeExe $nodeExe
   Write-Host 'bootstrap-npm-deps OK -> all core dependencies load successfully'
