@@ -501,8 +501,9 @@ export interface PickerModel {
   reasoning_capability?: {
     supported_efforts: Array<Exclude<ReasoningLevel, 'auto'>>;
     auto_behavior: 'app_resolved' | 'omit';
-    source: 'family' | 'fallback';
+    source: 'family' | 'fallback' | 'openrouter';
   };
+  chat_capability?: { tools?: boolean; input_modalities?: string[] };
   /** Provider input/output price tier. For `auto`: the resolved model. */
   cost_tier?: 'ultra_premium' | 'premium' | 'standard' | 'unknown';
   /** `video` = catalog video model (not a language model). */
@@ -537,6 +538,7 @@ export async function fetchModelPicker(refreshRemote = false): Promise<{
         access_mode?: 'auto' | 'managed' | 'byok' | 'local';
         provider_id?: string;
         reasoning_capability?: PickerModel['reasoning_capability'];
+        chat_capability?: PickerModel['chat_capability'];
         cost_tier?: PickerModel['cost_tier'];
         category?: string;
       }) => ({
@@ -545,6 +547,7 @@ export async function fetchModelPicker(refreshRemote = false): Promise<{
         access_mode: m.access_mode,
         provider_id: m.provider_id,
         reasoning_capability: m.reasoning_capability,
+        chat_capability: m.chat_capability,
         cost_tier: m.cost_tier,
         category: m.category,
       }),

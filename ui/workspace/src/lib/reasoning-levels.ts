@@ -14,7 +14,7 @@ export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
 export interface ReasoningCapability {
   supported_efforts: ReasoningEffortLevel[];
   auto_behavior: 'app_resolved' | 'omit';
-  source: 'family' | 'fallback';
+  source: 'family' | 'fallback' | 'openrouter';
 }
 
 export const REASONING_LEVEL_LABELS: Record<'auto' | ReasoningEffortLevel, string> = {
@@ -68,6 +68,7 @@ export function normalizeReasoningLevelForModel(
     return 'auto';
   }
   if (supported.includes(value)) return value;
+  if (capability?.source === 'openrouter') return 'auto';
   const requestedIndex = REASONING_EFFORT_LEVELS.indexOf(value);
   return supported.reduce<ReasoningEffortLevel>((best, candidate) => {
     const candidateIndex = REASONING_EFFORT_LEVELS.indexOf(candidate);

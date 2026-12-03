@@ -22,6 +22,7 @@ import {
 import type { VideoModelDef } from '../video/video-models.js';
 import { openRouterVideoModels } from '../video/video-models.js';
 import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from './openrouter-media-catalog.js';
+import { openRouterChatCapability, refreshOpenRouterChatCatalog } from './openrouter-chat-catalog.js';
 import {
   hasModelPricing,
   listPremiumModelIds,
@@ -46,6 +47,7 @@ export interface ModelPickerOption {
   configured?: boolean;
   category?: string;
   reasoning_capability?: ModelReasoningCapability;
+  chat_capability?: { tools?: boolean; input_modalities?: string[] };
   /** Price-based tier of the model this option sends (for `auto`: the model auto resolves to). */
   cost_tier?: ModelCostTier;
 }
@@ -193,6 +195,13 @@ export async function buildModelPicker(
   const catalog = providerStore.listDefinitions();
   const configured = new Set(providerStore.getConfiguredIds());
   const defaultProvider = providerStore.getDefaultId();
+  const optionCapabilities = (model: string, baseUrl?: string) => {
+    const chat = openRouterChatCapability(baseUrl, model, opts?.cqrRoot);
+    return {
+      reasoning_capability: modelReasoningCapability(model, baseUrl, opts?.cqrRoot),
+      ...(chat ? { chat_capability: { tools: chat.tools, input_modalities: chat.input_modalities } } : {}),
+    };
+  };
 
   const options: ModelPickerOption[] = [{
     value: 'auto',
@@ -231,13 +240,15 @@ export async function buildModelPicker(
       ) continue;
       const secret = providerStore.getSecret(def.id);
       if (def.custom) {
-        const openRouter = openRouterMediaBase(secret?.base_url || def.base_url);
+        const baseUrl = secret?.base_url || def.base_url;
+        const openRouter = openRouterMediaBase(baseUrl);
         const mediaRoot = openRouter && !secret?.api_key?.startsWith('stub:') ? opts?.cqrRoot : undefined;
         // Cold UI boot uses the encrypted vault's saved model immediately. A live /models
         // request (up to several 20s candidate probes) only runs on explicit refresh.
         const [remote] = await Promise.all([
           opts?.refreshRemote ? fetchRemoteModelsForProvider(providerStore, def.id) : getCachedRemote(def.id),
           opts?.refreshRemote && mediaRoot ? refreshOpenRouterMediaCatalogs(mediaRoot, 'discovery') : undefined,
+          !secret?.api_key?.startsWith('stub:') ? refreshOpenRouterChatCatalog(baseUrl, opts?.cqrRoot, opts?.refreshRemote) : undefined,
         ]);
         if (remote.error) remoteModelErrors[def.id] = remote.error;
         remoteModelsTotal[def.id] = remote.models.length;
@@ -292,7 +303,7 @@ export async function buildModelPicker(
             provider_id: def.id,
             configured: true,
             category: image ? 'image' : m.category,
-            reasoning_capability: image ? { supported_efforts: [], auto_behavior: 'omit', source: 'fallback' } : modelReasoningCapability(m.id),
+            ...(image ? { reasoning_capability: { supported_efforts: [], auto_behavior: 'omit', source: 'openrouter' } as const } : optionCapabilities(m.id, baseUrl)),
             cost_tier: modelCostTier(def.id, m.id, premiumThreshold),
           });
         }
@@ -363,6 +374,9 @@ export async function buildModelPicker(
   try {
     const autoRoute = resolveChatModel('auto', registry, overrides, providerStore);
     if (autoRoute.route.type === 'provider') {
+      if (openRouterMediaBase(autoRoute.route.baseUrl)) {
+        Object.assign(options[0], optionCapabilities(autoRoute.route.modelId, autoRoute.route.baseUrl));
+      }
       options[0].cost_tier = modelCostTier(
         autoRoute.route.providerId,
         autoRoute.route.modelId,

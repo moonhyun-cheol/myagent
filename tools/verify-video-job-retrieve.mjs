@@ -13,6 +13,8 @@ const dist = new URL('../core/dist/', import.meta.url);
 const { generateVideo, retrieveVideoJob, VideoJobError } = await import(new URL('video/video-generation.js', dist));
 const { loadVideoModelCatalog } = await import(new URL('video/video-models.js', dist));
 const { SessionStore } = await import(new URL('sessions/session-store.js', dist));
+const { withLlmUsageContext } = await import(new URL('providers/llm-usage-log.js', dist));
+const { resetLlmUsageStoresForTest } = await import(new URL('providers/llm-usage-store.js', dist));
 
 const model = loadVideoModelCatalog(true).models[0];
 const base = 'https://openrouter.ai/api/v1';
@@ -78,6 +80,19 @@ try {
   assert.deepEqual(readFileSync(path.join(root, 'out', 'r', 'r.mp4')), MP4);
   assert.ok(calls.every((c) => c.method !== 'POST'), 'retrieve never submits a new job');
   assert.equal(calls.find((c) => c.url.startsWith('https://cdn.example.com')).auth, undefined, 'no key to CDN');
+  const costs = [];
+  const billed = { baseUrl: base, apiKey: 'k', jobId: 'jobBilled', output: output('billed'),
+    fetchImpl: async u => String(u) === 'https://cdn.example.com/billed.mp4' ? new Response(MP4)
+      : json({ status: 'completed', unsigned_urls: ['https://cdn.example.com/billed.mp4'], usage: { cost: 0.25 } }) };
+  await withLlmUsageContext({ cqrRoot: root, purpose: 'video', collect: row => costs.push(row.cost_usd) }, async () => {
+    // Read a persisted billed result after restart (before this process has seen its job ID).
+    await retrieveVideoJob({ ...billed, usageAlreadyRecorded: true });
+    assert.deepEqual(costs, []);
+    // A not-yet-recorded job publishes one cost, no matter how often it is retrieved.
+    await retrieveVideoJob(billed);
+    await retrieveVideoJob(billed);
+    assert.deepEqual(costs, [0.25]);
+  });
   const terminal = await retrieveVideoJob({
     baseUrl: base, apiKey: 'k', jobId: 'jobX', output: output('x'),
     fetchImpl: async () => json({ status: 'expired' }),
@@ -187,5 +202,6 @@ try {
   assert.match(pane, /결과 다시 받기/);
   console.log('verify-video-job-retrieve: ok');
 } finally {
+  resetLlmUsageStoresForTest();
   rmSync(root, { recursive: true, force: true });
 }

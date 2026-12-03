@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
+import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.js';
 import { resolveResponsesReasoningSummaryPolicy } from '../providers/responses-compatible.js';
 import { currentLlmUsageTurnId, markLlmUsageTurnContinues } from '../providers/llm-usage-log.js';
 import type { ChatMessage, ToolCompletionResult } from '../providers/openai-compatible.js';
@@ -224,12 +226,14 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   // Resolve the final model before setting request options. Certain compatible
   // Responses aliases (for example GPT Astra) require explicit reasoning even
   // when the session setting is Auto.
-  opts.reasoningEffort = opts.reasoningEffort
-    ?? resolveCodeReasoningEffortForModel(process.env, { modelId });
+  if (opts.reasoningEffort === undefined || (opts.reasoningEffort === null && !openRouterMediaBase(baseUrl))) {
+    if (!secret.api_key.startsWith('stub:')) await refreshOpenRouterChatCatalog(baseUrl, opts.cqrRoot);
+    opts.reasoningEffort = resolveCodeReasoningEffortForModel(process.env, { modelId, baseUrl, root: opts.cqrRoot });
+  }
 
   if (wireApi === 'responses') {
     opts.reasoningSummary = resolveResponsesReasoningSummaryPolicy(opts.providerId, modelId);
-    const mode = opts.providerId === 'openai' ? 'provider_state' as const : 'client_replay' as const;
+    const mode = opts.providerId === 'openai' && !openRouterMediaBase(baseUrl) ? 'provider_state' as const : 'client_replay' as const;
     const lane = 'agent:primary';
     const binding = opts.responsesStateFactory?.(lane, opts.providerId, modelId, mode);
     // Each MAR role owns a distinct durable lane. Sharing previous_response_id across
@@ -441,7 +445,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
         protocol: live?.toolProtocol ?? toolProtocol,
         tool_protocol: live?.toolProtocol ?? toolProtocol,
         wire_api: wireApi,
-        reasoning_effort: resolveCodeReasoningEffortForModel(process.env, { modelId }),
+        reasoning_effort: opts.reasoningEffort ?? null,
         autopilot,
         owui_protocol: codeOwuiProtocolMode,
       }),
