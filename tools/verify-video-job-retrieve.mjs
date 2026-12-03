@@ -48,6 +48,21 @@ try {
   assert.ok(failed instanceof VideoJobError);
   assert.equal(failed.retryable, false);
   assert.match(failed.message, /VIDEO_JOB_FAILED moderation/);
+  assert.equal(failed.providerResponse?.httpStatus, 200, 'terminal failure keeps provider HTTP status');
+  assert.match(failed.providerResponse?.body ?? '', /"status":"failed"/);
+  assert.doesNotMatch(failed.providerResponse?.body ?? '', /polling_url|unsigned_urls/, 'URLs are not echoed');
+  const shown = videoTerminalFailureMessage(failed.message, 'm', undefined, {
+    jobId: failed.jobId,
+    providerResponse: failed.providerResponse,
+  });
+  assert.match(shown, /작업 ID: jobF/);
+  assert.match(shown, /공급자 응답 원문 \(HTTP 200\): `\{"id":"jobF","status":"failed","error":"moderation"\}`/);
+  assert.match(shown, /오류 코드 항목이 없습니다/);
+  const coded = videoTerminalFailureMessage('VIDEO_JOB_FAILED x', 'm', undefined, {
+    providerResponse: { httpStatus: 200, body: '{"status":"failed","error":{"code":"content_policy","message":"x"}}' },
+  });
+  assert.doesNotMatch(coded, /오류 코드 항목이 없습니다/);
+  assert.match(coded, /content_policy/);
 
   // 2b. Terminal failure copy: reason/charge/next step, not a bare code.
   const generic = videoTerminalFailureMessage('VIDEO_JOB_FAILED Video generation failed', 'google/gemini-omni-1.2-flash');

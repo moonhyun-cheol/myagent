@@ -56,6 +56,29 @@ export interface VideoFailureContext {
   autoRetries?: number;
   /** Other video models the user has in the picker (labels), excluding the failed one. */
   alternatives?: string[];
+  /** Provider job id and its terminal response exactly as returned (URLs removed). */
+  jobId?: string;
+  providerResponse?: { httpStatus?: number; body: string };
+}
+
+/** What the provider actually returned, so codes/fields are visible as-is (none hidden). */
+function providerResponseLines(ctx: VideoFailureContext): string[] {
+  const lines: string[] = [];
+  if (ctx.jobId) lines.push(`작업 ID: ${ctx.jobId}`);
+  const resp = ctx.providerResponse;
+  if (resp?.body) {
+    let hasCode = false;
+    try {
+      const doc = JSON.parse(resp.body) as Record<string, unknown>;
+      const err = doc.error;
+      hasCode = 'code' in doc || 'error_code' in doc
+        || (!!err && typeof err === 'object' && ('code' in err || 'type' in err));
+    } catch { /* non-JSON body is shown as-is */ }
+    const http = typeof resp.httpStatus === 'number' ? `HTTP ${resp.httpStatus}` : 'HTTP 상태 미상';
+    lines.push(`공급자 응답 원문 (${http}): \`${capError(resp.body).replace(/`/g, "'")}\``);
+    if (!hasCode) lines.push('(공급자 응답에 오류 코드 항목이 없습니다.)');
+  }
+  return lines;
 }
 
 export function videoTerminalFailureMessage(
@@ -91,6 +114,7 @@ export function videoTerminalFailureMessage(
     ...(ctx.alternatives?.length ? ['- 반복되면 프롬프트를 바꾸거나 해상도·길이를 낮춰 보세요.'] : []),
     alternatives,
     '',
+    ...providerResponseLines(ctx),
     withFailureModelLine(`오류 원문: ${capError(rawError)}`, modelId),
   ].join('\n');
 }
@@ -255,7 +279,12 @@ export async function handleVideoGenMode(opts: {
       if (!e.retryable) {
         const alternatives = alternativeVideoLabels(cqrRoot, model.id, opts.pickerModelIds);
         return reply(
-          videoTerminalFailureMessage(msg, model.id, usageCollector.result()?.cost_usd, { autoRetries, alternatives }),
+          videoTerminalFailureMessage(msg, model.id, usageCollector.result()?.cost_usd, {
+            autoRetries,
+            alternatives,
+            jobId: e.jobId,
+            providerResponse: e.providerResponse,
+          }),
           model.id,
           undefined,
           record,

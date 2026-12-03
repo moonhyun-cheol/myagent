@@ -60,6 +60,11 @@ export class VideoJobError extends Error {
     message: string,
     readonly jobId: string,
     readonly retryable: boolean,
+    /**
+     * Provider's terminal job response as returned (signed/polling URLs removed) and the HTTP
+     * status it came with, so the failure reply can show exactly what the provider said.
+     */
+    readonly providerResponse?: { httpStatus?: number; body: string },
   ) {
     super(message);
     this.name = 'VideoJobError';
@@ -145,6 +150,8 @@ interface JobContext {
   auth: Record<string, string>;
   output: GenerateVideoInput['output'];
   signal?: AbortSignal;
+  /** HTTP status of the last submit/poll response (shown with a terminal failure). */
+  lastHttpStatus?: number;
 }
 
 function jobContext(input: { baseUrl: string; apiKey: string; output: GenerateVideoInput['output']; signal?: AbortSignal; fetchImpl?: typeof fetch }): JobContext {
@@ -159,10 +166,27 @@ function jobContext(input: { baseUrl: string; apiKey: string; output: GenerateVi
   };
 }
 
-function terminalFailure(job: VideoJobStatus, jobId: string): VideoJobError | null {
+/** Provider job response for display: URL fields dropped (may be signed), size-capped. */
+function providerResponseBody(job: VideoJobStatus): string {
+  const { polling_url: _p, unsigned_urls: _u, ...rest } = job as VideoJobStatus & Record<string, unknown>;
+  let text: string;
+  try {
+    text = JSON.stringify(rest);
+  } catch {
+    text = String(rest);
+  }
+  return text.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 800);
+}
+
+function terminalFailure(job: VideoJobStatus, jobId: string, httpStatus?: number): VideoJobError | null {
   const status = String(job.status ?? '').toLowerCase();
   if (!TERMINAL_FAIL.has(status)) return null;
-  return new VideoJobError(`VIDEO_JOB_${status.toUpperCase()} ${errText(job.error)}`.trim(), jobId, false);
+  return new VideoJobError(
+    `VIDEO_JOB_${status.toUpperCase()} ${errText(job.error)}`.trim(),
+    jobId,
+    false,
+    { httpStatus, body: providerResponseBody(job) },
+  );
 }
 
 async function pollJob(ctx: JobContext, job: VideoJobStatus, jobId: string): Promise<VideoJobStatus> {
@@ -177,6 +201,7 @@ async function pollJob(ctx: JobContext, job: VideoJobStatus, jobId: string): Pro
     signal: ctx.signal,
   });
   if (!poll.ok) throw new Error(`VIDEO_POLL_FAILED ${await readError(poll)}`);
+  ctx.lastHttpStatus = poll.status;
   return { ...job, ...((await poll.json()) as VideoJobStatus) };
 }
 
@@ -253,6 +278,7 @@ export async function generateVideo(
     throw new Error(`VIDEO_SUBMIT_FAILED ${await readError(submit)}`);
   }
   let job = (await submit.json()) as VideoJobStatus;
+  ctx.lastHttpStatus = submit.status;
   const jobId = String(job.id ?? '').trim();
   if (!jobId) throw new Error('VIDEO_SUBMIT_FAILED 응답에 작업 id가 없습니다.');
   input.onSubmitted?.(jobId);
@@ -260,7 +286,7 @@ export async function generateVideo(
 
   try {
     while (job.status !== 'completed') {
-      const failed = terminalFailure(job, jobId);
+      const failed = terminalFailure(job, jobId, ctx.lastHttpStatus);
       if (failed) {
         logVideoUsage(ctx, input.model.id, job, jobId, 'provider_error', submittedAt);
         throw failed;
@@ -288,7 +314,7 @@ export async function retrieveVideoJob(input: RetrieveVideoInput): Promise<Retri
   if (!jobId) throw new VideoJobError('VIDEO_JOB_ID_MISSING', jobId, false);
   try {
     const job = await pollJob(ctx, { id: jobId }, jobId);
-    const failed = terminalFailure(job, jobId);
+    const failed = terminalFailure(job, jobId, ctx.lastHttpStatus);
     if (failed) {
       if (!input.usageAlreadyRecorded) logVideoUsage(ctx, input.modelId, job, jobId, 'provider_error');
       throw failed;
