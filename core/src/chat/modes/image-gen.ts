@@ -9,6 +9,7 @@ import type { SessionStore } from '../../sessions/session-store.js';
 import type { ChatResponse, RouteDecision } from '../../router/types.js';
 import type { ResolvedModelRoute } from '../../providers/types.js';
 import { ingestOwuiChatImages } from '../../image/owui-media.js';
+import { persistGeneratedImages } from '../../media/generated-media-persist.js';
 import { assertWritablePath } from '../../security/path-guard.js';
 import { appendAssistantReply } from '../assistant-reply.js';
 import { withFailureModelLine } from '../../agent/agent-failure-plane.js';
@@ -45,7 +46,7 @@ async function requestOwuiImage(opts: {
   sessionId: string;
   resolved: ResolvedModelRoute & { route: { type: 'provider'; providerId: string; modelId?: string } };
   systemPrompt?: string;
-}): Promise<{ content: string; imageUrls: string[]; model: string }> {
+}): Promise<{ content: string; imageUrls: string[]; model: string; media: import('../../media/media-store.js').MediaRecord[] }> {
   const { cloudChat, providerStore, cqrRoot, imageOut, message, sessionId, resolved } = opts;
   // Usage log: counted as image generation, not chat.
   const out = await withLlmUsageContext(
@@ -68,7 +69,21 @@ async function requestOwuiImage(opts: {
     cqrRoot,
     maxImages: 1,
   });
-  return { content: finalized.content, imageUrls: finalized.imageUrls, model: out.model };
+  // OpenRouter/Responses return the picture as structured output (`generated_media`), not in
+  // the text. Ignoring it billed the generation and reported "텍스트로 답했습니다".
+  const persisted = finalized.imageUrls.length
+    ? null
+    : persistGeneratedImages(out.generated_media, {
+      imageOutDir: imageOut,
+      sessionId,
+      cqrRoot,
+      knownSha256: finalized.media.map((m) => m.sha256),
+      maxImages: 1,
+      model: out.model,
+    });
+  const media = [...finalized.media, ...(persisted?.media ?? [])];
+  const imageUrls = persisted ? media.map((m) => m.url) : finalized.imageUrls;
+  return { content: finalized.content, imageUrls, model: out.model, media };
 }
 
 async function generateImageViaOwui(opts: {
@@ -79,7 +94,7 @@ async function generateImageViaOwui(opts: {
   message: string;
   sessionId: string;
   resolved: ResolvedModelRoute;
-}): Promise<{ content: string; imageUrls: string[]; model: string }> {
+}): Promise<Awaited<ReturnType<typeof requestOwuiImage>>> {
   const { resolved } = opts;
   if (resolved.route.type !== 'provider') {
     throw new Error('OWUI_IMAGE_NO_PROVIDER');
@@ -165,6 +180,7 @@ export async function handleImageGenMode(opts: {
             model: owui.model,
             mode: 'image_gen',
             image_urls: owui.imageUrls,
+            ...(owui.media.length ? { media: owui.media } : {}),
             ...(usage ? { usage } : {}),
           });
           return {
