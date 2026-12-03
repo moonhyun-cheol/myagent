@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-02T04:27:18.893Z",
+  "generated_at": "2026-12-03T04:22:20.522Z",
   "note": "Build-generated. Code agent must prefer this over memory. Re-run: node tools/sync-ui-facts.mjs",
   "shell": {
     "main_window": "shell/CqrPa.Shell/MainWindow.xaml",
