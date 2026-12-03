@@ -191,6 +191,11 @@ export interface MediaOptionsConfig {
   summary_formats: Record<string, string>;
   default_options: Partial<Record<MediaKind, MediaOptionValues>>;
   interpreter: { model: string | null; timeout_ms: number };
+  /**
+   * Auto-resubmit policy for provider-terminal failures that carry no reason and no charge
+   * and end within `fast_fail_ms` of submission (rejected before generation started).
+   */
+  failure_retry: { video: { max_auto_retries: number; fast_fail_ms: number } };
   declared_models: DeclaredMediaModel[];
 }
 
@@ -251,11 +256,23 @@ export function loadMediaOptionsConfig(cqrRoot?: string): MediaOptionsConfig {
       model: typeof interp.model === 'string' && interp.model.trim() ? interp.model.trim() : null,
       timeout_ms: finite(interp.timeout_ms) && interp.timeout_ms > 0 ? Math.min(interp.timeout_ms, 120_000) : 30_000,
     },
+    failure_retry: { video: videoRetry(object(base.failure_retry).video, object(user.failure_retry).video) },
     // User declarations come first so they override a shipped one for the same model.
     declared_models: [...declared(user.declared_models), ...declared(base.declared_models)],
   };
   cachedConfig = { key, config };
   return config;
+}
+
+function videoRetry(base: unknown, user: unknown): { max_auto_retries: number; fast_fail_ms: number } {
+  const merged = { ...object(base), ...object(user) };
+  const retries = merged.max_auto_retries;
+  const fast = merged.fast_fail_ms;
+  return {
+    // Hard ceiling of 2: each resubmission is a new paid request if the provider does start.
+    max_auto_retries: finite(retries) && retries >= 0 ? Math.min(Math.floor(retries), 2) : 0,
+    fast_fail_ms: finite(fast) && fast > 0 ? Math.min(fast, 600_000) : 60_000,
+  };
 }
 
 export function resetMediaOptionsConfigCache(): void {

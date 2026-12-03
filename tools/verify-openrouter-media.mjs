@@ -33,6 +33,9 @@ process.env.MY_AGENT_LLM_USAGE_STORE = 'jsonl'; // Windows must not hold a SQLit
 const requests = [];
 const json = (data, status = 200) => Response.json(data, { status });
 let imageMode = 'inline';
+/** Queued provider answers for the next video POSTs (FIFO); empty = completed. */
+const videoPlan = [];
+let videoPosts = 0;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   requests.push({ url: u, ...init });
@@ -55,6 +58,9 @@ globalThis.fetch = async (url, init = {}) => {
     assert.equal(body.aspect_ratio, body.model === veo ? '16:9' : undefined);
     assert.equal(body.resolution, body.model === veo ? '720p' : undefined);
     assert.equal(body.generate_audio, body.model === veo ? false : undefined);
+    videoPosts += 1;
+    const planned = videoPlan.shift();
+    if (planned) return json({ id: `${body.model === omni ? 'omni' : 'veo'}-fail-${videoPosts}`, status: 'failed', error: planned });
     return json({ id: body.model === omni ? 'omni-job' : 'veo-job', status: 'completed', usage: { cost: 0.2 } });
   }
   if (u.startsWith(`${base}/videos/`) && u.includes('/content')) return new Response(mp4);
@@ -127,6 +133,39 @@ try {
     assert.equal(result.usage.cost_usd, 0.2);
     assert.equal(messages.at(-1).media[0].mime, 'video/mp4');
   }
+
+  // Reasonless quick provider rejection: one automatic resubmission with the same request.
+  const omniTurn = async () => handleVideoGenMode({ ...videoDeps, resolved: resolved(omni), model: (await select(omni)).videoModel, pickerModelIds: [veo, omni, neutral] });
+  videoPosts = 0;
+  videoPlan.push('Video generation failed');
+  const recovered = await omniTurn();
+  assert.equal(videoPosts, 2, 'exactly one automatic resubmission');
+  assert.ok(recovered.images?.[0].url.startsWith('/outputs/videos/'));
+  assert.match(recovered.content, /자동으로 1회 다시 보냈습니다/);
+  assert.equal(messages.at(-1).video_job.job_id, 'omni-job', 'reply carries the successful job');
+
+  videoPosts = 0;
+  videoPlan.push('Video generation failed', 'Video generation failed');
+  const exhausted = await omniTurn();
+  assert.equal(videoPosts, 2, 'retry budget is 1 (shipped policy)');
+  assert.match(exhausted.content, /자동으로 1회 다시 보냈지만 모두 실패/);
+  assert.match(exhausted.content, /Veo 3\.1 Fast/, 'suggests another picked video model');
+  assert.doesNotMatch(exhausted.content.split('오류 원문')[0], /gemini-omni/, 'never suggests the failed model');
+  assert.doesNotMatch(exhausted.content, /image-named-but-text/, 'non-video picks are not suggested');
+  assert.equal(messages.at(-1).video_job.status, 'failed');
+
+  videoPosts = 0;
+  videoPlan.push('moderation');
+  const withReason = await omniTurn();
+  assert.equal(videoPosts, 1, 'a failure with a provider reason is never resubmitted');
+  assert.match(withReason.content, /공급자 사유: moderation/);
+  assert.match(withReason.content, /같은 요청을 다시 보내 보세요/);
+
+  videoPosts = 0;
+  videoPlan.push('Video generation failed');
+  const noPicks = await handleVideoGenMode({ ...videoDeps, resolved: resolved(omni), model: (await select(omni)).videoModel });
+  assert.equal(videoPosts, 2);
+  assert.ok(noPicks.images?.[0], 'retry works without a picker selection');
 
   // Restart/outage: a disk copy of the last catalog keeps known models usable.
   mkdirSync(path.join(failedRoot, 'data/cache'), { recursive: true });

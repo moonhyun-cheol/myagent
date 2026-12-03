@@ -15,6 +15,7 @@ import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/ll
 import type { CloudChatService } from '../../providers/cloud-chat.js';
 import { describeProbe, probeMediaFile } from '../../media/media-probe.js';
 import { mediaResultLines, prepareMediaRequest, type MediaTurnOptions } from './media-options-request.js';
+import { loadMediaOptionsConfig } from '../../media/media-options.js';
 
 export const VIDEO_MODEL_ORG_REQUIRED_MESSAGE = [
   '**동영상 모델을 사용할 수 없습니다**',
@@ -42,7 +43,27 @@ function capError(msg: string): string {
  * Provider-terminal job failure (failed/cancelled/expired): providers often omit the reason,
  * so tell the user what happened, whether a charge was recorded, and what to try next.
  */
-export function videoTerminalFailureMessage(rawError: string, modelId: string, costUsd?: number): string {
+/** Provider said only "failed" (no reason) — the case where a plain resubmission often succeeds. */
+export function isReasonlessVideoFailure(rawError: string): boolean {
+  const status = /^VIDEO_JOB_([A-Z]+)/.exec(rawError)?.[1];
+  if (status !== 'FAILED') return false;
+  const detail = rawError.replace(/^VIDEO_JOB_[A-Z]+\s*/, '').trim();
+  return !detail || /^video generation failed\.?$/i.test(detail);
+}
+
+export interface VideoFailureContext {
+  /** Automatic resubmissions already made for this turn. */
+  autoRetries?: number;
+  /** Other video models the user has in the picker (labels), excluding the failed one. */
+  alternatives?: string[];
+}
+
+export function videoTerminalFailureMessage(
+  rawError: string,
+  modelId: string,
+  costUsd?: number,
+  ctx: VideoFailureContext = {},
+): string {
   const status = /^VIDEO_JOB_([A-Z]+)/.exec(rawError)?.[1] ?? 'FAILED';
   const what = status === 'EXPIRED'
     ? '공급자 쪽 작업이 만료되어 영상을 받지 못했습니다.'
@@ -54,14 +75,21 @@ export function videoTerminalFailureMessage(rawError: string, modelId: string, c
   const cost = typeof costUsd === 'number' && costUsd > 0
     ? `이 작업에 $${costUsd.toFixed(4)} 청구가 기록되었습니다.`
     : '이 작업에는 청구 기록이 없습니다. 정확한 청구 여부는 OpenRouter 사용 내역에서 확인하세요.';
+  const retried = ctx.autoRetries && ctx.autoRetries > 0
+    ? `- 같은 요청을 자동으로 ${ctx.autoRetries}회 다시 보냈지만 모두 실패했습니다.`
+    : '- 일시 오류인 경우가 많습니다. 같은 요청을 다시 보내 보세요.';
+  const alternatives = ctx.alternatives?.length
+    ? `- 다른 동영상 모델로 이어가려면 입력창 모델 선택에서 ${ctx.alternatives.join(', ')} 중 하나로 바꿔 같은 내용을 다시 보내세요.`
+    : '- 반복되면 프롬프트를 바꾸거나 해상도·길이를 낮추거나, 다른 동영상 모델을 선택하세요.';
   return [
     '**동영상 생성 실패**',
     '',
     `${what} ${genericDetail ? '공급자가 상세 사유를 알려주지 않았습니다.' : `공급자 사유: ${capError(detail)}`}`,
     '',
     `- ${cost}`,
-    '- 일시 오류인 경우가 많습니다. 같은 요청을 다시 보내 보세요.',
-    '- 반복되면 프롬프트를 바꾸거나 해상도·길이를 낮추거나, 다른 동영상 모델을 선택하세요.',
+    retried,
+    ...(ctx.alternatives?.length ? ['- 반복되면 프롬프트를 바꾸거나 해상도·길이를 낮춰 보세요.'] : []),
+    alternatives,
     '',
     withFailureModelLine(`오류 원문: ${capError(rawError)}`, modelId),
   ].join('\n');
@@ -98,6 +126,8 @@ export async function handleVideoGenMode(opts: {
   mediaOptions?: MediaTurnOptions;
   /** Only needed for the optional sentence interpreter. */
   cloudChat?: CloudChatService;
+  /** User's saved picker selection; failure replies suggest the other video models in it. */
+  pickerModelIds?: string[];
 }): Promise<ChatResponse> {
   const { providerStore, sessionStore, cqrRoot, videoOut, sessionId, message, routing, resolved, model } = opts;
   // Billed cost shown under the video bubble (jobs report cost only, no tokens).
@@ -146,36 +176,64 @@ export async function handleVideoGenMode(opts: {
 
   const segment = safeSegment(sessionId);
   let job: VideoJobRecord | undefined;
+  let submittedAtMs = 0;
+  let autoRetries = 0;
   const contract = model.contract ?? declaredVideoContract(cqrRoot, providerId, model);
+  const retryPolicy = loadMediaOptionsConfig(cqrRoot).failure_retry.video;
   let details: string[] = [];
   try {
     const out = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'video', collect: usageCollector.collect }, async () => {
+      // Interpret once: a resubmission must send exactly the same prompt and options.
       const prepared = await prepareMediaRequest({
         cqrRoot, contract, message, turn: opts.mediaOptions, cloudChat: opts.cloudChat, providerId, signal: opts.signal,
       });
-      const result = await generateVideo({
-        baseUrl: conn.baseUrl,
-        apiKey: conn.apiKey,
-        model,
-        prompt: prepared.prompt,
-        options: prepared.resolved.values,
-        output: {
-          dir: path.join(videoOut, segment),
-          urlPrefix: `/outputs/videos/${segment}`,
-          baseName: randomUUID(),
-          cqrRoot,
-        },
-        signal: opts.signal,
-        onStatus: opts.onStatus,
-        onSubmitted: (jobId) => {
-          const now = new Date().toISOString();
-          job = { job_id: jobId, provider_id: providerId, model_id: model.id, status: 'pending', submitted_at: now, updated_at: now };
-          // Survives a stop before the reply is written (finalizeStoppedRun attaches it).
-          sessionStore.notePendingVideoJob(sessionId, job);
-        },
-      });
-      details = mediaResultLines({ cqrRoot, contract, prepared, media: [result.media], outDir: path.join(videoOut, segment), originalPrompt: message });
-      return result;
+      for (;;) {
+        const costBefore = usageCollector.result()?.cost_usd ?? 0;
+        try {
+          const result = await generateVideo({
+            baseUrl: conn.baseUrl,
+            apiKey: conn.apiKey,
+            model,
+            prompt: prepared.prompt,
+            options: prepared.resolved.values,
+            output: {
+              dir: path.join(videoOut, segment),
+              urlPrefix: `/outputs/videos/${segment}`,
+              baseName: randomUUID(),
+              cqrRoot,
+            },
+            signal: opts.signal,
+            onStatus: opts.onStatus,
+            onSubmitted: (jobId) => {
+              const now = new Date().toISOString();
+              submittedAtMs = Date.now();
+              job = { job_id: jobId, provider_id: providerId, model_id: model.id, status: 'pending', submitted_at: now, updated_at: now };
+              // Survives a stop before the reply is written (finalizeStoppedRun attaches it).
+              sessionStore.notePendingVideoJob(sessionId, job);
+            },
+          });
+          details = mediaResultLines({ cqrRoot, contract, prepared, media: [result.media], outDir: path.join(videoOut, segment), originalPrompt: message });
+          if (autoRetries > 0) details.push(`- 공급자가 사유 없이 실패해 같은 요청을 자동으로 ${autoRetries}회 다시 보냈습니다.`);
+          return result;
+        } catch (err: unknown) {
+          const text = err instanceof Error ? err.message : String(err);
+          const charged = (usageCollector.result()?.cost_usd ?? 0) > costBefore;
+          const fast = submittedAtMs > 0 && Date.now() - submittedAtMs <= retryPolicy.fast_fail_ms;
+          // Only a reasonless, uncharged, quick provider rejection is resubmitted: anything
+          // else (moderation reason, charge, long run, transport error) goes to the user.
+          if (
+            err instanceof VideoJobError && !err.retryable && job && autoRetries < retryPolicy.max_auto_retries
+            && isReasonlessVideoFailure(text) && !charged && fast && !opts.signal?.aborted
+          ) {
+            autoRetries += 1;
+            opts.onStatus?.(`공급자가 사유 없이 실패했습니다 · 같은 요청을 자동으로 다시 보냅니다 (${autoRetries}/${retryPolicy.max_auto_retries})`);
+            job = undefined;
+            submittedAtMs = 0;
+            continue;
+          }
+          throw err;
+        }
+      }
     });
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
     return reply(
@@ -195,7 +253,13 @@ export async function handleVideoGenMode(opts: {
         error: capError(msg),
       };
       if (!e.retryable) {
-        return reply(videoTerminalFailureMessage(msg, model.id, usageCollector.result()?.cost_usd), model.id, undefined, record);
+        const alternatives = alternativeVideoLabels(cqrRoot, model.id, opts.pickerModelIds);
+        return reply(
+          videoTerminalFailureMessage(msg, model.id, usageCollector.result()?.cost_usd, { autoRetries, alternatives }),
+          model.id,
+          undefined,
+          record,
+        );
       }
       return reply(
         `**동영상 생성 실패**\n\n${withFailureModelLine(msg, model.id)}\n\n${RETRIEVABLE_NOTE}`,
@@ -206,6 +270,16 @@ export async function handleVideoGenMode(opts: {
     }
     return reply(`**동영상 생성 실패**\n\n${withFailureModelLine(msg, model.id)}`, model.id);
   }
+}
+
+/** Up to three other video models from the user's saved picker selection (never the whole catalog). */
+export function alternativeVideoLabels(cqrRoot: string, failedId: string, pickerModelIds?: string[]): string[] {
+  if (!pickerModelIds?.length) return [];
+  const picked = new Set(pickerModelIds);
+  return openRouterVideoModels(cqrRoot)
+    .filter((m) => m.id !== failedId && picked.has(m.id))
+    .slice(0, 3)
+    .map((m) => m.label.replace(/\s*·\s*동영상\s*$/, ''));
 }
 
 export type RetrieveVideoOutcome =
