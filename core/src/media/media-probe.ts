@@ -124,5 +124,5 @@ export function describeProbe(p: MediaProbe): string | null {
     p.width && p.height ? `${p.width}×${p.height}` : null,
     p.duration_seconds ? `${p.duration_seconds.toFixed(1)}초` : null,
   ].filter(Boolean);
-  return parts.length ? `실제 결과: ${parts.join(' · ')}` : null;
+  return parts.length ? `결과: ${parts.join(' · ')}` : null;
 }

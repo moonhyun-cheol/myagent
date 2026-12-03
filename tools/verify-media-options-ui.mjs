@@ -24,7 +24,12 @@ const image = {
   media_options: { kind: 'image', source: 'openrouter', references: { min: 0, max: 14 }, options: [{ name: 'aspect_ratio', type: 'enum', values: ['1:1', '9:16'], label: '화면비' }] },
 };
 const chat = { value: 'provider:custom@vendor%2Fchat', label: '채팅 모델', kind: 'provider', access_mode: 'managed', provider_id: 'custom' };
-const payload = { options: [{ value: 'auto', label: '기본 (자동)', access_mode: 'auto' }, chat, video, image], company_models: { selected: [], defaults: [], featured: [], recent: [], available: [] } };
+// Old-format catalog snapshot: the contract arrives with no option descriptors yet.
+const empty = {
+  value: 'provider:custom@vendor%2Fnew-image', label: 'New · 이미지', kind: 'provider', access_mode: 'managed', provider_id: 'custom', category: 'image',
+  media_options: { kind: 'image', source: 'openrouter', options: [] },
+};
+const payload = { options: [{ value: 'auto', label: '기본 (자동)', access_mode: 'auto' }, chat, video, image, empty], company_models: { selected: [], defaults: [], featured: [], recent: [], available: [] } };
 const entry = `
   import React from 'react';
   import { createRoot } from 'react-dom/client';
@@ -80,7 +85,16 @@ try {
   await panel.waitFor();
   assert.equal(await panel.locator('[data-option="n"]').count(), 0, 'no control when the contract leaves no choice');
   assert.equal(await panel.locator('[data-option="upscale_factor"]').getAttribute('step'), 'any', 'fractional range');
-  assert.match(await panel.locator('[data-option="duration"] option').first().innerText(), /기본값 4/);
+  assert.match(await panel.locator('[data-option="duration"] option').first().innerText(), /기본 4/);
+  assert.match(await panel.getByTestId('chat-media-options-model').innerText(), /^Omni ·/, 'panel names the model without the kind suffix');
+  // Booleans are a 3-way segment (default / on / off), not a dropdown.
+  await panel.locator('[data-option="generate_audio"] [role="radio"]', { hasText: '끔' }).click();
+  assert.equal(await panel.locator('[data-option="generate_audio"] [aria-checked="true"]').innerText(), '끔');
+  await panel.locator('[data-option="generate_audio"] [role="radio"]').first().click();
+  // Cost/reset footer stays inside the viewport of the panel (not scrolled away).
+  const foot = await panel.locator('.media-options-foot').boundingBox();
+  const box = await panel.boundingBox();
+  assert.ok(foot && box && foot.y + foot.height <= box.y + box.height + 1, 'footer visible');
   await panel.locator('[data-option="resolution"]').selectOption('360p');
   await panel.getByTestId('chat-media-options-estimate').filter({ hasText: '$0.093' }).waitFor();
   await panel.locator('[data-option="duration"]').selectOption('8');
@@ -95,12 +109,20 @@ try {
   await pick('Banana · 이미지');
   await page.getByTestId('chat-media-options-button').click();
   await panel.waitFor();
-  await panel.getByText('참고 이미지: 0~14개 첨부 가능').waitFor();
+  await panel.getByText('참고 이미지 0~14개 첨부 가능').waitFor();
   const imageReq = await page.evaluate((c) => window.mediaOptionsForRequest(c.value, c.media_options), image);
   assert.equal(imageReq, undefined, 'video choices do not leak into an image model');
   await panel.locator('[data-option="aspect_ratio"]').selectOption('9:16');
   await panel.getByTestId('chat-media-options-reset').click();
   assert.equal(await page.evaluate((c) => window.mediaOptionsForRequest(c.value, c.media_options), image), undefined);
+  await page.keyboard.press('Escape');
+
+  // A contract without descriptors is not a silently disabled button: it explains and offers a reload.
+  await pick('New · 이미지');
+  assert.equal(await page.getByTestId('chat-media-options-button').isDisabled(), false, 'button stays usable');
+  await page.getByTestId('chat-media-options-button').click();
+  await panel.getByTestId('chat-media-options-empty').waitFor();
+  await panel.getByTestId('chat-media-options-reload').waitFor();
   assert.deepEqual(errors, []);
   console.log('verify-media-options-ui: contract controls, estimate, explicit-only request, model switch, reset OK');
 } finally {
