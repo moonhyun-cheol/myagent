@@ -107,6 +107,7 @@ import { handleBrowserAgentMode } from './modes/browser-agent.js';
 import { handleWebCrawlMode } from './modes/web-crawl.js';
 import { handleDeepResearchMode } from './modes/deep-research.js';
 import { handleImageGenMode } from './modes/image-gen.js';
+import { isImageGenerationModelId } from '../image/image-model-id.js';
 import {
   shouldUseWorkspaceAgentRuntime,
   shouldEnterWorkspaceToolPlane,
@@ -486,7 +487,7 @@ export class ChatOrchestrator {
       hasAttachments,
     );
     const { automatonText } = initialRoute;
-    let { routing } = initialRoute;
+    let { routing } = this.rerouteImageModel(initialRoute, req, sessionId);
     const workspaceAgentAvailable = shouldUseWorkspaceAgentRuntime(
       this.configPath,
       this.sessionStore,
@@ -838,7 +839,8 @@ export class ChatOrchestrator {
       hasAttachments,
     );
     const { automatonText } = initialRoute;
-    let { routing } = initialRoute;
+    let { routing } = this.rerouteImageModel(initialRoute, req, sessionId);
+    if (routing.mode === 'image_gen') req = { ...req, mode: 'image_gen' };
     const workspaceAgentAvailable = shouldUseWorkspaceAgentRuntime(
       this.configPath,
       this.sessionStore,
@@ -1977,6 +1979,22 @@ export class ChatOrchestrator {
       sessionId,
       jobId,
     });
+  }
+
+  /**
+   * An image model selected in the composer generates images: route the turn to the
+   * dedicated image_gen handler before any Agent/tool-plane check (like video models do).
+   * Only plain LLM chat routes are rewritten; dedicated modes keep their own handlers.
+   */
+  private rerouteImageModel<T extends { routing: RouteDecision }>(route: T, req: ChatRequest, sessionId: string): T {
+    const mode = route.routing.mode;
+    const rewritable = mode === 'chat' || mode === 'code_agent' || mode === 'web_dev';
+    if (!rewritable) return route;
+    const pref = resolveRequestedModelForSession(this.sessionStore, this.projectStore, sessionId, req.model);
+    const parsed = pref ? parseProviderPreference(pref) : null;
+    if (!parsed?.modelId || findVideoModel(parsed.modelId)) return route;
+    if (!isImageGenerationModelId(parsed.modelId)) return route;
+    return { ...route, routing: { ...route.routing, mode: 'image_gen', matched_tool: 'image_gen' } };
   }
 
   /** Requested model (session/explicit) when it is a core-catalog video model. */
