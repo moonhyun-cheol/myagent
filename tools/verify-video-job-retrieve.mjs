@@ -15,6 +15,7 @@ const { loadVideoModelCatalog } = await import(new URL('video/video-models.js', 
 const { SessionStore } = await import(new URL('sessions/session-store.js', dist));
 const { withLlmUsageContext } = await import(new URL('providers/llm-usage-log.js', dist));
 const { resetLlmUsageStoresForTest } = await import(new URL('providers/llm-usage-store.js', dist));
+const { videoTerminalFailureMessage } = await import(new URL('chat/modes/video-gen.js', dist));
 
 const model = loadVideoModelCatalog(true).models[0];
 const base = 'https://openrouter.ai/api/v1';
@@ -47,6 +48,18 @@ try {
   assert.ok(failed instanceof VideoJobError);
   assert.equal(failed.retryable, false);
   assert.match(failed.message, /VIDEO_JOB_FAILED moderation/);
+
+  // 2b. Terminal failure copy: reason/charge/next step, not a bare code.
+  const generic = videoTerminalFailureMessage('VIDEO_JOB_FAILED Video generation failed', 'google/gemini-omni-1.2-flash');
+  assert.match(generic, /상세 사유를 알려주지 않았습니다/);
+  assert.match(generic, /청구 기록이 없습니다/);
+  assert.match(generic, /다시 보내 보세요/);
+  assert.match(generic, /오류 원문: VIDEO_JOB_FAILED Video generation failed/);
+  assert.match(generic, /작업 모델: /);
+  const withReason = videoTerminalFailureMessage('VIDEO_JOB_FAILED moderation', 'm', 0.12);
+  assert.match(withReason, /공급자 사유: moderation/);
+  assert.match(withReason, /\$0\.1200 청구/);
+  assert.match(videoTerminalFailureMessage('VIDEO_JOB_EXPIRED', 'm'), /만료/);
 
   // 3. Failed download keeps the id as retryable.
   const dlFail = await generateVideo({
