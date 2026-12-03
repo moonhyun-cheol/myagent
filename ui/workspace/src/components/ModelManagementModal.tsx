@@ -149,7 +149,8 @@ export function ModelManagementModal({
     [providers],
   );
   const videoCompanyModels = useMemo(() => new Set(companyModels?.video ?? []), [companyModels]);
-  const labelFor = (id: string) => (videoCompanyModels.has(id) ? `${companyModelLabel(id)} · 동영상` : companyModelLabel(id));
+  const imageCompanyModels = useMemo(() => new Set(companyModels?.image ?? []), [companyModels]);
+  const labelFor = (id: string) => `${companyModelLabel(id)}${videoCompanyModels.has(id) ? ' · 동영상' : imageCompanyModels.has(id) ? ' · 이미지' : ''}`;
   const companyModelChoices = useMemo(() => {
     if (!companyModels) return [];
     const query = companyModelSearch.trim().toLowerCase();
@@ -158,7 +159,8 @@ export function ModelManagementModal({
       ? companyModels.available
       : [...companyModels.featured, ...companyModels.recent];
     const video = new Set(companyModels.video ?? []);
-    const label = (id: string) => (video.has(id) ? `${companyModelLabel(id)} · 동영상 video` : companyModelLabel(id));
+    const image = new Set(companyModels.image ?? []);
+    const label = (id: string) => `${id} ${companyModelLabel(id)}${video.has(id) ? ' 동영상 video' : image.has(id) ? ' 이미지 image' : ''}`;
     return [...new Set(discovery)]
       .filter((id) => !selected.has(id))
       .filter((id) => !query || label(id).toLowerCase().includes(query))

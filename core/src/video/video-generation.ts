@@ -235,6 +235,9 @@ export async function generateVideo(
       generate_audio: input.model.generate_audio,
     }),
     signal: input.signal,
+  }).catch((e: unknown) => {
+    if (input.signal?.aborted) throw new Error('VIDEO_ABORTED');
+    throw new Error('영상 요청의 접수 여부를 확인하지 못했습니다. 이미 비용이 청구됐을 수 있으며 자동으로 재전송하지 않았습니다.', { cause: e });
   });
   if (!submit.ok) {
     recordLlmUsageEvent({ purpose: 'video', model: input.model.id, endpointHost: new URL(ctx.base).host, outcome: 'http_error', httpStatus: submit.status, startedAt: submittedAt });

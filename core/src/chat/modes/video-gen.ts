@@ -7,7 +7,8 @@ import type { ResolvedModelRoute } from '../../providers/types.js';
 import { appendAssistantReply } from '../assistant-reply.js';
 import { withFailureModelLine } from '../../agent/agent-failure-plane.js';
 import { generateVideo, retrieveVideoJob, VideoJobError } from '../../video/video-generation.js';
-import { findVideoModel, hasOrganizationVideoAccess, type VideoModelDef } from '../../video/video-models.js';
+import { findVideoModel, hasOrganizationVideoAccess, openRouterVideoModels, type VideoModelDef } from '../../video/video-models.js';
+import { openRouterMediaBase } from '../../models/openrouter-media-catalog.js';
 import type { MediaRecord } from '../../media/media-store.js';
 import type { VideoJobRecord } from '../../sessions/types.js';
 import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/llm-usage-log.js';
@@ -15,7 +16,7 @@ import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/ll
 export const VIDEO_MODEL_ORG_REQUIRED_MESSAGE = [
   '**동영상 모델을 사용할 수 없습니다**',
   '',
-  '동영상 모델(Veo · Seedance)은 조직 모듈이 설치된 PC에서만 사용할 수 있습니다.',
+  '동영상 생성 모델은 조직 모듈이 설치된 PC에서만 사용할 수 있습니다.',
   '다른 모델로 대신 답하지 않았습니다. 일반 모델을 선택해 다시 보내 주세요.',
 ].join('\n');
 
@@ -38,8 +39,12 @@ function resolveVideoProvider(providerStore: ProviderStore, providerId: string):
   const def = providerStore.getDefinition(providerId);
   const secret = providerStore.getSecret(providerId);
   const baseUrl = (secret?.base_url || def?.base_url || '').trim();
-  if (!def?.custom || !secret?.api_key || !baseUrl) return null;
-  return { baseUrl, apiKey: secret.api_key };
+  if ((!def?.custom && !openRouterMediaBase(baseUrl)) || !secret?.api_key || !baseUrl) return null;
+  return { baseUrl: openRouterMediaBase(baseUrl) ?? baseUrl, apiKey: secret.api_key };
+}
+
+function videoSummary(model: VideoModelDef, mb: string): string {
+  return [model.label, model.duration ? `${model.duration}초` : null, model.resolution ?? null, `${mb}MB`].filter(Boolean).join(' · ');
 }
 
 export async function handleVideoGenMode(opts: {
@@ -127,7 +132,7 @@ export async function handleVideoGenMode(opts: {
     }));
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
     return reply(
-      `동영상을 생성했습니다. (${model.label} · ${model.duration}초 · ${model.resolution} · ${mb}MB)`,
+      `동영상을 생성했습니다. (${videoSummary(model, mb)})`,
       model.id,
       out.media,
       job ? { ...job, status: 'completed', updated_at: new Date().toISOString() } : undefined,
@@ -200,9 +205,11 @@ async function retrieveStoredVideoJobOnce(opts: {
   if (!stored) return { ok: false, status: 404, error: 'VIDEO_JOB_NOT_FOUND' };
   if (stored.status === 'completed') return { ok: true, state: 'completed', video_job: stored };
   if (stored.status === 'failed') return { ok: true, state: 'failed', video_job: stored };
-  const model = findVideoModel(stored.model_id);
   const conn = resolveVideoProvider(providerStore, stored.provider_id);
-  if (!model || !conn) return { ok: false, status: 409, error: 'VIDEO_PROVIDER_UNAVAILABLE' };
+  if (!conn) return { ok: false, status: 409, error: 'VIDEO_PROVIDER_UNAVAILABLE' };
+  // An accepted job is retrievable even if its model is no longer listed.
+  const model = (openRouterMediaBase(conn.baseUrl) ? openRouterVideoModels(opts.cqrRoot).find((m) => m.id === stored.model_id) : findVideoModel(stored.model_id))
+    ?? { id: stored.model_id, label: stored.model_id };
 
   const segment = safeSegment(sessionId);
   const now = () => new Date().toISOString();
@@ -221,7 +228,7 @@ async function retrieveStoredVideoJobOnce(opts: {
       return { ok: true, state: 'pending', video_job };
     }
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
-    const content = `동영상 결과를 다시 받았습니다. (${model.label} · ${model.duration}초 · ${model.resolution} · ${mb}MB)`;
+    const content = `동영상 결과를 다시 받았습니다. (${videoSummary(model, mb)})`;
     const video_job: VideoJobRecord = { ...stored, status: 'completed', updated_at: now() };
     delete video_job.error;
     // Cost arrives with the completed job; keep an earlier stored cost if this lookup carried none.

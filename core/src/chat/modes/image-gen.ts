@@ -9,6 +9,8 @@ import type { SessionStore } from '../../sessions/session-store.js';
 import type { ChatResponse, RouteDecision } from '../../router/types.js';
 import type { ResolvedModelRoute } from '../../providers/types.js';
 import { ingestOwuiChatImages } from '../../image/owui-media.js';
+import { generateOpenRouterImage } from '../../image/openrouter-image.js';
+import { getOpenRouterMediaCatalog, openRouterMediaBase } from '../../models/openrouter-media-catalog.js';
 import { persistGeneratedImages } from '../../media/generated-media-persist.js';
 import { assertWritablePath } from '../../security/path-guard.js';
 import { appendAssistantReply } from '../assistant-reply.js';
@@ -138,6 +140,7 @@ export async function handleImageGenMode(opts: {
   routing: RouteDecision;
   resolved: ResolvedModelRoute;
   attachmentIds: string[];
+  signal?: AbortSignal;
 }): Promise<ChatResponse> {
   const {
     attachments,
@@ -157,7 +160,56 @@ export async function handleImageGenMode(opts: {
   const initPath = resolveInitImage(attachments, attachmentIds, sessionId);
 
   if (resolved.route.type === 'provider') {
-    const def = providerStore.getDefinition(resolved.route.providerId);
+    const { providerId, modelId, baseUrl } = resolved.route;
+    const def = providerStore.getDefinition(providerId);
+    const base = openRouterMediaBase(baseUrl);
+    if (base) {
+      const collector = createLlmUsageCollector();
+      let media: Awaited<ReturnType<typeof generateOpenRouterImage>> | undefined;
+      let failure = '';
+      try {
+        const models = getOpenRouterMediaCatalog(cqrRoot, 'images');
+        if (!models) throw new Error('OpenRouter 이미지 모델 목록을 확인하지 못했습니다. 「MY 모델 찾기」에서 목록을 다시 불러와 주세요.');
+        const model = models.find((row) => row.id === modelId);
+        if (!model) throw new Error('선택한 모델은 OpenRouter 이미지 생성 목록에 없습니다. 이미지 생성 모델을 선택해 주세요.');
+        const secret = providerStore.getSecret(providerId);
+        if (!secret?.api_key) throw new Error('MY OpenRouter API 키를 확인해 주세요.');
+        const refs = [...new Set(attachmentIds)].flatMap((id) => {
+          const mime = attachments.get(id, sessionId)?.mime?.toLowerCase().split(';')[0];
+          return mime?.startsWith('image/') ? [{ id, mime }] : [];
+        });
+        const min = model.references?.min ?? 0;
+        const max = model.references?.max ?? 0;
+        if (refs.length < min || refs.length > max) {
+          throw new Error(max ? `이 모델에는 참고 이미지를 ${min}~${max}개 첨부할 수 있습니다.` : '이 모델은 참고 이미지를 받지 않습니다. 첨부를 빼거나 다른 모델을 선택해 주세요.');
+        }
+        let referenceBytes = 0;
+        const references = refs.map(({ id, mime }) => {
+          const bytes = attachments.readBytes(id, sessionId);
+          referenceBytes += bytes?.length ?? 0;
+          if (!bytes?.length || referenceBytes > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(mime)) {
+            throw new Error('참고 이미지는 PNG·JPEG·WebP·GIF 형식으로 전체 20MB 이하만 보낼 수 있습니다.');
+          }
+          return `data:${mime};base64,${bytes.toString('base64')}`;
+        });
+        media = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'image', collect: collector.collect }, () => generateOpenRouterImage({
+          baseUrl: base, apiKey: secret.api_key!, modelId: model.id, prompt: message, references,
+          cqrRoot, imageOut, sessionId, signal: opts.signal,
+        }));
+      } catch (e) {
+        if (opts.signal?.aborted) throw e;
+        failure = e instanceof Error ? e.message : String(e);
+      }
+      const model = resolved.display;
+      const usage = collector.result();
+      const content = appendAssistantReply(sessionStore, sessionId, {
+        content: media ? '이미지를 생성했습니다.' : `**MY OpenRouter 이미지 생성 실패**\n\n${withFailureModelLine(failure, model)}`,
+        model, mode: 'image_gen', ...(usage ? { usage } : {}),
+        ...(media ? { image_urls: [media.url], media: [media] } : {}),
+      });
+      return { role: 'assistant', content, mode: 'image_gen', routing, model, ...(usage ? { usage } : {}),
+        ...(media ? { image: { url: media.url }, images: [{ url: media.url }] } : {}) };
+    }
     if (def?.custom) {
       let owuiFail: string | null = null;
       let modelReply: string | null = null;

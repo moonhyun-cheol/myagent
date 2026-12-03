@@ -20,6 +20,8 @@ import {
   type ModeHint,
 } from '../providers/remote-model-curate.js';
 import type { VideoModelDef } from '../video/video-models.js';
+import { openRouterVideoModels } from '../video/video-models.js';
+import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from './openrouter-media-catalog.js';
 import {
   hasModelPricing,
   listPremiumModelIds,
@@ -81,6 +83,7 @@ export interface ModelPickerPayload {
     ultra_premium?: string[];
     /** Core video-catalog ids (organization gate passed). Search-only: never auto-listed in the picker. */
     video?: string[];
+    image?: string[];
   };
 }
 
@@ -128,7 +131,7 @@ function getCachedCurated(providerId: string): CuratedModel[] {
   return remoteModelCache.get(providerId)?.curated ?? [];
 }
 
-function getCachedRemote(providerId: string): { models: string[]; curated: CuratedModel[]; recent: string[] } {
+function getCachedRemote(providerId: string): { models: string[]; curated: CuratedModel[]; recent: string[]; error?: string } {
   const cached = remoteModelCache.get(providerId);
   return cached
     ? { models: cached.models, curated: cached.curated, recent: cached.recent }
@@ -228,35 +231,42 @@ export async function buildModelPicker(
       ) continue;
       const secret = providerStore.getSecret(def.id);
       if (def.custom) {
+        const openRouter = openRouterMediaBase(secret?.base_url || def.base_url);
+        const mediaRoot = openRouter && !secret?.api_key?.startsWith('stub:') ? opts?.cqrRoot : undefined;
         // Cold UI boot uses the encrypted vault's saved model immediately. A live /models
         // request (up to several 20s candidate probes) only runs on explicit refresh.
-        const remote: { models: string[]; curated: CuratedModel[]; recent: string[]; error?: string } = opts?.refreshRemote
-          ? await fetchRemoteModelsForProvider(providerStore, def.id)
-          : getCachedRemote(def.id);
+        const [remote] = await Promise.all([
+          opts?.refreshRemote ? fetchRemoteModelsForProvider(providerStore, def.id) : getCachedRemote(def.id),
+          opts?.refreshRemote && mediaRoot ? refreshOpenRouterMediaCatalogs(mediaRoot, 'discovery') : undefined,
+        ]);
         if (remote.error) remoteModelErrors[def.id] = remote.error;
         remoteModelsTotal[def.id] = remote.models.length;
         const selectedIds = overrides.company_model_ids?.length
           ? overrides.company_model_ids
           : companyDefaults;
-        const selectedModels = describeRemoteModels(selectedIds, curateCfg);
+        const officialImages = mediaRoot ? getOpenRouterMediaCatalog(mediaRoot, 'images') ?? [] : [];
+        const imageById = new Map(officialImages.map((m) => [m.id, m] as const));
+        const allVideos = mediaRoot ? openRouterVideoModels(mediaRoot) : opts?.videoModels ?? [];
+        const videoById = new Map((opts?.videoModels?.length ? allVideos : []).map((v) => [v.id, v] as const));
+        const hiddenVideos = new Set(allVideos.filter((m) => !videoById.has(m.id)).map((m) => m.id));
+        const selectedModels = describeRemoteModels(selectedIds, curateCfg).filter((m) => !hiddenVideos.has(m.id));
         remoteModelsShown[def.id] = selectedModels.length;
         modeHints = buildModeHints(def.id, selectedModels);
         // Video models are search-only in MY 모델 찾기: they join the searchable
         // catalog (when the org gate passed) but reach the picker only after the
         // user adds them to the MY Models selection, like any other model.
-        const videoById = new Map((opts?.videoModels ?? []).map((v) => [v.id, v] as const));
         const videoIds = [...videoById.keys()];
-        const searchable = remote.models.length
-          ? [...remote.models, ...videoIds.filter((id) => !remote.models.includes(id))]
-          : remote.models;
+        const searchable = [...new Set([...remote.models, ...imageById.keys(), ...videoIds])].filter((id) => !hiddenVideos.has(id));
+        const searchableIds = new Set(searchable);
         companyModels = {
           source: overrides.company_model_ids?.length ? 'personalized' : 'default',
           selected: selectedModels.map((model) => model.id),
           defaults: companyDefaults,
           available: searchable,
-          featured: companyDefaults.filter((id) => remote.models.includes(id)),
-          recent: remote.recent,
+          featured: companyDefaults.filter((id) => searchableIds.has(id)),
+          recent: remote.recent.filter((id) => !hiddenVideos.has(id)),
           ...(videoIds.length ? { video: videoIds } : {}),
+          ...(imageById.size ? { image: [...imageById.keys()] } : {}),
         };
 
         for (const m of selectedModels) {
@@ -273,15 +283,16 @@ export async function buildModelPicker(
             });
             continue;
           }
+          const image = imageById.get(m.id);
           options.push({
             value: encodeProviderModelPick(def.id, m.id),
-            label: m.displayName,
+            label: image ? `${image.name} · 이미지` : m.displayName,
             kind: 'provider',
             access_mode: def.id === 'openai' ? 'byok' : 'managed',
             provider_id: def.id,
             configured: true,
-            category: m.category,
-            reasoning_capability: modelReasoningCapability(m.id),
+            category: image ? 'image' : m.category,
+            reasoning_capability: image ? { supported_efforts: [], auto_behavior: 'omit', source: 'fallback' } : modelReasoningCapability(m.id),
             cost_tier: modelCostTier(def.id, m.id, premiumThreshold),
           });
         }

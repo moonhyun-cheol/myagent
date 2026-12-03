@@ -23,9 +23,10 @@ import type { GeneratedMedia } from '../media/generated-media-extract.js';
 import { persistGeneratedImages, unverifiedMediaNotice } from '../media/generated-media-persist.js';
 import type { MediaRecord } from '../media/media-store.js';
 import type { ApplicationNotice } from '../sessions/types.js';
-import { parseProviderPreference, resolveChatModelAsync } from '../models/model-picker.js';
+import { parseProviderPreference, resolveChatModel, resolveChatModelAsync } from '../models/model-picker.js';
 import { composerSelectionRef, prependModelSwitchContext } from './model-switch.js';
-import { findVideoModel, type VideoModelDef } from '../video/video-models.js';
+import { findVideoModel, openRouterVideoModels, type VideoModelDef } from '../video/video-models.js';
+import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from '../models/openrouter-media-catalog.js';
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
@@ -487,7 +488,7 @@ export class ChatOrchestrator {
       hasAttachments,
     );
     const { automatonText } = initialRoute;
-    let { routing } = this.rerouteImageModel(initialRoute, req, sessionId);
+    let { routing, videoModel } = await this.resolveMediaRoute(initialRoute.routing, req, sessionId);
     const workspaceAgentAvailable = shouldUseWorkspaceAgentRuntime(
       this.configPath,
       this.sessionStore,
@@ -555,7 +556,6 @@ export class ChatOrchestrator {
     }
 
     // Video models are an explicit model choice (core catalog); org-module gate is enforced inside.
-    const videoModel = resolved.route.type === 'provider' ? findVideoModel(resolved.route.modelId) : null;
     if (videoModel) {
       return handleVideoGenMode({
         providerStore: this.providerStore,
@@ -611,6 +611,7 @@ export class ChatOrchestrator {
         routing,
         resolved,
         attachmentIds: req.attachments ?? [],
+        signal: hooks?.signal,
       });
     }
 
@@ -839,7 +840,7 @@ export class ChatOrchestrator {
       hasAttachments,
     );
     const { automatonText } = initialRoute;
-    let { routing } = this.rerouteImageModel(initialRoute, req, sessionId);
+    let { routing, videoModel: requestedVideo } = await this.resolveMediaRoute(initialRoute.routing, req, sessionId);
     if (routing.mode === 'image_gen') req = { ...req, mode: 'image_gen' };
     const workspaceAgentAvailable = shouldUseWorkspaceAgentRuntime(
       this.configPath,
@@ -925,7 +926,6 @@ export class ChatOrchestrator {
       return;
     }
 
-    const requestedVideo = this.requestedVideoModel(req, sessionId);
     if (requestedVideo) {
       const videoFailModel = failureModelLabel(requestedVideo.id);
       try {
@@ -1022,7 +1022,7 @@ export class ChatOrchestrator {
       }
     }
 
-    if (shouldEnterWorkspaceToolPlane(
+    if (routing.mode !== 'image_gen' && shouldEnterWorkspaceToolPlane(
       workspaceAgentAvailable,
       requestedExecutionPolicy,
       shouldUseWebOnlyAgentRuntime(this.sessionStore, this.projectStore, sessionId, routing.mode),
@@ -1494,7 +1494,7 @@ export class ChatOrchestrator {
     if (!streamable) {
       try {
         sseEvent(res, { type: 'status', text: statusLabelForMode(routing.mode) });
-        const full = await this.handle(req, sessionId);
+        const full = await this.handle(req, sessionId, { signal });
         const finalized = await this.finalizeAssistantReply(full.content, sessionId, null, {
           userMessage: message,
         });
@@ -1508,6 +1508,10 @@ export class ChatOrchestrator {
         if (full.research) sseEvent(res, { type: 'research', research: full.research });
         sseEvent(res, { type: 'done', model: full.model, mode: full.mode, ...(full.usage ? { usage: full.usage } : {}) });
       } catch (e: unknown) {
+        if (signal?.aborted || isAbortError(e)) {
+          this.emitStopped(res);
+          return;
+        }
         const msg = formatChatErrorMessage(e);
         // One-shot modes resolve the model inside handle(); it rides on the error.
         const oneShotFailModel = failureModelFromError(e);
@@ -1986,22 +1990,27 @@ export class ChatOrchestrator {
    * dedicated image_gen handler before any Agent/tool-plane check (like video models do).
    * Only plain LLM chat routes are rewritten; dedicated modes keep their own handlers.
    */
-  private rerouteImageModel<T extends { routing: RouteDecision }>(route: T, req: ChatRequest, sessionId: string): T {
-    const mode = route.routing.mode;
-    const rewritable = mode === 'chat' || mode === 'code_agent' || mode === 'web_dev';
-    if (!rewritable) return route;
+  private async resolveMediaRoute(routing: RouteDecision, req: ChatRequest, sessionId: string): Promise<{ routing: RouteDecision; videoModel?: VideoModelDef }> {
+    const mode = routing.mode;
+    if (!['chat', 'code_agent', 'web_dev', 'image_gen'].includes(mode)) return { routing };
     const pref = resolveRequestedModelForSession(this.sessionStore, this.projectStore, sessionId, req.model);
-    const parsed = pref ? parseProviderPreference(pref) : null;
-    if (!parsed?.modelId || findVideoModel(parsed.modelId)) return route;
-    if (!isImageGenerationModelId(parsed.modelId)) return route;
-    return { ...route, routing: { ...route.routing, mode: 'image_gen', matched_tool: 'image_gen' } };
-  }
-
-  /** Requested model (session/explicit) when it is a core-catalog video model. */
-  private requestedVideoModel(req: ChatRequest, sessionId: string): VideoModelDef | null {
-    const pref = resolveRequestedModelForSession(this.sessionStore, this.projectStore, sessionId, req.model);
-    const parsed = pref ? parseProviderPreference(pref) : null;
-    return findVideoModel(parsed?.modelId);
+    const resolved = resolveChatModel(pref, this.modelRegistry, loadUserOverrides(this.configPath), this.providerStore, { mode });
+    if (resolved.route.type !== 'provider') return { routing };
+    const { providerId, modelId, baseUrl } = resolved.route;
+    const requested = parseProviderPreference(pref);
+    if (requested && (requested.providerId !== providerId || (requested.modelId && requested.modelId !== modelId))) return { routing };
+    const openRouter = openRouterMediaBase(baseUrl);
+    if (openRouter && !this.providerStore.getSecret(providerId)?.api_key?.startsWith('stub:')) {
+      await refreshOpenRouterMediaCatalogs(this.cqrRoot, 'cold');
+    }
+    const videoModel = openRouter
+      ? openRouterVideoModels(this.cqrRoot).find((m) => m.id === modelId)
+      : requested?.modelId ? findVideoModel(modelId) ?? undefined : undefined;
+    if (videoModel) return { routing, videoModel };
+    const image = openRouter
+      ? getOpenRouterMediaCatalog(this.cqrRoot, 'images')?.some((m) => m.id === modelId)
+      : requested?.modelId && isImageGenerationModelId(modelId);
+    return { routing: image ? { ...routing, mode: 'image_gen', matched_tool: 'image_gen' } : routing };
   }
 
   getBrowserScreenshotPath(folder: string, filename: string): string | null {
