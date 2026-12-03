@@ -67,6 +67,8 @@ export interface RetrieveVideoInput {
   jobId: string;
   /** Usage log label only. */
   modelId?: string;
+  /** The persisted reply already carries the provider's billed cost for this job. */
+  usageAlreadyRecorded?: boolean;
   output: GenerateVideoInput['output'];
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
@@ -281,13 +283,13 @@ export async function retrieveVideoJob(input: RetrieveVideoInput): Promise<Retri
     const job = await pollJob(ctx, { id: jobId }, jobId);
     const failed = terminalFailure(job, jobId);
     if (failed) {
-      logVideoUsage(ctx, input.modelId, job, jobId, 'provider_error');
+      if (!input.usageAlreadyRecorded) logVideoUsage(ctx, input.modelId, job, jobId, 'provider_error');
       throw failed;
     }
     if (job.status !== 'completed') {
       return { state: 'pending', jobId, status: String(job.status ?? 'pending') };
     }
-    logVideoUsage(ctx, input.modelId, job, jobId, 'completed');
+    if (!input.usageAlreadyRecorded) logVideoUsage(ctx, input.modelId, job, jobId, 'completed');
     return { state: 'completed', ...(await downloadJob(ctx, job, jobId)) };
   } catch (e: unknown) {
     throw asJobError(e, jobId, input.signal);

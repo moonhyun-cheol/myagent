@@ -7,6 +7,7 @@ import type { SessionStore } from '../../sessions/session-store.js';
 import type { ProjectStore } from '../../projects/project-store.js';
 import { loadUserOverrides } from '../../config/user-overrides.js';
 import { resolveSessionReasoningEffort } from '../../providers/harness-policy.js';
+import { refreshOpenRouterChatCatalog } from '../../models/openrouter-chat-catalog.js';
 import {
   normalizeExecutionPolicy,
   resolveWorkspaceBehavior,
@@ -122,7 +123,7 @@ export function resolveCodeAgentProvider(
   configPath: string,
   providerStore: ProviderStore,
   resolved: ResolvedModelRoute,
-): { providerId: string; modelId?: string; display: string } {
+): { providerId: string; modelId?: string; display: string; baseUrl: string } {
   const overrides = loadUserOverrides(configPath);
 
   const pick = (providerId: string, modelId?: string, display?: string) => {
@@ -131,6 +132,7 @@ export function resolveCodeAgentProvider(
     return {
       providerId,
       modelId: modelId ?? r.modelId,
+      baseUrl: r.baseUrl,
       display: display ?? `${r.def.name}/${modelId ?? r.modelId}`,
     };
   };
@@ -345,9 +347,12 @@ export async function runWorkspaceCodeAgent(opts: {
   const autopilot = !behaviorAllowsAutopilot(workspaceBehavior, cqrRoot)
     ? false
     : autopilotOverride !== null ? autopilotOverride : autopilotHeuristic ? true : undefined;
+  await refreshOpenRouterChatCatalog(provider.baseUrl, cqrRoot);
   const reasoningEffort = resolveSessionReasoningEffort(requestedPolicy.reasoning, process.env, {
     providerId: provider.providerId,
     modelId: provider.modelId,
+    baseUrl: provider.baseUrl,
+    root: cqrRoot,
   });
   const activities = new Map<string, import('../../agent/tool-activity.js').ToolActivity>();
   callbacks?.onExecutionPolicy?.({

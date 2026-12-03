@@ -2,9 +2,10 @@
  * Product reasoning ladder (UI Korean labels elsewhere).
  * Wire values match provider enums; `none` is not a product level.
  *
- * Supported levels are inferred from model *families*, not per-model counts,
- * so new GPT aliases inherit the full ladder without a hand-maintained list.
+ * OpenRouter uses its catalog; other connections retain family compatibility.
  */
+import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
+import { openRouterChatCapability } from '../models/openrouter-chat-catalog.js';
 
 export const REASONING_EFFORT_LEVELS = [
   'minimal',
@@ -23,7 +24,7 @@ export interface ModelReasoningCapability {
   supported_efforts: ReasoningEffortLevel[];
   /** `app_resolved`: UI auto is converted to a concrete wire effort by Core. */
   auto_behavior: 'app_resolved' | 'omit';
-  source: 'family' | 'fallback';
+  source: 'family' | 'fallback' | 'openrouter';
 }
 
 export const REASONING_LEVEL_SET = new Set<string>(['auto', ...REASONING_EFFORT_LEVELS]);
@@ -99,7 +100,15 @@ export function modelSupportedReasoningLevels(modelId?: string | null): Reasonin
 }
 
 /** Single Core-owned capability contract consumed by both execution and the picker UI. */
-export function modelReasoningCapability(modelId?: string | null): ModelReasoningCapability {
+export function modelReasoningCapability(modelId?: string | null, baseUrl?: string, root?: string): ModelReasoningCapability {
+  if (openRouterMediaBase(baseUrl)) {
+    const advertised = openRouterChatCapability(baseUrl, modelId, root)?.supported_efforts;
+    return {
+      supported_efforts: REASONING_EFFORT_LEVELS.filter((effort) => advertised === null || advertised?.includes(effort)),
+      auto_behavior: 'omit',
+      source: 'openrouter',
+    };
+  }
   const supported = modelSupportedReasoningLevels(modelId);
   return {
     supported_efforts: supported,

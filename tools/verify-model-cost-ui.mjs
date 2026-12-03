@@ -18,6 +18,10 @@ const payload = {
   options, premium_model_ids: ['vendor/high', 'vendor/ultra'], ultra_premium_model_ids: ['vendor/ultra'],
   company_models: { selected: ['vendor/high', 'vendor/ultra'], defaults: [], featured: [], recent: [], available: ['vendor/high', 'vendor/ultra'], premium: ['vendor/high', 'vendor/ultra'], ultra_premium: ['vendor/ultra'] },
 };
+Object.assign(options.find(o => o.label === '테스트 normal'), {
+  reasoning_capability: { supported_efforts: ['low', 'high'], auto_behavior: 'omit', source: 'openrouter' },
+  chat_capability: { tools: false, input_modalities: ['text'] },
+});
 const media = [['google/gemini-nano-banana-2.1', '이미지'], ['google/gemini-omni-1.2-flash', '동영상']];
 let savedMediaSelection;
 for (const [id] of media) payload.company_models.available.push(id);
@@ -100,6 +104,15 @@ try {
   await page.getByRole('option', { name: '테스트 normal', exact: true }).click();
   await banner.waitFor({ state: 'detached' });
   assert.equal(await page.getByTestId('chat-model-select').getByTestId('premium-cost-badge').count(), 0);
+  await page.getByTestId('chat-reasoning-button').click();
+  const reasoning = page.getByRole('dialog', { name: '추론 수준' });
+  await reasoning.getByText('자동은 OpenRouter의 기본 설정을 사용합니다.').waitFor();
+  await reasoning.getByText('이 모델은 도구 사용을 지원하지 않습니다.').waitFor();
+  await reasoning.getByText('이 모델은 이미지 입력을 지원하지 않습니다.').waitFor();
+  assert.equal(await reasoning.getByText('중간', { exact: true }).count(), 0);
+  assert.equal(await reasoning.getByText('낮음', { exact: true }).count(), 1);
+  assert.equal(await reasoning.getByText('높음', { exact: true }).count(), 1);
+  await page.keyboard.press('Escape');
   await page.getByTestId('chat-model-select').click();
   await page.getByRole('option', { name: '테스트 unknown', exact: true }).click();
   assert.equal(await banner.count(), 0);

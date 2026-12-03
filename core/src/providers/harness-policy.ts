@@ -11,6 +11,14 @@ import {
   modelSupportedReasoningLevels,
   resolveAutomaticReasoningEffort,
 } from './reasoning-levels.js';
+import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
+
+type ReasoningConnection = { providerId?: string | null; modelId?: string | null; baseUrl?: string; root?: string };
+
+export function openRouterReasoningEffort(effort: string | null | undefined, opts: ReasoningConnection): string | null {
+  const supported = modelReasoningCapability(opts.modelId, opts.baseUrl, opts.root).supported_efforts;
+  return supported.some((level) => level === effort) ? effort! : null;
+}
 
 export type OwuiProtocolMode = 'text' | 'probe' | 'api';
 
@@ -66,9 +74,10 @@ export function resolveCodeReasoningEffort(env: NodeJS.ProcessEnv = process.env)
  */
 export function resolveCodeReasoningEffortForModel(
   env: NodeJS.ProcessEnv = process.env,
-  opts?: { modelId?: string | null },
+  opts?: ReasoningConnection,
 ): string | null {
   const effort = resolveCodeReasoningEffort(env);
+  if (opts && openRouterMediaBase(opts.baseUrl)) return openRouterReasoningEffort(effort, opts);
   if (effort) return normalizeReasoningEffortForModel(effort, opts?.modelId);
   // Some GPT aliases require an explicit reasoning object. Auto normally omits
   // effort, but those aliases reject that as "Reasoning is mandatory".
@@ -150,11 +159,15 @@ export function loadHarnessPolicy(env: NodeJS.ProcessEnv = process.env): Harness
 export function resolveSessionReasoningEffort(
   requested: string | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
-  opts?: { providerId?: string | null; modelId?: string | null },
+  opts?: ReasoningConnection,
 ): string | null {
-  if (modelRejectsReasoningEffort(opts?.modelId)) return null;
   const level = String(requested ?? 'auto').trim().toLowerCase();
   if (!level || level === 'none' || level === 'off' || level === 'false' || level === '0') return null;
+  if (opts && openRouterMediaBase(opts.baseUrl)) {
+    const effort = (env.MY_AGENT_REASONING_EFFORT ?? '').trim() ? resolveReasoningEffort(env) : level;
+    return openRouterReasoningEffort(effort, opts);
+  }
+  if (modelRejectsReasoningEffort(opts?.modelId)) return null;
   const model = String(opts?.modelId ?? '').toLowerCase();
   if (
     (opts?.providerId === 'anthropic' || /claude/.test(model))
@@ -176,10 +189,14 @@ export function resolveSessionReasoningEffort(
 /** Fields to merge into ChatCompletionOptions for every LLM call. */
 export function harnessCompletionExtras(
   env: NodeJS.ProcessEnv = process.env,
-  opts?: { providerId?: string; modelId?: string | null },
+  opts?: ReasoningConnection,
 ): { reasoningEffort?: string; extraBody?: Record<string, unknown> } {
   const effort = resolveReasoningEffort(env);
   if (!effort) return {};
+  if (opts && openRouterMediaBase(opts.baseUrl)) {
+    const supported = openRouterReasoningEffort(effort, opts);
+    return supported ? { reasoningEffort: supported } : {};
+  }
   if (modelRejectsReasoningEffort(opts?.modelId)) return {};
   return { reasoningEffort: effort };
 }

@@ -329,10 +329,12 @@ export function ChatPane() {
   const ultraPremiumModelIdList = useWorkspaceStore((s) => s.ultraPremiumModelIds);
   const ultraPremiumModelIds = useMemo(() => new Set(ultraPremiumModelIdList), [ultraPremiumModelIdList]);
   const modelTier = (ref: string | undefined | null) => modelCostTierForRef(ref, premiumModelIds, modelOptions, ultraPremiumModelIds);
-  const selectedReasoningCapability = useMemo(
-    () => modelOptions.find((option) => option.id === selectedModel)?.reasoning_capability,
+  const selectedModelOption = useMemo(
+    () => modelOptions.find((option) => option.id === selectedModel),
     [modelOptions, selectedModel],
   );
+  const selectedReasoningCapability = selectedModelOption?.reasoning_capability;
+  const selectedChatCapability = selectedModelOption?.chat_capability;
   const refreshModelPicker = useWorkspaceStore((s) => s.refreshModelPicker);
   const activeExecutionPolicy = useWorkspaceStore((s) => s.activeExecutionPolicy);
   const effectiveExecutionPolicy = useWorkspaceStore((s) => s.effectiveExecutionPolicy);
@@ -1612,7 +1614,11 @@ export function ChatPane() {
             aria-haspopup="dialog" aria-controls={policyOpen && policyTarget === 'chat-reasoning-level' ? policyId : undefined}
             aria-expanded={policyOpen && policyTarget === 'chat-reasoning-level'}
             onClick={(event) => openPolicy(event, 'chat-reasoning-level')}>
-            <span>추론: {skillMode === 'image' || modelOmitsReasoningEffort(selectedModel, selectedReasoningCapability) ? '미사용' : reasoningLabel(activeExecutionPolicy.reasoning)}</span>
+            <span>추론: {skillMode === 'image' || selectedModelOption?.category === 'image' || selectedModelOption?.category === 'video'
+              ? '미사용'
+              : selectedReasoningCapability?.source === 'openrouter'
+                ? reasoningLabel(normalizeReasoningLevelForModel(activeExecutionPolicy.reasoning, selectedModel, selectedReasoningCapability))
+                : modelOmitsReasoningEffort(selectedModel, selectedReasoningCapability) ? '미사용' : reasoningLabel(activeExecutionPolicy.reasoning)}</span>
             <CaretDown size={12} aria-hidden="true" />
           </button>
           <button type="button" data-testid="chat-approval-button" className="chat-setting-control"
@@ -1702,10 +1708,18 @@ export function ChatPane() {
                 options={reasoningSelectOptionsForModel(selectedModel, { imageMode: skillMode === 'image', capability: selectedReasoningCapability })}
                 onSelect={(value) => void savePolicy({ reasoning: value as ReasoningLevel })} />
               <p className="mt-2 text-[11px] leading-5 text-muted">
-                {skillMode === 'image' || modelOmitsReasoningEffort(selectedModel, selectedReasoningCapability)
-                  ? '이 모델에서는 추론 수준을 쓰지 않습니다.'
-                  : '자동은 앱이 요청 난이도와 모델 지원 범위를 보고 실제 단계를 선택합니다.'}
+                {skillMode === 'image' || selectedModelOption?.category === 'image'
+                  ? '이미지 생성에서는 추론 수준을 보내지 않습니다.'
+                  : selectedReasoningCapability?.source === 'openrouter'
+                    ? (selectedReasoningCapability.supported_efforts.length
+                      ? '자동은 OpenRouter의 기본 설정을 사용합니다.'
+                      : '추론 수준을 별도로 지정하지 않습니다. OpenRouter 기본 설정을 사용합니다.')
+                    : modelOmitsReasoningEffort(selectedModel, selectedReasoningCapability)
+                      ? '이 모델에서는 추론 수준을 쓰지 않습니다.'
+                      : '자동은 모델 지원 범위에서 앱이 단계를 선택합니다.'}
               </p>
+              {selectedChatCapability?.tools === false ? <p className="text-[11px] text-muted">이 모델은 도구 사용을 지원하지 않습니다.</p> : null}
+              {selectedChatCapability?.input_modalities && !selectedChatCapability.input_modalities.includes('image') ? <p className="text-[11px] text-muted">이 모델은 이미지 입력을 지원하지 않습니다.</p> : null}
               {effectiveExecutionPolicy ? <p className="mt-2 text-[11px] text-muted">최근 실행의 추론: {reasoningLabel(effectiveExecutionPolicy.reasoning)}</p> : null}
             </>) : (<>
               <PolicyChoices testId="chat-approval-level" label="작업 승인 선택"

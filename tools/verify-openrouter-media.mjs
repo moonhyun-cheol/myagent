@@ -38,7 +38,7 @@ globalThis.fetch = async (url, init = {}) => {
   requests.push({ url: u, ...init });
   if (u === `${base}/models`) return json({ data: [{ id: neutral }, { id: omni }] });
   if (u === `${base}/images/models`) return json({ data: [banana, oldImage].map((id) => ({ id, name: id, supported_parameters: { input_references: { type: 'range', min: 0, max: 1 } } })) });
-  if (u === `${base}/videos/models`) return json({ data: [omni, veo].map((id) => ({ id, name: id, supported_durations: [4, 6], supported_aspect_ratios: ['16:9'], supported_resolutions: ['720p'], generate_audio: true, ...(id === veo ? { pricing_skus: { duration_seconds_without_audio: '0.1' } } : {}) })) });
+  if (u === `${base}/videos/models`) return json({ data: [omni, veo].map((id) => ({ id, name: id, supported_durations: id === omni ? [6] : [4, 6], supported_aspect_ratios: id === omni ? ['9:16'] : ['16:9'], supported_resolutions: id === omni ? ['1080p'] : ['720p'], generate_audio: true, ...(id === veo ? { pricing_skus: { duration_seconds_without_audio: '0.1' } } : {}) })) });
   if (u === `${base}/images` && init.method === 'POST') {
     const body = JSON.parse(init.body);
     assert.ok([banana, oldImage].includes(body.model));
@@ -51,7 +51,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (u === `${base}/videos` && init.method === 'POST') {
     const body = JSON.parse(init.body);
     assert.ok([omni, veo].includes(body.model));
-    assert.equal(body.duration, 4);
+    assert.equal(body.duration, body.model === veo ? 4 : undefined);
+    assert.equal(body.aspect_ratio, body.model === veo ? '16:9' : undefined);
+    assert.equal(body.resolution, body.model === veo ? '720p' : undefined);
     assert.equal(body.generate_audio, body.model === veo ? false : undefined);
     return json({ id: body.model === omni ? 'omni-job' : 'veo-job', status: 'completed', usage: { cost: 0.2 } });
   }

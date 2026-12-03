@@ -25,6 +25,7 @@ import type { ProviderWireApi } from '../providers/types.js';
 import type { ResponsesContinuationState } from '../sessions/types.js';
 
 export interface LlmStepAgentOptions {
+  cqrRoot?: string;
   signal?: AbortSignal;
   onStatus?: (text: string) => void;
   onThought?: (text: string) => void;
@@ -59,6 +60,7 @@ function llmExtras(opts: CodeAgentOptions, modelId?: string) {
     modelId,
   });
   return {
+    catalogRoot: opts.cqrRoot,
     wireApi: opts.wireApi ?? 'chat_completions',
     reasoningSummary: opts.reasoningSummary,
     responsesState: opts.responsesState,

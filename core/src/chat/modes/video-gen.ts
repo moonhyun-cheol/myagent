@@ -220,6 +220,7 @@ async function retrieveStoredVideoJobOnce(opts: {
       apiKey: conn.apiKey,
       jobId,
       modelId: stored.model_id,
+      usageAlreadyRecorded: typeof msg?.usage?.cost_usd === 'number',
       output: { dir: path.join(videoOut, segment), urlPrefix: `/outputs/videos/${segment}`, baseName: randomUUID(), cqrRoot },
     }));
     if (out.state === 'pending') {
@@ -240,7 +241,9 @@ async function retrieveStoredVideoJobOnce(opts: {
     const text = e instanceof Error ? e.message : String(e);
     const retryable = !(e instanceof VideoJobError) || e.retryable;
     const video_job: VideoJobRecord = { ...stored, status: retryable ? 'pending' : 'failed', updated_at: now(), error: capError(text) };
-    sessionStore.updateVideoJob(sessionId, jobId, { video_job });
+    const cost = usageCollector.result()?.cost_usd;
+    const usage = cost !== undefined ? { ...(msg?.usage ?? {}), cost_usd: cost } : undefined;
+    sessionStore.updateVideoJob(sessionId, jobId, { video_job, ...(usage ? { usage } : {}) });
     return { ok: true, state: video_job.status, video_job };
   }
 }

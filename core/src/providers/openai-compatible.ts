@@ -96,6 +96,8 @@ export interface ToolStreamHandlers {
 }
 
 export interface ChatCompletionOptions {
+  /** Application root for the OpenRouter capability snapshot. */
+  catalogRoot?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   toolChoice?: 'auto' | 'required' | 'none';

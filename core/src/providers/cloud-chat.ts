@@ -7,6 +7,8 @@ import {
 } from './openai-compatible.js';
 import { resolveResponsesReasoningSummaryPolicy } from './responses-compatible.js';
 import { harnessCompletionExtras } from './harness-policy.js';
+import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.js';
+import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
 import type { SessionMessage } from '../sessions/types.js';
 import type { SessionStore } from '../sessions/session-store.js';
 import { ProviderError } from './types.js';
@@ -45,6 +47,7 @@ export class CloudChatService {
     modelId: string,
     wireApi: import('./types.js').ProviderWireApi,
     sessionId?: string,
+    baseUrl?: string,
   ) {
     if (wireApi !== 'responses') return {};
     const reasoningSummary = resolveResponsesReasoningSummaryPolicy(providerId, modelId);
@@ -52,7 +55,7 @@ export class CloudChatService {
     if (!this.sessions) return { reasoningSummary, promptCacheSessionId: sessionId };
     // Direct OpenAI has a known provider-side response store. Gateways replay exact
     // encrypted reasoning/output items unless their stateful capability is configured later.
-    const mode = providerId === 'openai' ? 'provider_state' as const : 'client_replay' as const;
+    const mode = providerId === 'openai' && !openRouterMediaBase(baseUrl) ? 'provider_state' as const : 'client_replay' as const;
     const responsesState = this.sessions.responsesState(sessionId, providerId, modelId, mode);
     return {
       reasoningSummary,
@@ -184,12 +187,14 @@ export class CloudChatService {
       opts?.imageDataUrls ?? [],
     );
 
+    await refreshOpenRouterChatCatalog(baseUrl, this.cqrRoot);
     const result = await chatCompletion(baseUrl, secret.api_key, modelId, messages, {
       timeoutMs: opts?.timeoutMs,
       signal: opts?.signal,
       wireApi,
-      ...this.responsesOptions(providerId, modelId, wireApi, opts?.sessionId),
-      ...harnessCompletionExtras(process.env, { providerId, modelId }),
+      catalogRoot: this.cqrRoot,
+      ...this.responsesOptions(providerId, modelId, wireApi, opts?.sessionId, baseUrl),
+      ...harnessCompletionExtras(process.env, { providerId, modelId, baseUrl, root: this.cqrRoot }),
       ...(opts?.reasoningEffort !== undefined ? { reasoningEffort: opts.reasoningEffort } : {}),
       ...(opts?.onThought ? { onThought: opts.onThought } : {}),
     });
@@ -235,6 +240,7 @@ export class CloudChatService {
       opts?.imageDataUrls ?? [],
     );
 
+    if (!secret.api_key.startsWith('stub:')) await refreshOpenRouterChatCatalog(baseUrl, this.cqrRoot);
     const result = await chatCompletionStreamOrStub(
       baseUrl,
       secret.api_key,
@@ -244,8 +250,9 @@ export class CloudChatService {
       {
         signal: opts?.signal,
         wireApi,
-        ...this.responsesOptions(providerId, modelId, wireApi, opts?.sessionId),
-        ...harnessCompletionExtras(process.env, { providerId, modelId }),
+        catalogRoot: this.cqrRoot,
+        ...this.responsesOptions(providerId, modelId, wireApi, opts?.sessionId, baseUrl),
+        ...harnessCompletionExtras(process.env, { providerId, modelId, baseUrl, root: this.cqrRoot }),
         ...(opts?.reasoningEffort !== undefined ? { reasoningEffort: opts.reasoningEffort } : {}),
         ...(opts?.onThought ? { onThought: opts.onThought } : {}),
       },

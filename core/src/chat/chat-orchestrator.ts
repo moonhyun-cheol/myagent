@@ -27,6 +27,7 @@ import { parseProviderPreference, resolveChatModel, resolveChatModelAsync } from
 import { composerSelectionRef, prependModelSwitchContext } from './model-switch.js';
 import { findVideoModel, openRouterVideoModels, type VideoModelDef } from '../video/video-models.js';
 import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from '../models/openrouter-media-catalog.js';
+import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.js';
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
@@ -1530,11 +1531,15 @@ export class ChatOrchestrator {
       },
     );
     const generalModelId = resolved.route.type === 'provider' ? resolved.route.modelId : null;
+    const generalBaseUrl = resolved.route.type === 'provider' ? resolved.route.baseUrl : undefined;
+    await refreshOpenRouterChatCatalog(generalBaseUrl, this.cqrRoot);
     const generalProviderId = resolved.route.type === 'provider' ? resolved.route.providerId : null;
     const effectiveReasoning = generalProviderId
       ? resolveSessionReasoningEffort(requestedExecutionPolicy.reasoning, process.env, {
           providerId: generalProviderId,
           modelId: generalModelId,
+          baseUrl: generalBaseUrl,
+          root: this.cqrRoot,
         })
       : null;
     sseEvent(res, {

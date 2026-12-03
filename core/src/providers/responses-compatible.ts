@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { currentLlmUsageSessionId, fetchWithUsage } from './llm-usage-log.js';
 import { providerErrorDiagnostics } from './provider-error-diagnostics.js';
 import { logResponsesBoundary } from './llm-wire-log.js';
+import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
+import { openRouterChatCapability } from '../models/openrouter-chat-catalog.js';
+import { openRouterReasoningEffort } from './harness-policy.js';
+import { ProviderError } from './types.js';
 import { readWithIdleTimeout, resolveStreamIdleTimeoutMs } from './stream-idle.js';
 import type {
   AgentToolCallPayload,
@@ -375,6 +379,16 @@ function buildBody(
   const state = opts?.responsesState;
   const fullItems = buildResponsesInput(messages.filter((message) => message.role !== 'system' && message.ephemeral !== true));
   validateToolPairs(fullItems);
+  const official = Boolean(openRouterMediaBase(boundary.baseUrl));
+  const capability = openRouterChatCapability(boundary.baseUrl, model, opts?.catalogRoot);
+  if (capability?.tools === false && (tools?.length || (Array.isArray(opts?.extraBody?.tools) && opts.extraBody.tools.length))) {
+    throw new ProviderError('MODEL_TOOLS_UNSUPPORTED', `${model} 모델은 도구 사용을 지원하지 않습니다. 작업 모드를 질문으로 바꾸거나 도구를 지원하는 모델을 선택하세요.`);
+  }
+  if (capability?.input_modalities && !capability.input_modalities.includes('image') && messages.some((message) =>
+    message.role === 'user' && message.ephemeral !== true && Array.isArray(message.content)
+    && message.content.some((part) => part.type === 'image_url'))) {
+    throw new ProviderError('MODEL_IMAGE_INPUT_UNSUPPORTED', `${model} 모델은 이미지 입력을 지원하지 않습니다. 이미지를 제거하거나 이미지 입력을 지원하는 모델을 선택하세요.`);
+  }
   const body: Record<string, unknown> = {
     model,
     input: fullItems,
@@ -399,23 +413,28 @@ function buildBody(
   if (opts?.extraBody) Object.assign(body, opts.extraBody);
   delete body.messages;
   delete body.reasoning_effort;
-  const reasoningEffort = opts?.reasoningEffort?.trim();
+  const requestedEffort = opts?.reasoningEffort?.trim();
   const configured = body.reasoning && typeof body.reasoning === 'object' && !Array.isArray(body.reasoning)
     ? body.reasoning as Record<string, unknown>
     : {};
   const reasoning: Record<string, unknown> = {
     ...configured,
-    ...(reasoningEffort ? { effort: reasoningEffort } : {}),
+    ...(requestedEffort ? { effort: requestedEffort } : {}),
   };
+  if (official && 'effort' in reasoning && !openRouterReasoningEffort(
+    typeof reasoning.effort === 'string' ? reasoning.effort : null,
+    { baseUrl: boundary.baseUrl, modelId: model, root: opts?.catalogRoot },
+  )) delete reasoning.effort;
   // Summary generation is a model capability, not a consequence of using the
   // Responses wire protocol. Receive-only/unknown models may still return a
   // summary item, which the response parser preserves without requesting one.
   delete reasoning.summary;
-  if (opts?.reasoningSummary === 'detailed') reasoning.summary = 'detailed';
-  body.reasoning = reasoning;
+  if (opts?.reasoningSummary === 'detailed' && (!official || capability?.has_reasoning)) reasoning.summary = 'detailed';
+  if (!official || Object.keys(reasoning).length) body.reasoning = reasoning;
+  else delete body.reasoning;
   // Extra options cannot replace protocol-owned history or storage policy.
   body.input = fullItems;
-  body.store = state?.mode === 'provider_state';
+  body.store = !official && state?.mode === 'provider_state';
   body.stream = opts?.stream === true;
   delete body.previous_response_id;
   const { input: _input, ...settings } = body;
@@ -438,7 +457,7 @@ function buildBody(
     else if (state?.mode === 'provider_state' && !state.previous_response_id) reason = 'missing_response_id';
   }
   if (reason) invalidateResponsesState(opts, reason);
-  if (cached && !reason && contract) {
+  if (cached && !reason && contract && !(official && state?.mode === 'provider_state')) {
     const delta = fullItems.slice(contract.prefix_items);
     body.input = state?.mode === 'client_replay' ? [...(state.replay_items ?? []), ...delta] : delta;
     if (state?.mode === 'provider_state') body.previous_response_id = state.previous_response_id;
