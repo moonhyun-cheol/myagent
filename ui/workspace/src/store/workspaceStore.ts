@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { BROWSER_HISTORY_MAX, normalizeBrowserUrl } from '../lib/browserUrl';
+import { mediaOptionsForRequest } from '../lib/mediaOptions';
 import { choiceDialog, confirmDialog } from '../lib/confirmDialog';
 import { showUserNotification } from '../lib/userNotifications';
 import { normalizeReasoningLevelForModel } from '../lib/reasoning-levels';
@@ -462,6 +463,8 @@ interface LiveJob {
   executionPolicy: ExecutionPolicy;
   effectiveExecutionPolicy: EffectiveExecutionPolicy | null;
   attachmentIds: string[];
+  /** Image/video option panel snapshot for this turn (model contract validated in core). */
+  mediaOptions?: { values: Record<string, string | number | boolean>; interpret: boolean };
   editorPath: string;
   editorSelection: string;
   /** @ context paths for this turn. */
@@ -1422,6 +1425,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             editor_context,
             sessionId: sid,
             runId: job.runId,
+            ...(job.mediaOptions ? { media_options: job.mediaOptions.values, media_options_interpret: job.mediaOptions.interpret } : {}),
           },
           {
             signal: job.abort.signal,
@@ -3789,6 +3793,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         executionPolicy,
         effectiveExecutionPolicy: null,
         attachmentIds,
+        mediaOptions: mediaOptionsForRequest(model, get().modelOptions.find((o) => o.id === model)?.media_options),
         editorPath:
           get().mode === 'document'
             ? activeDocumentTab(get())?.path || ''

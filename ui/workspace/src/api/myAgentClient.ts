@@ -508,6 +508,27 @@ export interface PickerModel {
   cost_tier?: 'ultra_premium' | 'premium' | 'standard' | 'unknown';
   /** `video` = catalog video model (not a language model). */
   category?: string;
+  /** Image/video option contract from core (provider descriptors + data labels/defaults). */
+  media_options?: MediaOptionsContract;
+}
+
+export type MediaOptionValue = string | number | boolean;
+export interface MediaOptionSpec {
+  name: string;
+  type: 'enum' | 'range' | 'integer' | 'boolean' | 'text';
+  values?: (string | number)[];
+  min?: number;
+  max?: number;
+  label?: string;
+}
+export interface MediaOptionsContract {
+  kind: 'image' | 'video';
+  source: 'openrouter' | 'declared';
+  options: MediaOptionSpec[];
+  defaults?: Record<string, MediaOptionValue>;
+  references?: { min: number; max: number };
+  frame_images?: string[];
+  pricing_skus?: Record<string, string>;
 }
 
 export async function fetchModelPicker(refreshRemote = false): Promise<{
@@ -541,6 +562,7 @@ export async function fetchModelPicker(refreshRemote = false): Promise<{
         chat_capability?: PickerModel['chat_capability'];
         cost_tier?: PickerModel['cost_tier'];
         category?: string;
+        media_options?: MediaOptionsContract;
       }) => ({
         id: String(m.value ?? m.id ?? ''),
         label: String(m.label ?? m.name ?? m.value ?? m.id ?? ''),
@@ -550,6 +572,7 @@ export async function fetchModelPicker(refreshRemote = false): Promise<{
         chat_capability: m.chat_capability,
         cost_tier: m.cost_tier,
         category: m.category,
+        ...(m.media_options && Array.isArray(m.media_options.options) ? { media_options: m.media_options } : {}),
       }),
     )
     .filter((m: PickerModel) => m.id);
@@ -2249,6 +2272,9 @@ export async function streamChat(
     sessionId?: string;
     /** Surfaces such as 문서 AI 메모 must not receive the conversation's 고정 지침. */
     omit_pinned_instructions?: boolean;
+    /** Image/video option panel values for this turn (validated by core against the model contract). */
+    media_options?: Record<string, MediaOptionValue>;
+    media_options_interpret?: boolean;
   },
   handlers: StreamHandlers,
 ): Promise<void> {
@@ -2263,6 +2289,8 @@ export async function streamChat(
   if (opts.mode && opts.mode !== 'chat') body.mode = opts.mode;
   if (opts.editor_context) body.editor_context = opts.editor_context;
   if (opts.omit_pinned_instructions) body.omit_pinned_instructions = true;
+  if (opts.media_options && Object.keys(opts.media_options).length) body.media_options = opts.media_options;
+  if (opts.media_options_interpret) body.media_options_interpret = true;
 
   const res = await fetch('/chat/stream', {
     method: 'POST',

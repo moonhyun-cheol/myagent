@@ -67,6 +67,10 @@ export interface ChatRequest {
   pinned_instructions?: string[];
   /** True for surfaces that must not receive 고정 지침 (문서 AI 메모). */
   omit_pinned_instructions?: boolean;
+  /** Image/video option panel values (names/values from the model's option contract; validated in core). */
+  media_options?: Record<string, string | number | boolean>;
+  /** Also read option values from the message sentence (optional interpreter). */
+  media_options_interpret?: boolean;
 }
 
 export interface ChatResponse {

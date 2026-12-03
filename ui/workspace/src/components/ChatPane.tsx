@@ -33,6 +33,7 @@ import { exportPortableSession } from '../lib/sessionExport';
 import { modelCostTierForRef } from '../lib/modelCost';
 import { modelSwitchBefore, videoIdsFromPicker } from '../lib/modelSwitch';
 import { PremiumCostBadge } from './PremiumCostBadge';
+import { MediaOptionsControl } from './MediaOptionsControl';
 import { useConversationDisplayPreferences } from '../lib/conversationDisplayPreferences';
 import { createPortal } from 'react-dom';
 import type { ChatTurn } from '../types';
@@ -1621,6 +1622,9 @@ export function ChatPane() {
                 : modelOmitsReasoningEffort(selectedModel, selectedReasoningCapability) ? '미사용' : reasoningLabel(activeExecutionPolicy.reasoning)}</span>
             <CaretDown size={12} aria-hidden="true" />
           </button>
+          {(selectedModelOption?.category === 'image' || selectedModelOption?.category === 'video') && selectedModelOption.media_options ? (
+            <MediaOptionsControl model={selectedModelOption} disabled={busy} />
+          ) : null}
           <button type="button" data-testid="chat-approval-button" className="chat-setting-control"
             aria-haspopup="dialog" aria-controls={policyOpen && policyTarget === 'chat-approval-level' ? policyId : undefined}
             aria-expanded={policyOpen && policyTarget === 'chat-approval-level'}

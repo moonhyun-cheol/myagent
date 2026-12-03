@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "note": "Media generation option policy as data. Option names/values come from each model's provider contract (OpenRouter supported_parameters). This file only holds display labels, starting values (applied only when the model accepts them), the optional sentence interpreter model, and contracts for gateways that publish none. Override per PC in data/config/media-options.json.",
+  "labels": {
+    "resolution": "해상도",
+    "aspect_ratio": "화면비",
+    "duration": "길이(초)",
+    "seed": "시드",
+    "size": "크기",
+    "generate_audio": "오디오 생성",
+    "n": "생성 개수",
+    "output_format": "파일 형식",
+    "quality": "품질",
+    "background": "배경",
+    "output_compression": "압축률",
+    "upscale_factor": "업스케일 배율",
+    "creativity": "창의성"
+  },
+  "value_labels": {
+    "transparent": "투명",
+    "opaque": "불투명",
+    "auto": "자동",
+    "low": "낮음",
+    "medium": "중간",
+    "high": "높음"
+  },
+  "default_options": {
+    "image": {},
+    "video": { "duration": 4, "resolution": "720p" }
+  },
+  "interpreter": {
+    "model": "google/gemini-2.5-flash-lite",
+    "timeout_ms": 30000
+  },
+  "declared_models": []
+}
