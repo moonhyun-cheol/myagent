@@ -23,6 +23,7 @@ assert.ok(ids.some((id) => id.startsWith('bytedance/seedance-')), 'catalog has s
 assert.equal(findVideoModel('openai/gpt-5.6-sol'), null);
 assert.ok(findVideoModel(ids[0]));
 
+
 // 2. Gate: no organization module → hidden; installed module.json → visible.
 const root = mkdtempSync(path.join(tmpdir(), 'video-gate-'));
 try {
@@ -152,8 +153,8 @@ await assert.rejects(
 
 // 6. Source wiring: server gate + stream branch + served route.
 const orch = readFileSync(new URL('../core/src/chat/chat-orchestrator.ts', import.meta.url), 'utf8');
-assert.match(orch, /requestedVideoModel\(req, sessionId\)/);
-assert.match(orch, /findVideoModel\(resolved\.route\.modelId\)/);
+assert.match(orch, /await this\.resolveMediaRoute\(initialRoute\.routing, req, sessionId\)/);
+assert.match(orch, /openRouterVideoModels\(this\.cqrRoot\)\.find/);
 const mode = readFileSync(new URL('../core/src/chat/modes/video-gen.ts', import.meta.url), 'utf8');
 assert.match(mode, /if \(!hasOrganizationVideoAccess\(cqrRoot\)\)/);
 const dispatch = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');

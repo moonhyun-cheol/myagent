@@ -18,6 +18,11 @@ const payload = {
   options, premium_model_ids: ['vendor/high', 'vendor/ultra'], ultra_premium_model_ids: ['vendor/ultra'],
   company_models: { selected: ['vendor/high', 'vendor/ultra'], defaults: [], featured: [], recent: [], available: ['vendor/high', 'vendor/ultra'], premium: ['vendor/high', 'vendor/ultra'], ultra_premium: ['vendor/ultra'] },
 };
+const media = [['google/gemini-nano-banana-2.1', '이미지'], ['google/gemini-omni-1.2-flash', '동영상']];
+let savedMediaSelection;
+for (const [id] of media) payload.company_models.available.push(id);
+payload.company_models.image = [media[0][0]];
+payload.company_models.video = [media[1][0]];
 const entry = `
   import React from 'react';
   import { createRoot } from 'react-dom/client';
@@ -50,6 +55,19 @@ try {
           const json = data => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); };
           if (url.pathname === '/test') { res.setHeader('Content-Type', 'text/html'); res.end('<html><body><div id="root" style="height:100vh"></div><script type="module" src="/cost-entry.js"></script></body></html>'); return; }
           if (url.pathname === '/models/picker') return json(payload);
+          if (url.pathname === '/models/company-selection' && req.method === 'PUT') {
+            let body = '';
+            req.on('data', (chunk) => { body += chunk; });
+            req.on('end', () => {
+              savedMediaSelection = JSON.parse(body).model_ids;
+              payload.company_models.selected = savedMediaSelection;
+              for (const [id, label] of media) {
+                if (savedMediaSelection.includes(id)) options.push({ value: `provider:custom@${encodeURIComponent(id)}`, label: `${id} · ${label}`, provider_id: 'custom', access_mode: 'managed', kind: 'provider' });
+              }
+              json({ ok: true, company_model_ids: savedMediaSelection });
+            });
+            return;
+          }
           if (url.pathname === '/providers') return json({ providers: [{ id: 'custom', name: 'MY OpenRouter', configured: true }] });
           if (url.pathname.startsWith('/config')) return json({});
           if (url.pathname === '/skills/selectable') return json({ skills: [] });
@@ -115,8 +133,25 @@ try {
   // Default-model select options carry the same tiers as the composer.
   await page.waitForFunction(() => [...document.querySelectorAll('option')].some(el => el.textContent.includes('테스트 ultra $$$')));
   assert.equal(await page.locator('option').filter({ hasText: '테스트 high $' }).count(), 1);
+  await page.getByRole('button', { name: '모델 구성', exact: true }).click();
+  const search = page.getByPlaceholder('예: claude, gpt, gemini');
+  for (const [id, label] of media) {
+    await search.fill(id);
+    await page.getByRole('button', { name: new RegExp(`gemini-.* · ${label}`, 'i') }).click();
+  }
+  await page.getByRole('button', { name: '선택 저장', exact: true }).click();
+  await page.getByText('MY 모델 구성을 저장했습니다.').waitFor();
+  assert.ok(media.every(([id]) => savedMediaSelection.includes(id)));
+  await page.goto(`${origin}/test`);
+  await page.getByTestId('chat-model-select').waitFor();
+  await page.evaluate(async () => { await window.fixtureStore.getState().refreshModelPicker(); });
+  for (const [id, label] of media) {
+    await page.getByTestId('chat-model-select').click();
+    await page.getByRole('option', { name: `${id} · ${label}`, exact: true }).click();
+    assert.match(await page.getByTestId('chat-model-select').innerText(), new RegExp(id.split('/')[1]));
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS: settings default-model tier labels and no browser runtime errors');
+  console.log('PASS: settings default-model tier labels; media search/save and composer model switch; no browser runtime errors');
 } finally {
   await browser?.close();
   await server?.close();

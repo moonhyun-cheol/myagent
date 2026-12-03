@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readInstalledOrganizationModule } from '../updates/organization-module-installer.js';
+import { getOpenRouterMediaCatalog, type OpenRouterMediaModel } from '../models/openrouter-media-catalog.js';
 
 /**
  * Core-owned video generation catalog. The organization module does not list
@@ -10,10 +11,10 @@ import { readInstalledOrganizationModule } from '../updates/organization-module-
 export interface VideoModelDef {
   id: string;
   label: string;
-  duration: number;
-  resolution: string;
-  aspect_ratio: string;
-  generate_audio: boolean;
+  duration?: number;
+  resolution?: string;
+  aspect_ratio?: string;
+  generate_audio?: boolean;
 }
 
 interface VideoModelCatalog {
@@ -61,11 +62,28 @@ export function loadVideoModelCatalog(force = false): VideoModelCatalog {
   return cached;
 }
 
-/** Catalog lookup only — does not check organization access. */
+function openRouterVideoModel(row: OpenRouterMediaModel): VideoModelDef {
+  const legacy = findVideoModel(row.id);
+  const choose = <T>(values: T[] | undefined, preferred: T): T | undefined => values?.includes(preferred) ? preferred : undefined;
+  return {
+    id: row.id, label: legacy?.label ?? row.name,
+    duration: choose(row.supported_durations, legacy?.duration ?? 4),
+    resolution: choose(row.supported_resolutions, legacy?.resolution ?? '720p'),
+    aspect_ratio: choose(row.supported_aspect_ratios, legacy?.aspect_ratio ?? '16:9'),
+    // Keep the existing mute choice only where the provider advertises it. New models use the provider default.
+    generate_audio: legacy?.generate_audio === false && row.generate_audio && row.hasSilentPricing ? false : undefined,
+  };
+}
+
+/** Legacy compatibility for other gateways and a missing official snapshot. */
 export function findVideoModel(modelId: string | undefined | null): VideoModelDef | null {
   const id = modelId?.trim();
   if (!id) return null;
   return loadVideoModelCatalog().models.find((m) => m.id === id) ?? null;
+}
+
+export function openRouterVideoModels(root: string): VideoModelDef[] {
+  return getOpenRouterMediaCatalog(root, 'videos')?.map(openRouterVideoModel) ?? loadVideoModelCatalog().models;
 }
 
 /** Organization users = an organization module is installed (signed-pack install path). */

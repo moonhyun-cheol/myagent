@@ -1514,6 +1514,8 @@ export interface CompanyModelSettings {
   ultra_premium?: string[];
   /** Video-generation model ids (search-only; shown with a 동영상 suffix). */
   video?: string[];
+  /** Dedicated image-generation model ids. */
+  image?: string[];
 }
 
 export async function fetchCompanyModelSettings(refreshRemote = false): Promise<CompanyModelSettings> {
