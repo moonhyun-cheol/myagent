@@ -40,5 +40,11 @@
     "model": "google/gemini-2.5-flash-lite",
     "timeout_ms": 30000
   },
+  "failure_retry": {
+    "video": {
+      "max_auto_retries": 1,
+      "fast_fail_ms": 60000
+    }
+  },
   "declared_models": []
 }
