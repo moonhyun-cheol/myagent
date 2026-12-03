@@ -7,11 +7,14 @@ import type { ResolvedModelRoute } from '../../providers/types.js';
 import { appendAssistantReply } from '../assistant-reply.js';
 import { withFailureModelLine } from '../../agent/agent-failure-plane.js';
 import { generateVideo, retrieveVideoJob, VideoJobError } from '../../video/video-generation.js';
-import { findVideoModel, hasOrganizationVideoAccess, openRouterVideoModels, type VideoModelDef } from '../../video/video-models.js';
+import { declaredVideoContract, findVideoModel, hasOrganizationVideoAccess, openRouterVideoModels, type VideoModelDef } from '../../video/video-models.js';
 import { openRouterMediaBase } from '../../models/openrouter-media-catalog.js';
 import type { MediaRecord } from '../../media/media-store.js';
 import type { VideoJobRecord } from '../../sessions/types.js';
 import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/llm-usage-log.js';
+import type { CloudChatService } from '../../providers/cloud-chat.js';
+import { describeProbe, probeMediaFile } from '../../media/media-probe.js';
+import { mediaResultLines, prepareMediaRequest, type MediaTurnOptions } from './media-options-request.js';
 
 export const VIDEO_MODEL_ORG_REQUIRED_MESSAGE = [
   '**동영상 모델을 사용할 수 없습니다**',
@@ -73,7 +76,7 @@ function resolveVideoProvider(providerStore: ProviderStore, providerId: string):
 }
 
 function videoSummary(model: VideoModelDef, mb: string): string {
-  return [model.label, model.duration ? `${model.duration}초` : null, model.resolution ?? null, `${mb}MB`].filter(Boolean).join(' · ');
+  return [model.label, `${mb}MB`].join(' · ');
 }
 
 export async function handleVideoGenMode(opts: {
@@ -90,6 +93,10 @@ export async function handleVideoGenMode(opts: {
   onStatus?: (text: string) => void;
   /** Fired when the stored reply carries a provider job (live UI shows 「결과 다시 받기」). */
   onVideoJob?: (job: VideoJobRecord) => void;
+  /** Composer option panel values and the sentence-interpretation switch. */
+  mediaOptions?: MediaTurnOptions;
+  /** Only needed for the optional sentence interpreter. */
+  cloudChat?: CloudChatService;
 }): Promise<ChatResponse> {
   const { providerStore, sessionStore, cqrRoot, videoOut, sessionId, message, routing, resolved, model } = opts;
   // Billed cost shown under the video bubble (jobs report cost only, no tokens).
@@ -138,30 +145,40 @@ export async function handleVideoGenMode(opts: {
 
   const segment = safeSegment(sessionId);
   let job: VideoJobRecord | undefined;
+  const contract = model.contract ?? declaredVideoContract(cqrRoot, providerId, model);
+  let details: string[] = [];
   try {
-    const out = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'video', collect: usageCollector.collect }, () => generateVideo({
-      baseUrl: conn.baseUrl,
-      apiKey: conn.apiKey,
-      model,
-      prompt: message,
-      output: {
-        dir: path.join(videoOut, segment),
-        urlPrefix: `/outputs/videos/${segment}`,
-        baseName: randomUUID(),
-        cqrRoot,
-      },
-      signal: opts.signal,
-      onStatus: opts.onStatus,
-      onSubmitted: (jobId) => {
-        const now = new Date().toISOString();
-        job = { job_id: jobId, provider_id: providerId, model_id: model.id, status: 'pending', submitted_at: now, updated_at: now };
-        // Survives a stop before the reply is written (finalizeStoppedRun attaches it).
-        sessionStore.notePendingVideoJob(sessionId, job);
-      },
-    }));
+    const out = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'video', collect: usageCollector.collect }, async () => {
+      const prepared = await prepareMediaRequest({
+        cqrRoot, contract, message, turn: opts.mediaOptions, cloudChat: opts.cloudChat, providerId, signal: opts.signal,
+      });
+      const result = await generateVideo({
+        baseUrl: conn.baseUrl,
+        apiKey: conn.apiKey,
+        model,
+        prompt: prepared.prompt,
+        options: prepared.resolved.values,
+        output: {
+          dir: path.join(videoOut, segment),
+          urlPrefix: `/outputs/videos/${segment}`,
+          baseName: randomUUID(),
+          cqrRoot,
+        },
+        signal: opts.signal,
+        onStatus: opts.onStatus,
+        onSubmitted: (jobId) => {
+          const now = new Date().toISOString();
+          job = { job_id: jobId, provider_id: providerId, model_id: model.id, status: 'pending', submitted_at: now, updated_at: now };
+          // Survives a stop before the reply is written (finalizeStoppedRun attaches it).
+          sessionStore.notePendingVideoJob(sessionId, job);
+        },
+      });
+      details = mediaResultLines({ cqrRoot, contract, prepared, media: [result.media], outDir: path.join(videoOut, segment), originalPrompt: message });
+      return result;
+    });
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
     return reply(
-      `동영상을 생성했습니다. (${videoSummary(model, mb)})`,
+      [`동영상을 생성했습니다. (${videoSummary(model, mb)})`, ...(details.length ? ['', ...details] : [])].join('\n'),
       model.id,
       out.media,
       job ? { ...job, status: 'completed', updated_at: new Date().toISOString() } : undefined,
@@ -261,7 +278,8 @@ async function retrieveStoredVideoJobOnce(opts: {
       return { ok: true, state: 'pending', video_job };
     }
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
-    const content = `동영상 결과를 다시 받았습니다. (${videoSummary(model, mb)})`;
+    const actual = describeProbe(probeMediaFile(path.join(videoOut, segment, path.basename(out.media.url)), 'video'));
+    const content = `동영상 결과를 다시 받았습니다. (${videoSummary(model, mb)})${actual ? `\n\n- ${actual}` : ''}`;
     const video_job: VideoJobRecord = { ...stored, status: 'completed', updated_at: now() };
     delete video_job.error;
     // Cost arrives with the completed job; keep an earlier stored cost if this lookup carried none.

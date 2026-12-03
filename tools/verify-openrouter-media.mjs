@@ -75,6 +75,12 @@ try {
   const category = (id) => picked.options.find((opt) => opt.value === encodeProviderModelPick('custom', id))?.category;
   assert.equal(category(banana), 'image');
   assert.equal(category(omni), 'video');
+  const contractOf = (id) => picked.options.find((opt) => opt.value === encodeProviderModelPick('custom', id))?.media_options;
+  assert.equal(contractOf(banana).kind, 'image', 'image option carries its contract');
+  assert.deepEqual(contractOf(banana).references, { min: 0, max: 1 });
+  assert.equal(contractOf(omni).kind, 'video');
+  assert.deepEqual(contractOf(veo).defaults, { duration: 4, resolution: '720p', aspect_ratio: '16:9', generate_audio: false }, 'shipped values only where the contract accepts them');
+  assert.equal(contractOf(omni).defaults, undefined, 'no unsupported starting values');
   assert.ok(requests.filter((r) => /\/(images|videos)\/models$/.test(r.url)).every((r) => !r.headers));
   assert.ok(JSON.parse(readFileSync(path.join(root, 'data/cache/openrouter-images-models.json'))).data.some((m) => m.id === banana));
 

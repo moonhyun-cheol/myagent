@@ -10,8 +10,9 @@ import type { ChatResponse, RouteDecision } from '../../router/types.js';
 import type { ResolvedModelRoute } from '../../providers/types.js';
 import { ingestOwuiChatImages } from '../../image/owui-media.js';
 import { generateOpenRouterImage } from '../../image/openrouter-image.js';
-import { getOpenRouterMediaCatalog, openRouterMediaBase } from '../../models/openrouter-media-catalog.js';
-import { persistGeneratedImages } from '../../media/generated-media-persist.js';
+import { getOpenRouterMediaCatalog, openRouterMediaBase, openRouterMediaContract } from '../../models/openrouter-media-catalog.js';
+import { mediaResultLines, prepareMediaRequest, type MediaTurnOptions } from './media-options-request.js';
+import { persistGeneratedImages, safeSessionSegment } from '../../media/generated-media-persist.js';
 import { assertWritablePath } from '../../security/path-guard.js';
 import { appendAssistantReply } from '../assistant-reply.js';
 import { withFailureModelLine } from '../../agent/agent-failure-plane.js';
@@ -141,6 +142,8 @@ export async function handleImageGenMode(opts: {
   resolved: ResolvedModelRoute;
   attachmentIds: string[];
   signal?: AbortSignal;
+  /** Composer option panel values and the sentence-interpretation switch. */
+  mediaOptions?: MediaTurnOptions;
 }): Promise<ChatResponse> {
   const {
     attachments,
@@ -166,6 +169,7 @@ export async function handleImageGenMode(opts: {
     if (base) {
       const collector = createLlmUsageCollector();
       let media: Awaited<ReturnType<typeof generateOpenRouterImage>> | undefined;
+      let details: string[] = [];
       let failure = '';
       try {
         const models = getOpenRouterMediaCatalog(cqrRoot, 'images');
@@ -192,10 +196,21 @@ export async function handleImageGenMode(opts: {
           }
           return `data:${mime};base64,${bytes.toString('base64')}`;
         });
-        media = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'image', collect: collector.collect }, () => generateOpenRouterImage({
-          baseUrl: base, apiKey: secret.api_key!, modelId: model.id, prompt: message, references,
-          cqrRoot, imageOut, sessionId, signal: opts.signal,
-        }));
+        const contract = openRouterMediaContract(cqrRoot, model, 'image', providerId);
+        media = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'image', collect: collector.collect }, async () => {
+          const prepared = await prepareMediaRequest({
+            cqrRoot, contract, message, turn: opts.mediaOptions, cloudChat, providerId, signal: opts.signal,
+          });
+          const saved = await generateOpenRouterImage({
+            baseUrl: base, apiKey: secret.api_key!, modelId: model.id, prompt: prepared.prompt, references,
+            cqrRoot, imageOut, sessionId, signal: opts.signal, options: prepared.resolved.values,
+          });
+          details = mediaResultLines({
+            cqrRoot, contract, prepared, media: saved, originalPrompt: message,
+            outDir: path.join(imageOut, safeSessionSegment(sessionId)),
+          });
+          return saved;
+        });
       } catch (e) {
         if (opts.signal?.aborted) throw e;
         failure = e instanceof Error ? e.message : String(e);
@@ -203,12 +218,14 @@ export async function handleImageGenMode(opts: {
       const model = resolved.display;
       const usage = collector.result();
       const content = appendAssistantReply(sessionStore, sessionId, {
-        content: media ? '이미지를 생성했습니다.' : `**MY OpenRouter 이미지 생성 실패**\n\n${withFailureModelLine(failure, model)}`,
+        content: media
+          ? [media.length > 1 ? `이미지 ${media.length}장을 생성했습니다.` : '이미지를 생성했습니다.', ...(details.length ? ['', ...details] : [])].join('\n')
+          : `**MY OpenRouter 이미지 생성 실패**\n\n${withFailureModelLine(failure, model)}`,
         model, mode: 'image_gen', ...(usage ? { usage } : {}),
-        ...(media ? { image_urls: [media.url], media: [media] } : {}),
+        ...(media ? { image_urls: media.map((m) => m.url), media } : {}),
       });
       return { role: 'assistant', content, mode: 'image_gen', routing, model, ...(usage ? { usage } : {}),
-        ...(media ? { image: { url: media.url }, images: [{ url: media.url }] } : {}) };
+        ...(media ? { image: { url: media[0].url }, images: media.map((m) => ({ url: m.url })) } : {}) };
     }
     if (def?.custom) {
       let owuiFail: string | null = null;

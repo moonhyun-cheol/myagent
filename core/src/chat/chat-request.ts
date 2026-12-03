@@ -2,6 +2,7 @@ import type { ChatMode, ChatRequest } from '../router/types.js';
 import { isOrgSkillMode } from '../skills/organization-skill-store.js';
 import { isUserSkillMode } from '../skills/user-skill-store.js';
 import { normalizePinnedInstructions } from '../sessions/pinned-instructions.js';
+import { sanitizeRequestOptions } from '../media/media-options.js';
 
 export { normalizePinnedInstructions };
 
@@ -17,6 +18,8 @@ export function parseChatRequest(raw: string): ChatRequest {
   else if (legacyMode === 'prompt_master') doc.mode = 'chat';
   doc.pinned_instructions = normalizePinnedInstructions(doc.pinned_instructions);
   doc.omit_pinned_instructions = doc.omit_pinned_instructions === true ? true : undefined;
+  doc.media_options = sanitizeRequestOptions(doc.media_options);
+  doc.media_options_interpret = doc.media_options_interpret === true ? true : undefined;
   return doc;
 }
 

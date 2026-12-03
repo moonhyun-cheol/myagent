@@ -20,8 +20,9 @@ import {
   type ModeHint,
 } from '../providers/remote-model-curate.js';
 import type { VideoModelDef } from '../video/video-models.js';
-import { openRouterVideoModels } from '../video/video-models.js';
-import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from './openrouter-media-catalog.js';
+import { declaredVideoContract, openRouterVideoModels } from '../video/video-models.js';
+import { getOpenRouterMediaCatalog, openRouterMediaBase, openRouterMediaContract, refreshOpenRouterMediaCatalogs } from './openrouter-media-catalog.js';
+import type { MediaOptionsContract } from '../media/media-options.js';
 import { openRouterChatCapability, refreshOpenRouterChatCatalog } from './openrouter-chat-catalog.js';
 import {
   hasModelPricing,
@@ -50,6 +51,8 @@ export interface ModelPickerOption {
   chat_capability?: { tools?: boolean; input_modalities?: string[] };
   /** Price-based tier of the model this option sends (for `auto`: the model auto resolves to). */
   cost_tier?: ModelCostTier;
+  /** Image/video option contract (panel controls, validation, price SKUs). */
+  media_options?: MediaOptionsContract;
 }
 
 export interface ModelPickerPayload {
@@ -291,6 +294,7 @@ export async function buildModelPicker(
               provider_id: def.id,
               configured: true,
               category: 'video',
+              media_options: video.contract ?? declaredVideoContract(opts?.cqrRoot, def.id, video),
             });
             continue;
           }
@@ -304,6 +308,7 @@ export async function buildModelPicker(
             configured: true,
             category: image ? 'image' : m.category,
             ...(image ? { reasoning_capability: { supported_efforts: [], auto_behavior: 'omit', source: 'openrouter' } as const } : optionCapabilities(m.id, baseUrl)),
+            ...(image ? { media_options: openRouterMediaContract(mediaRoot, image, 'image', def.id) } : {}),
             cost_tier: modelCostTier(def.id, m.id, premiumThreshold),
           });
         }

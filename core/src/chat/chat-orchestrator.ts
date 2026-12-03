@@ -25,7 +25,7 @@ import type { MediaRecord } from '../media/media-store.js';
 import type { ApplicationNotice } from '../sessions/types.js';
 import { parseProviderPreference, resolveChatModel, resolveChatModelAsync } from '../models/model-picker.js';
 import { composerSelectionRef, prependModelSwitchContext } from './model-switch.js';
-import { findVideoModel, openRouterVideoModels, type VideoModelDef } from '../video/video-models.js';
+import { findDeclaredVideoModel, findVideoModel, openRouterVideoModels, type VideoModelDef } from '../video/video-models.js';
 import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from '../models/openrouter-media-catalog.js';
 import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.js';
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
@@ -568,6 +568,8 @@ export class ChatOrchestrator {
         routing,
         resolved,
         model: videoModel,
+        mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
+        cloudChat: this.cloudChat,
       });
     }
 
@@ -613,6 +615,7 @@ export class ChatOrchestrator {
         resolved,
         attachmentIds: req.attachments ?? [],
         signal: hooks?.signal,
+        mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
       });
     }
 
@@ -957,6 +960,8 @@ export class ChatOrchestrator {
           resolved,
           model: requestedVideo,
           signal,
+          mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
+          cloudChat: this.cloudChat,
           onStatus: (text) => sseEvent(res, { type: 'status', text }),
           onVideoJob: (job) => sseEvent(res, { type: 'video_job', job: { job_id: job.job_id, status: job.status } }),
         });
@@ -2010,7 +2015,7 @@ export class ChatOrchestrator {
     }
     const videoModel = openRouter
       ? openRouterVideoModels(this.cqrRoot).find((m) => m.id === modelId)
-      : requested?.modelId ? findVideoModel(modelId) ?? undefined : undefined;
+      : requested?.modelId ? findVideoModel(modelId) ?? findDeclaredVideoModel(this.cqrRoot, providerId, modelId) ?? undefined : undefined;
     if (videoModel) return { routing, videoModel };
     const image = openRouter
       ? getOpenRouterMediaCatalog(this.cqrRoot, 'images')?.some((m) => m.id === modelId)
