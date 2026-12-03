@@ -76,7 +76,8 @@ function resolveVideoProvider(providerStore: ProviderStore, providerId: string):
 }
 
 function videoSummary(model: VideoModelDef, mb: string): string {
-  return [model.label, `${mb}MB`].join(' · ');
+  // The reply already says 동영상; drop the picker's kind suffix from the label.
+  return [model.label.replace(/\s*·\s*동영상\s*$/, ''), `${mb}MB`].join(' · ');
 }
 
 export async function handleVideoGenMode(opts: {

@@ -187,6 +187,8 @@ export interface DeclaredMediaModel {
 export interface MediaOptionsConfig {
   labels: Record<string, string>;
   value_labels: Record<string, string>;
+  /** Compact result-summary templates per option (`{value}` = value text); absent → `label value`. */
+  summary_formats: Record<string, string>;
   default_options: Partial<Record<MediaKind, MediaOptionValues>>;
   interpreter: { model: string | null; timeout_ms: number };
   declared_models: DeclaredMediaModel[];
@@ -240,6 +242,7 @@ export function loadMediaOptionsConfig(cqrRoot?: string): MediaOptionsConfig {
   const config: MediaOptionsConfig = {
     labels: { ...stringMap(base.labels), ...stringMap(user.labels) },
     value_labels: { ...stringMap(base.value_labels), ...stringMap(user.value_labels) },
+    summary_formats: { ...stringMap(base.summary_formats), ...stringMap(user.summary_formats) },
     default_options: {
       image: { ...defaults(base.default_options, 'image'), ...defaults(user.default_options, 'image') },
       video: { ...defaults(base.default_options, 'video'), ...defaults(user.default_options, 'video') },
@@ -287,9 +290,22 @@ function valueText(value: unknown, config: MediaOptionsConfig): string {
 
 export function describeAppliedOptions(contract: MediaOptionsContract, resolved: ResolvedMediaOptions, config: MediaOptionsConfig): string[] {
   const label = (name: string) => contract.options.find((o) => o.name === name)?.label ?? config.labels[name] ?? name;
+  const item = (name: string, value: unknown) => {
+    const text = valueText(value, config);
+    const format = config.summary_formats[name];
+    return format && format.includes('{value}') ? format.replace('{value}', text) : `${label(name)} ${text}`;
+  };
   const lines: string[] = [];
-  const applied = Object.entries(resolved.values).map(([k, v]) => `${label(k)} ${valueText(v, config)}(${SOURCE_LABEL[resolved.sources[k]]})`);
-  lines.push(applied.length ? `요청 옵션: ${applied.join(' · ')}` : '요청 옵션: 지정 없음 (공급사 기본값)');
+  const entries = Object.entries(resolved.values);
+  const sources = new Set(entries.map(([k]) => resolved.sources[k]));
+  if (!entries.length) {
+    lines.push('요청: 지정 없음 (공급사 기본값)');
+  } else if (sources.size === 1) {
+    // One shared source is stated once instead of after every value.
+    lines.push(`요청: ${entries.map(([k, v]) => item(k, v)).join(' · ')} (${SOURCE_LABEL[[...sources][0]]})`);
+  } else {
+    lines.push(`요청: ${entries.map(([k, v]) => `${item(k, v)} (${SOURCE_LABEL[resolved.sources[k]]})`).join(' · ')}`);
+  }
   if (resolved.dropped.length) {
     const dropped = resolved.dropped.map((d) => `${label(d.name)} ${String(d.value).slice(0, 40)}`);
     lines.push(`이 모델이 받지 않아 뺀 옵션: ${dropped.join(' · ')}`);

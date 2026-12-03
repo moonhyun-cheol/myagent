@@ -250,7 +250,9 @@ export async function buildModelPicker(
         // request (up to several 20s candidate probes) only runs on explicit refresh.
         const [remote] = await Promise.all([
           opts?.refreshRemote ? fetchRemoteModelsForProvider(providerStore, def.id) : getCachedRemote(def.id),
-          opts?.refreshRemote && mediaRoot ? refreshOpenRouterMediaCatalogs(mediaRoot, 'discovery') : undefined,
+          // Cold reads still upgrade a missing/old-format snapshot (no-op when fresh), so the
+          // first picker after an update does not ship option-less media contracts.
+          mediaRoot ? refreshOpenRouterMediaCatalogs(mediaRoot, opts?.refreshRemote ? 'discovery' : 'cold') : undefined,
           !secret?.api_key?.startsWith('stub:') ? refreshOpenRouterChatCatalog(baseUrl, opts?.cqrRoot, opts?.refreshRemote) : undefined,
         ]);
         if (remote.error) remoteModelErrors[def.id] = remote.error;

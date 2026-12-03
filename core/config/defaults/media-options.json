@@ -24,6 +24,14 @@
     "medium": "중간",
     "high": "높음"
   },
+  "summary_formats": {
+    "duration": "{value}초",
+    "resolution": "{value}",
+    "aspect_ratio": "{value}",
+    "size": "{value}",
+    "generate_audio": "오디오 {value}",
+    "n": "{value}장"
+  },
   "default_options": {
     "image": {},
     "video": { "duration": 4, "resolution": "720p" }
