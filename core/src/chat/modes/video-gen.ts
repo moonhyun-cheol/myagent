@@ -35,6 +35,35 @@ function capError(msg: string): string {
   return msg.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 400);
 }
 
+/**
+ * Provider-terminal job failure (failed/cancelled/expired): providers often omit the reason,
+ * so tell the user what happened, whether a charge was recorded, and what to try next.
+ */
+export function videoTerminalFailureMessage(rawError: string, modelId: string, costUsd?: number): string {
+  const status = /^VIDEO_JOB_([A-Z]+)/.exec(rawError)?.[1] ?? 'FAILED';
+  const what = status === 'EXPIRED'
+    ? '공급자 쪽 작업이 만료되어 영상을 받지 못했습니다.'
+    : status === 'CANCELLED' || status === 'CANCELED'
+      ? '공급자 쪽에서 작업이 취소되었습니다.'
+      : '공급자(모델 제공사)가 영상을 만들지 못했습니다.';
+  const detail = rawError.replace(/^VIDEO_JOB_[A-Z]+\s*/, '').trim();
+  const genericDetail = !detail || /^video generation failed\.?$/i.test(detail);
+  const cost = typeof costUsd === 'number' && costUsd > 0
+    ? `이 작업에 $${costUsd.toFixed(4)} 청구가 기록되었습니다.`
+    : '이 작업에는 청구 기록이 없습니다. 정확한 청구 여부는 OpenRouter 사용 내역에서 확인하세요.';
+  return [
+    '**동영상 생성 실패**',
+    '',
+    `${what} ${genericDetail ? '공급자가 상세 사유를 알려주지 않았습니다.' : `공급자 사유: ${capError(detail)}`}`,
+    '',
+    `- ${cost}`,
+    '- 일시 오류인 경우가 많습니다. 같은 요청을 다시 보내 보세요.',
+    '- 반복되면 프롬프트를 바꾸거나 해상도·길이를 낮추거나, 다른 동영상 모델을 선택하세요.',
+    '',
+    withFailureModelLine(`오류 원문: ${capError(rawError)}`, modelId),
+  ].join('\n');
+}
+
 function resolveVideoProvider(providerStore: ProviderStore, providerId: string): { baseUrl: string; apiKey: string } | null {
   const def = providerStore.getDefinition(providerId);
   const secret = providerStore.getSecret(providerId);
@@ -147,8 +176,11 @@ export async function handleVideoGenMode(opts: {
         updated_at: new Date().toISOString(),
         error: capError(msg),
       };
+      if (!e.retryable) {
+        return reply(videoTerminalFailureMessage(msg, model.id, usageCollector.result()?.cost_usd), model.id, undefined, record);
+      }
       return reply(
-        `**동영상 생성 실패**\n\n${withFailureModelLine(msg, model.id)}${e.retryable ? `\n\n${RETRIEVABLE_NOTE}` : ''}`,
+        `**동영상 생성 실패**\n\n${withFailureModelLine(msg, model.id)}\n\n${RETRIEVABLE_NOTE}`,
         model.id,
         undefined,
         record,
