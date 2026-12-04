@@ -574,6 +574,7 @@ export function invalidateEmbeddingIndex(workspaceRoot?: string): void {
     return;
   }
   const key = workspaceKey(workspaceRoot);
+  embeddingInvalidations.set(key, (embeddingInvalidations.get(key) ?? 0) + 1);
   for (const cache of [memCache, cloudMemCache]) {
     const entry = cache.get(key);
     if (entry) {
@@ -919,20 +920,103 @@ export function buildEmbeddingSearchContext(
 }
 
 const backgroundEmbeddingBuilds = new Set<string>();
+/** Bumped by invalidateEmbeddingIndex so a background build that raced an edit stays dirty. */
+const embeddingInvalidations = new Map<string, number>();
+/** Longest synchronous slice of a background build before yielding to the event loop. */
+const BACKGROUND_SLICE_MS = 25;
+
+const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * Same result as rebuildLocalIncremental, but yields every BACKGROUND_SLICE_MS so streaming
+ * replies, SSE and /health keep running while the index is (re)built (B23).
+ */
+async function rebuildLocalIncrementalInSlices(
+  workspaceRoot: string,
+  prev: EmbeddingIndexFile | null,
+): Promise<EmbeddingIndexFile> {
+  const maxFiles = embedMaxFiles();
+  const maxChunks = embedMaxChunks();
+  const paths = collectCodeFiles(workspaceRoot, maxFiles);
+  await yieldToEventLoop();
+  const prevByPath = new Map<string, EmbeddingChunkRecord[]>();
+  for (const c of prev?.chunks ?? []) {
+    const list = prevByPath.get(c.path) ?? [];
+    list.push(c);
+    prevByPath.set(c.path, list);
+  }
+  const chunks: EmbeddingChunkRecord[] = [];
+  let sliceStart = Date.now();
+  for (const rel of paths) {
+    if (chunks.length >= maxChunks) break;
+    if (Date.now() - sliceStart >= BACKGROUND_SLICE_MS) {
+      await yieldToEventLoop();
+      sliceStart = Date.now();
+    }
+    let abs: string;
+    try {
+      abs = resolveDevWorkspaceReadPath(workspaceRoot, rel);
+    } catch {
+      continue;
+    }
+    let st;
+    try {
+      st = statSync(abs);
+    } catch {
+      continue;
+    }
+    const old = prevByPath.get(rel);
+    if (old?.length && old[0]!.mtimeMs === st.mtimeMs && old[0]!.size === st.size) {
+      for (const c of old) {
+        if (chunks.length >= maxChunks) break;
+        chunks.push(c);
+      }
+      continue;
+    }
+    let content: string;
+    try {
+      content = readFileSync(abs, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const c of buildLocalChunksForFile(rel, content, st.mtimeMs, st.size)) {
+      if (chunks.length >= maxChunks) break;
+      chunks.push(c);
+    }
+  }
+  return {
+    version: INDEX_VERSION,
+    workspace: path.resolve(workspaceRoot).replace(/\\/g, '/'),
+    builtAt: Date.now(),
+    dim: LOCAL_DIM,
+    engine: 'local-hashed-tf',
+    chunks,
+  };
+}
 
 /** Build/refresh the local index after the current turn's synchronous work (B23). */
 function scheduleEmbeddingIndexBuild(workspaceRoot: string, cqrRoot?: string): void {
   const key = workspaceKey(workspaceRoot);
   if (backgroundEmbeddingBuilds.has(key)) return;
   backgroundEmbeddingBuilds.add(key);
+  const generation = embeddingInvalidations.get(key) ?? 0;
   setImmediate(() => {
-    try {
-      ensureEmbeddingIndex(workspaceRoot, { cqrRoot });
-    } catch {
-      /* a failed background build only means no hint next time */
-    } finally {
-      backgroundEmbeddingBuilds.delete(key);
-    }
+    void (async () => {
+      try {
+        const startedAt = Date.now();
+        const index = await rebuildLocalIncrementalInSlices(workspaceRoot, memCache.get(key)?.index ?? null);
+        // An edit during the build keeps the entry dirty so the next hint refreshes again.
+        const raced = (embeddingInvalidations.get(key) ?? 0) !== generation;
+        memCache.set(key, { builtAt: startedAt, index, dirty: raced });
+        if (cqrRoot) {
+          try { saveIndexToDisk(cqrRoot, index, 'local'); } catch { /* ignore */ }
+        }
+      } catch {
+        /* a failed background build only means no hint next time */
+      } finally {
+        backgroundEmbeddingBuilds.delete(key);
+      }
+    })();
   });
 }
 
