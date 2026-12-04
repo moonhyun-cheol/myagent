@@ -147,6 +147,11 @@ try {
     const text = JSON.stringify(rows);
     assert.ok(!text.includes('leak-me-not') && !text.includes('tok-leak-2'));
     assert.equal(redactActivityBounded(`${'w '.repeat(10_000)}password=hunter22`).includes('hunter22'), false);
+  // Secret env values are collected once per bounded call and still masked in every piece.
+  process.env.ISO_VERIFY_API_TOKEN = 'zz-env-secret-9876';
+  assert.equal(redactActivityBounded(`${'w '.repeat(6_000)} zz-env-secret-9876 ${'q '.repeat(6_000)}`).includes('zz-env-secret-9876'), false);
+  assert.equal(redactActivity('x zz-env-secret-9876 y').includes('zz-env-secret-9876'), false);
+  delete process.env.ISO_VERIFY_API_TOKEN;
   }
   {
     // B26: import keeps the newest part with the same cap and adds to an existing marker.

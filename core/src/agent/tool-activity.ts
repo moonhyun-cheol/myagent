@@ -39,6 +39,8 @@ const REDACT_BOUNDARY_RE = /[\s,;&"'`]/;
  */
 export function redactActivityBounded(text: string): string {
   if (text.length <= REDACT_PIECE_CHARS * 2) return redactActivity(text);
+  // Enumerating process.env is a native call per variable; do it once, not once per piece (B19).
+  const secrets = secretEnvValues();
   const out: string[] = [];
   let start = 0;
   while (start < text.length) {
@@ -48,7 +50,7 @@ export function redactActivityBounded(text: string): string {
         if (REDACT_BOUNDARY_RE.test(text[i - 1]!)) { end = i; break; }
       }
     }
-    out.push(redactActivity(text.slice(start, end)));
+    out.push(redactActivity(text.slice(start, end), secrets));
     start = end;
   }
   return out.join('');
@@ -102,13 +104,20 @@ export interface ToolActivity {
 }
 
 
-/** Display-only redaction. Never rewrite tool evidence or commands being executed. */
-export function redactActivity(text: string): string {
-  let clean = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+/** Values of secret-looking environment variables (name has token/secret/password/api key/credential). */
+function secretEnvValues(): string[] {
+  const values: string[] = [];
   for (const [key, value] of Object.entries(process.env)) {
-    if (/(?:token|secret|password|api_?key|credential)/i.test(key) && value && value.length >= 4) {
-      clean = clean.split(value).join('[REDACTED]');
-    }
+    if (/(?:token|secret|password|api_?key|credential)/i.test(key) && value && value.length >= 4) values.push(value);
+  }
+  return values;
+}
+
+/** Display-only redaction. Never rewrite tool evidence or commands being executed. */
+export function redactActivity(text: string, secrets: readonly string[] = secretEnvValues()): string {
+  let clean = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+  for (const value of secrets) {
+    if (clean.includes(value)) clean = clean.split(value).join('[REDACTED]');
   }
   clean = clean
     .replace(/-----BEGIN[\s\S]*?(?:PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*|$))/g, '[REDACTED PRIVATE KEY]')
