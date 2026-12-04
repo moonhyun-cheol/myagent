@@ -35,6 +35,13 @@ assert.equal(policy.planProviderRetry(503, undefined, 3, 0, {}), null, 'count ca
 assert.equal(policy.planProviderRetry(429, 250_000, 0, 100_000, {}), null, 'wait cap');
 console.log('OK table');
 
+// B10: settings errors run once (not infra, no step/run retry).
+for (const m of ['API_KEY_EMPTY: no key', 'PROVIDER_NOT_CONFIGURED', 'BASE_URL_REQUIRED', 'PROVIDER_UNKNOWN: x']) {
+  assert.equal(plane.classifyLlmFailure(new Error(m)), 'other', m);
+  assert.equal(plane.shouldRetryInfraRun(new Error(m)), false, m);
+}
+console.log('OK B10 settings errors are not infra');
+
 // Local model server: replies with a scripted status list per request, then success.
 let script = [];
 let calls = 0;
