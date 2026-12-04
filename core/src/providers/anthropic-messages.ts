@@ -1,4 +1,5 @@
 import { fetchWithUsage } from './llm-usage-log.js';
+import { fetchWithDeadline } from './request-deadline.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
 import type {
   AgentToolCallPayload,
@@ -164,10 +165,8 @@ async function postMessages(
   body: Record<string, unknown>,
   opts?: ChatCompletionOptions,
 ): Promise<Response> {
-  const signals: AbortSignal[] = [];
-  if (opts?.signal) signals.push(opts.signal);
-  signals.push(AbortSignal.timeout(opts?.timeoutMs ?? 300_000));
-  return fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, {
+  // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+  return fetchWithDeadline({
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -175,8 +174,8 @@ async function postMessages(
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify(body),
-    signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals),
-  });
+  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 },
+  (init) => fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, init));
 }
 
 async function readDocument(response: Response): Promise<AnthropicDocument> {

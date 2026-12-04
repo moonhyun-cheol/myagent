@@ -1,4 +1,5 @@
 import { fetchWithUsage } from './llm-usage-log.js';
+import { fetchWithDeadline } from './request-deadline.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
 import { readWithIdleTimeout, resolveStreamIdleTimeoutMs } from './stream-idle.js';
 import type { ProviderWireApi } from './types.js';
@@ -347,16 +348,11 @@ async function fetchWithRetry(
   for (let i = 0; i < max; i++) {
     throwIfAborted(opts.signal);
     try {
-      const signals: AbortSignal[] = [];
-      if (opts.signal) signals.push(opts.signal);
-      if (opts.timeoutMs) signals.push(AbortSignal.timeout(opts.timeoutMs));
-      const signal =
-        signals.length === 0
-          ? undefined
-          : signals.length === 1
-            ? signals[0]
-            : AbortSignal.any(signals);
-      const res = await fetchWithUsage(url, { ...init, signal }, i + 1);
+      // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+      const attempt = i + 1;
+      const res = opts.timeoutMs
+        ? await fetchWithDeadline(init, { signal: opts.signal, timeoutMs: opts.timeoutMs }, (req) => fetchWithUsage(url, req, attempt))
+        : await fetchWithUsage(url, opts.signal ? { ...init, signal: opts.signal } : init, attempt);
       if (
         (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) &&
         i < max - 1

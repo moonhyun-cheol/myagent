@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { currentLlmUsageSessionId, fetchWithUsage } from './llm-usage-log.js';
+import { fetchWithDeadline } from './request-deadline.js';
 import { providerErrorDiagnostics } from './provider-error-diagnostics.js';
 import { logResponsesBoundary } from './llm-wire-log.js';
 import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
@@ -595,10 +596,6 @@ async function postResponse(
   opts?: ChatCompletionOptions,
 ): Promise<{ response: Response; url: string }> {
   const url = `${baseUrl.replace(/\/$/, '')}/responses`;
-  const signals: AbortSignal[] = [];
-  if (opts?.signal) signals.push(opts.signal);
-  signals.push(AbortSignal.timeout(opts?.timeoutMs ?? 300_000));
-  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
   const serialized = JSON.stringify(body);
   const summary = {
     transport: body.previous_response_id ? 'delta' as const : (opts?.responsesState?.mode === 'client_replay' && opts.responsesState.request_contract ? 'replay' as const : 'full' as const),
@@ -610,7 +607,8 @@ async function postResponse(
   const sessionPin = opts?.promptCacheMode === 'off'
     ? undefined
     : resolveResponsesSessionPin(baseUrl, opts?.promptCacheSessionId ?? currentLlmUsageSessionId());
-  const response = await fetchWithUsage(url, {
+  // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+  const response = await fetchWithDeadline({
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -618,8 +616,7 @@ async function postResponse(
       ...(sessionPin ? { 'x-session-id': sessionPin } : {}),
     },
     body: serialized,
-    signal,
-  });
+  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 }, (init) => fetchWithUsage(url, init));
   if (!response.ok) {
     let doc: ResponsesDocument = {};
     try { doc = await response.clone().json() as ResponsesDocument; } catch { /* no raw body logging */ }
