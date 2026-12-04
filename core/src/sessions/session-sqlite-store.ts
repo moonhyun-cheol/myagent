@@ -334,9 +334,21 @@ export class SessionSqliteStore {
     }));
   }
 
-  append(rec: SessionRecord, message: SessionMessage): void {
+  /**
+   * Rewrite only the sessions row (metadata). Message rows, drafts and continuation state are
+   * untouched, so a policy/title change never reads or rewrites the transcript (B22).
+   */
+  saveMeta(rec: Omit<SessionRecord, 'messages'>): boolean {
+    return this.withDb((db) => this.transaction(db, () => {
+      const { messages: _m, responses_state: _chat, responses_states: _lanes, ...metadata } = rec as SessionRecord;
+      const updated = db.prepare('UPDATE sessions SET body = ? WHERE id = ?').run(JSON.stringify(metadata), rec.id);
+      return Number(updated.changes) > 0;
+    }));
+  }
+
+  append(rec: Omit<SessionRecord, 'messages'>, message: SessionMessage): void {
     this.withDb((db) => this.transaction(db, () => {
-      const { messages: _messages, ...metadata } = rec;
+      const { messages: _messages, ...metadata } = rec as SessionRecord;
       const updated = db.prepare('UPDATE sessions SET body = ? WHERE id = ?').run(JSON.stringify(metadata), rec.id);
       if (!Number(updated.changes)) throw new Error('SESSION_NOT_FOUND');
       db.prepare(`INSERT INTO messages(session_id, seq, body)

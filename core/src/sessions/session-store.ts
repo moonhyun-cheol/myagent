@@ -582,7 +582,8 @@ export class SessionStore {
     };
   }
 
-  append(id: string, message: SessionMessage): SessionRecord {
+  /** Appends one row; the transcript is not read (B22). Returns the updated metadata. */
+  append(id: string, message: SessionMessage): Omit<SessionRecord, 'messages'> {
     assertChatRunWritable(id);
     const run = currentChatRun();
     if (run) {
@@ -592,7 +593,7 @@ export class SessionStore {
         ...(message.role === 'assistant' ? { reply_to_run_id: run.runId, status: 'completed' as const } : {}),
       };
     }
-    const rec = this.ensure(id);
+    const rec: Omit<SessionRecord, 'messages'> = this.loadMeta(id) ?? this.ensure(id);
     let storedMessage = message;
     if (message.role === 'assistant') {
       const pendingThought = this.pendingAssistantThought.get(rec.id);
@@ -616,7 +617,6 @@ export class SessionStore {
           }
         : normalizedMessage;
     }
-    rec.messages.push(storedMessage);
     if (storedMessage.role === 'user' && rec.title === '새 대화') {
       rec.title = storedMessage.content.trim().slice(0, 48) || '새 대화';
     }
@@ -847,12 +847,14 @@ export class SessionStore {
     return true;
   }
 
-  setExecutionPolicy(id: string, policy: ExecutionPolicy): SessionRecord | null {
-    const rec = this.load(id);
+  /** Metadata-only write: the transcript is neither read nor rewritten (B22). */
+  setExecutionPolicy(id: string, policy: ExecutionPolicy): Omit<SessionRecord, 'messages'> | null {
+    const rec = this.loadMeta(id);
     if (!rec) return null;
+    assertChatRunWritable(rec.id);
     rec.execution_policy = normalizeExecutionPolicy(policy);
     rec.updated_at = new Date().toISOString();
-    this.save(rec);
+    if (!this.database.saveMeta(rec)) return null;
     return rec;
   }
 

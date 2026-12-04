@@ -236,7 +236,7 @@ export async function runWorkspaceCodeAgent(opts: {
   const fileAccess: 'workspace' | 'none' = sessionRoot ? 'workspace' : 'none';
   const preRequestedBehavior = resolveWorkspaceBehavior(normalizeExecutionPolicy(
     req.execution_policy,
-    sessionStore.load(sessionId)?.execution_policy,
+    sessionStore.loadMeta(sessionId)?.execution_policy,
   ));
   if (!workspaceRoot && preRequestedBehavior === 'agent') {
     workspaceRoot = webOnlyScratchRoot(cqrRoot, sessionId);
@@ -316,7 +316,7 @@ export async function runWorkspaceCodeAgent(opts: {
   const overrides = loadUserOverrides(configPath);
   const requestedPolicy = normalizeExecutionPolicy(
     req.execution_policy,
-    sessionStore.load(sessionId)?.execution_policy,
+    sessionStore.loadMeta(sessionId)?.execution_policy,
   );
   sessionStore.setExecutionPolicy(sessionId, requestedPolicy);
   const workspaceBehavior = resolveWorkspaceBehavior(requestedPolicy);

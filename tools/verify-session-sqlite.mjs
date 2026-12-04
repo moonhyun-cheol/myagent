@@ -186,7 +186,24 @@ try {
     const pinnedBranch = src.slice(src.indexOf("      if (sessionPinnedMatch && method === 'GET')"), src.indexOf("      if (sessionPinnedMatch && method === 'PUT')"));
     assert.ok(pinnedBranch.includes('sessionStore.exists(') && !pinnedBranch.includes('sessionStore.load('));
   }
-  console.log('PASS: exists/loadMeta (missing, deleted, invalid ids), no transcript in metadata, route guards');
+  // B22: policy change and append are metadata-only; message rows and drafts stay intact.
+  {
+    store.ensure('meta-write', {});
+    store.append('meta-write', { role: 'user', content: '첫 질문입니다', at });
+    store.append('meta-write', { role: 'assistant', content: '답', at });
+    const before = store.load('meta-write').messages;
+    const rec = store.setExecutionPolicy('meta-write', { reasoning: 'low', autopilot: 'off', approval: 'ask' });
+    assert.equal('messages' in rec, false);
+    assert.equal(store.setExecutionPolicy('missing-session', { reasoning: 'low' }), null);
+    const after = store.load('meta-write');
+    assert.deepEqual(after.messages, before);
+    assert.equal(after.title, '첫 질문입니다');
+    assert.equal(after.execution_policy.reasoning, 'low');
+    const appended = store.append('meta-write', { role: 'user', content: '두 번째', at });
+    assert.equal('messages' in appended, false);
+    assert.equal(store.load('meta-write').messages.length, 3);
+  }
+  console.log('PASS: exists/loadMeta (missing, deleted, invalid ids), no transcript in metadata, route guards, metadata-only policy/append');
 
   const imported = store.importPortable({ conversation: { title: '긴 기록', messages: Array.from({ length: 3000 }, (_, i) => msg(i)) } });
   assert.equal(store.load(imported.id).messages.length, 3000);
