@@ -37,10 +37,10 @@ const REDACT_BOUNDARY_RE = /[\s,;&"'`]/;
  * Pieces end on a separator when one is near, so `key=value` pairs and tokens stay whole;
  * only a separator-free run longer than a piece is hard-cut (no key=value can live there).
  */
-export function redactActivityBounded(text: string): string {
-  if (text.length <= REDACT_PIECE_CHARS * 2) return redactActivity(text);
-  // Enumerating process.env is a native call per variable; do it once, not once per piece (B19).
-  const secrets = secretEnvValues();
+export function redactActivityBounded(text: string, secrets: readonly string[] = secretEnvValues()): string {
+  // Enumerating process.env is a native call per variable; callers streaming many chunks pass
+  // the values once (B19). Pieces share the same list.
+  if (text.length <= REDACT_PIECE_CHARS * 2) return redactActivity(text, secrets);
   const out: string[] = [];
   let start = 0;
   while (start < text.length) {
@@ -158,6 +158,8 @@ export function createToolActivity(
   const pending = { stdout: '', stderr: '' };
   const privateKey = { stdout: false, stderr: false };
   const limit = MAX_TOOL_ACTIVITY_OUTPUT_CHARS;
+  // One env enumeration per row, not per stdout chunk (a pipe can deliver 1 KB chunks) (B19).
+  const secrets = secretEnvValues();
   // Redacted output kept so far, and how many leading chars were dropped (B19).
   let body = '';
   let dropped = 0;
@@ -187,7 +189,7 @@ export function createToolActivity(
       const ws = text.search(/\s/);
       if (ws > 0 && ws < 2_000) { dropped += ws + 1; text = text.slice(ws + 1); }
     }
-    const chunk = `${stream === 'stderr' ? '[stderr] ' : ''}${redactActivityBounded(text)}`;
+    const chunk = `${stream === 'stderr' ? '[stderr] ' : ''}${redactActivityBounded(text, secrets)}`;
     body += chunk;
     // Amortized: trim to the cap only after doubling, and always before publishing.
     if (body.length > limit * 2) trimBody();

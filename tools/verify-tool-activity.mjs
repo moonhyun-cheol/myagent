@@ -151,6 +151,16 @@ try {
   process.env.ISO_VERIFY_API_TOKEN = 'zz-env-secret-9876';
   assert.equal(redactActivityBounded(`${'w '.repeat(6_000)} zz-env-secret-9876 ${'q '.repeat(6_000)}`).includes('zz-env-secret-9876'), false);
   assert.equal(redactActivity('x zz-env-secret-9876 y').includes('zz-env-secret-9876'), false);
+  {
+    // Streaming row: env values are read once per row and still mask every line.
+    let last = null;
+    const live = createToolActivity('env-row', 'run_terminal', { command: 'x' }, (r) => { last = r; });
+    for (let i = 0; i < 3_000; i += 1) live.output('stdout', `line ${i}\n`);
+    live.output('stdout', 'token here zz-env-secret-9876 end\n');
+    live.finish(JSON.stringify({ ok: true, exit_code: 0 }));
+    assert.equal(last.output.includes('zz-env-secret-9876'), false);
+    assert.ok(last.output.includes('line 2999'));
+  }
   delete process.env.ISO_VERIFY_API_TOKEN;
   }
   {
