@@ -9,6 +9,7 @@
  */
 import { isUpstreamConnectionDrop } from '../debug-session-log.js';
 import { isOwuiOrGatewayError } from './agent-run-helpers.js';
+import { providerRetriesExhausted } from '../providers/retry-policy.js';
 
 export type LlmFailureClass = 'infra' | 'abort' | 'other';
 
@@ -39,6 +40,8 @@ export function classifyLlmFailure(err: unknown): LlmFailureClass {
   const name = err instanceof Error ? err.name : '';
   const msg = err instanceof Error ? err.message : String(err ?? '');
   if (name === 'AbortError' || /\babort(?:ed|error)\b/i.test(msg)) return 'abort';
+  // Provider outage whose in-call retries were spent (B48): still an infra failure.
+  if (providerRetriesExhausted(err)) return 'infra';
   if (isOwuiOrGatewayError(err) || isUpstreamConnectionDrop(msg)) return 'infra';
   if (
     /PROVIDER_NOT_|PROVIDER_NOT_SUPPORTED|BASE_URL_REQUIRED|API_KEY_EMPTY|PROVIDER_UNKNOWN/i.test(
@@ -52,6 +55,14 @@ export function classifyLlmFailure(err: unknown): LlmFailureClass {
 
 export function isInfraLlmFailure(err: unknown): boolean {
   return classifyLlmFailure(err) === 'infra';
+}
+
+/**
+ * Whether the run layer should start the agent again for this failure (B48/B51).
+ * Not when the model call already spent its shared in-call retry budget.
+ */
+export function shouldRetryInfraRun(err: unknown): boolean {
+  return isInfraLlmFailure(err) && !providerRetriesExhausted(err);
 }
 
 /**

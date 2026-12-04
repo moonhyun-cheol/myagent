@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { currentLlmUsageSessionId, fetchWithUsage } from './llm-usage-log.js';
 import { fetchWithDeadline } from './request-deadline.js';
+import {
+  ProviderHttpError,
+  parseRetryAfterHeader,
+  providerRetryDelayMs,
+  providerRetryLimit,
+  withProviderRetry,
+} from './retry-policy.js';
 import { providerErrorDiagnostics } from './provider-error-diagnostics.js';
 import { logResponsesBoundary } from './llm-wire-log.js';
 import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
@@ -100,9 +107,9 @@ export function resolveResponsesSessionPin(
   return `myagent-${createHash('sha256').update(id).digest('hex').slice(0, 32)}`;
 }
 
-class ResponsesHttpError extends Error {
-  constructor(readonly status: number, message: string, readonly retryAfterMs?: number) {
-    super(message);
+class ResponsesHttpError extends ProviderHttpError {
+  constructor(status: number, message: string, retryAfterMs?: number) {
+    super(status, message, retryAfterMs);
     this.name = 'ResponsesHttpError';
   }
 }
@@ -129,65 +136,39 @@ export function isRetryableResponsesRateLimit(err: unknown): boolean {
   return false;
 }
 
-/** Retries after a rate limit (default 3, 0 disables, max 5). */
+/** Retries per model call (shared retry-policy table; default 3, 0 disables, max 5). */
 export function responsesRateLimitRetryLimit(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number.parseInt(String(env.MY_AGENT_RESPONSES_RATE_LIMIT_RETRIES ?? '').trim(), 10);
-  return Number.isFinite(n) ? Math.min(5, Math.max(0, n)) : 3;
+  return providerRetryLimit(env);
 }
 
-/** Wait before retry `attempt` (1-based): 30s, 60s, 120s… or a larger Retry-After, capped at 5 min. */
+/** Wait before rate-limit retry `attempt` (1-based): 30s, 60s, 120s… or a larger Retry-After, capped at 5 min. */
 export function responsesRateLimitDelayMs(
   attempt: number,
   retryAfterMs?: number,
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  const raw = Number.parseInt(String(env.MY_AGENT_RESPONSES_RATE_LIMIT_BASE_MS ?? '').trim(), 10);
-  const base = Number.isFinite(raw) && raw >= 0 ? raw : 30_000;
-  const backoff = base * 2 ** Math.max(0, attempt - 1);
-  return Math.min(MAX_RATE_LIMIT_DELAY_MS, Math.max(backoff, retryAfterMs ?? 0));
+  return Math.min(MAX_RATE_LIMIT_DELAY_MS, providerRetryDelayMs(attempt, 429, retryAfterMs, env));
 }
 
-function parseRetryAfterMs(response: Response): number | undefined {
-  const value = response.headers.get('retry-after')?.trim();
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
-}
+const parseRetryAfterMs = parseRetryAfterHeader;
 
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abortError = () => new DOMException('Aborted', 'AbortError');
-    if (signal?.aborted) { reject(abortError()); return; }
-    const onAbort = () => { clearTimeout(timer); reject(abortError()); };
-    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+/**
+ * Status that makes this failure retryable before any output (retry-policy table):
+ * HTTP errors carry their status; a terminal rate-limit event before output counts as 429.
+ */
+function responsesRetryStatus(err: unknown): number | undefined {
+  if (err instanceof ResponsesHttpError) return err.status;
+  if (isRetryableResponsesRateLimit(err)) return 429;
+  return undefined;
 }
 
 /**
- * Resend only this model call after a provider rate limit. The failed attempt never
- * advanced Responses state or delivered output, so the request is identical and no
- * tool call or file edit is repeated.
+ * Resend only this model call after a retryable provider answer (B48/B51). The failed
+ * attempt never advanced Responses state or delivered output, so the request is identical
+ * and no tool call or file edit is repeated.
  */
-async function withRateLimitRetry<T>(opts: ChatCompletionOptions | undefined, operation: () => Promise<T>): Promise<T> {
-  const limit = responsesRateLimitRetryLimit();
-  for (let retry = 0; ; retry++) {
-    try {
-      return await operation();
-    } catch (error) {
-      if (retry >= limit || opts?.signal?.aborted || !isRetryableResponsesRateLimit(error)) throw error;
-      const delay = responsesRateLimitDelayMs(
-        retry + 1,
-        error instanceof ResponsesHttpError ? error.retryAfterMs : undefined,
-      );
-      opts?.onRetryStatus?.(
-        `모델 요청 한도 초과 — ${Math.round(delay / 1000)}초 뒤 같은 요청 재시도 (${retry + 1}/${limit})…`,
-      );
-      await abortableSleep(delay, opts?.signal);
-    }
-  }
+function withRateLimitRetry<T>(opts: ChatCompletionOptions | undefined, operation: () => Promise<T>): Promise<T> {
+  return withProviderRetry(opts, () => operation(), responsesRetryStatus);
 }
 
 type ResponseReasoningPart = {

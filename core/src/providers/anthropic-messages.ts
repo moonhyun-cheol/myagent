@@ -1,5 +1,6 @@
 import { fetchWithUsage } from './llm-usage-log.js';
 import { fetchWithDeadline } from './request-deadline.js';
+import { fetchWithProviderRetry, providerHttpErrorFor } from './retry-policy.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
 import type {
   AgentToolCallPayload,
@@ -165,25 +166,32 @@ async function postMessages(
   body: Record<string, unknown>,
   opts?: ChatCompletionOptions,
 ): Promise<Response> {
-  // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
-  return fetchWithDeadline({
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify(body),
-  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 },
-  (init) => fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, init));
+  const serialized = JSON.stringify(body);
+  // B48/B51: retryable statuses follow the shared retry-policy table.
+  return fetchWithProviderRetry((attempt) =>
+    // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+    fetchWithDeadline({
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: serialized,
+    }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 },
+    (init) => fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, init, attempt)),
+  { signal: opts?.signal, onRetryStatus: opts?.onRetryStatus });
 }
 
 async function readDocument(response: Response): Promise<AnthropicDocument> {
   const text = await response.text();
   let doc: AnthropicDocument;
   try { doc = JSON.parse(text) as AnthropicDocument; }
-  catch { throw new Error(`MESSAGES_INVALID_JSON: ${text.slice(0, 160)}`); }
-  if (!response.ok) throw new Error(`MESSAGES_HTTP_${response.status}: ${doc.error?.message || text.slice(0, 160)}`);
+  catch {
+    const message = `MESSAGES_INVALID_JSON: ${text.slice(0, 160)}`;
+    throw response.ok ? new Error(message) : providerHttpErrorFor(response, message);
+  }
+  if (!response.ok) throw providerHttpErrorFor(response, `MESSAGES_HTTP_${response.status}: ${doc.error?.message || text.slice(0, 160)}`);
   return doc;
 }
 

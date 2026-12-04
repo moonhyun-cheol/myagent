@@ -129,6 +129,7 @@ import {
   isInfraLlmFailure,
   isNoWorkspaceBoundError,
   shouldAutoResumeAfterInfra,
+  shouldRetryInfraRun,
   toolPlaneAutoResumeLimit,
   toolPlaneInfraRetryLimit,
 } from '../agent/agent-failure-plane.js';
@@ -1291,7 +1292,7 @@ export class ChatOrchestrator {
               lastErr = e;
               addAgentUsage(carriedUsage, agentUsageFromError(e));
               if (isAbortError(e) || signal?.aborted) break;
-              if (attempt < maxAttempts && isInfraLlmFailure(e)) continue;
+              if (attempt < maxAttempts && shouldRetryInfraRun(e)) continue;
               break;
             }
           }
