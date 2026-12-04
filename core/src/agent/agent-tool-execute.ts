@@ -791,8 +791,30 @@ async function executeAgentToolInner(
         const query = String(args.query ?? '');
         const rel = typeof args.path === 'string' ? args.path : '.';
         const regex = args.regex === true;
-        const hits = searchWorkspaceFiles(workspaceRoot, query, rel, guard, { regex });
-        return { label: `search "${query}"`, output: JSON.stringify(hits, null, 2) };
+        let found: ReturnType<typeof searchWorkspaceFiles>;
+        try {
+          found = searchWorkspaceFiles(workspaceRoot, query, rel, guard, { regex });
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'INVALID_REGEX') throw error;
+          return { label: `search "${query}"`, output: JSON.stringify({
+            ok: false, error: 'INVALID_REGEX', message: (error as Error).message,
+          }) };
+        }
+        const { hits, status } = found;
+        // Complete searches keep the plain hit array; partial ones say so (B15/B16).
+        if (!status.indexPartial && !status.walkTimedOut) {
+          return { label: `search "${query}"`, output: JSON.stringify(hits, null, 2) };
+        }
+        return { label: `search "${query}"`, output: JSON.stringify({
+          ok: true,
+          partial: true,
+          ...(status.indexPartial ? { index_partial: true } : {}),
+          ...(status.walkTimedOut ? { walk_timed_out: true } : {}),
+          note: status.walkTimedOut
+            ? 'Search stopped at its time limit; files not reached were not searched. Narrow `path` or the query.'
+            : 'The token index covers only part of the workspace; remaining files were searched by a full walk.',
+          hits,
+        }, null, 2) };
       }
       case 'query_repo_map': {
         const query = String(args.query ?? '');

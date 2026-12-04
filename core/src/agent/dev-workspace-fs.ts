@@ -19,7 +19,8 @@ import {
 } from './index/public.js';
 import {
   invalidateWorkspaceSearchCache,
-  searchWorkspaceFilesAdvanced,
+  searchWorkspaceFilesWithStatus,
+  type SearchStatus,
 } from './workspace-search.js';
 
 const MAX_READ_BYTES = 200_000;
@@ -385,11 +386,12 @@ export function searchWorkspaceFiles(
   relDir = '.',
   _guard: WorkspaceGuardOptions = {},
   opts?: { regex?: boolean },
-): { path: string; line: number; text: string; score?: number }[] {
-  return searchWorkspaceFilesAdvanced(workspaceRoot, query, {
+): { hits: { path: string; line: number; text: string; score?: number }[]; status: SearchStatus } {
+  return searchWorkspaceFilesWithStatus(workspaceRoot, query, {
     path: relDir,
     maxHits: MAX_SEARCH_HITS,
     regex: opts?.regex === true,
+    fillFromWalk: true,
   });
 }
 
