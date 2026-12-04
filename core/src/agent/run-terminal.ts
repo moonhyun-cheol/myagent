@@ -6,6 +6,7 @@ import { buildTerminalEnv } from '../security/terminal-env.js';
 import { externalTerminalPaths } from './terminal-path-policy.js';
 import { classifyTerminalCommand } from './terminal-risk-policy.js';
 import { commandFailureKind } from './agent-tool-result.js';
+import { HeadTailCapture, limitHeadTail } from './output-head-tail.js';
 
 export interface RunTerminalResult {
   ok: boolean;
@@ -130,11 +131,10 @@ const MAX_OUTPUT_BYTES = 100_000;
 // Fixed risk tiers live in terminal-risk-policy.ts (shared with the approval step).
 export { classifyTerminalCommand, parseGitInvocations } from './terminal-risk-policy.js';
 
+/** Model-facing limit: keep the start and the end (final error/summary), drop the middle. */
 function truncateOutput(text: string): { text: string; truncated: boolean } {
-  const buf = Buffer.from(text, 'utf8');
-  if (buf.length <= MAX_OUTPUT_BYTES) return { text, truncated: false };
-  const slice = buf.subarray(0, MAX_OUTPUT_BYTES).toString('utf8');
-  return { text: `${slice}\n… (output truncated)`, truncated: true };
+  const { text: out, truncated } = limitHeadTail(text, MAX_OUTPUT_BYTES);
+  return { text: out, truncated };
 }
 
 /**
@@ -304,8 +304,9 @@ export function runTerminalCommandAsync(
       return;
     }
 
-    let stdoutRaw = stripNote;
-    let stderrRaw = '';
+    // Bounded head + tail captures: a long stream no longer freezes at its first 100 KB.
+    const stdoutCap = new HeadTailCapture(MAX_OUTPUT_BYTES, stripNote);
+    const stderrCap = new HeadTailCapture(MAX_OUTPUT_BYTES);
     let settled = false;
     let timedOut = false;
     let cancelled = false;
@@ -339,8 +340,12 @@ export function runTerminalCommandAsync(
       clearTimeout(timer);
       if (stopTimer) clearTimeout(stopTimer);
       opts?.signal?.removeEventListener('abort', onAbort);
-      const combined = [stdoutRaw, stderrRaw, errMsg].filter(Boolean).join('\n');
-      const { text: combinedOut, truncated } = truncateOutput(combined);
+      const out = stdoutCap.result();
+      const err = stderrCap.result();
+      const combined = [out.text, err.text, errMsg].filter(Boolean).join('\n');
+      const limited = truncateOutput(combined);
+      const combinedOut = limited.text;
+      const truncated = limited.truncated || out.truncated || err.truncated;
       resolve({
         ok: exitCode === 0 && !timedOut && !cancelled && !errMsg,
         exit_code: timedOut || cancelled ? null : exitCode,
@@ -389,17 +394,11 @@ export function runTerminalCommandAsync(
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
       try { opts?.onOutput?.('stdout', chunk); } catch { /* display observer only */ }
-      stdoutRaw += chunk;
-      if (Buffer.byteLength(stdoutRaw, 'utf8') > MAX_OUTPUT_BYTES * 2) {
-        stdoutRaw = stdoutRaw.slice(0, MAX_OUTPUT_BYTES);
-      }
+      stdoutCap.push(chunk);
     });
     child.stderr.on('data', (chunk: string) => {
       try { opts?.onOutput?.('stderr', chunk); } catch { /* display observer only */ }
-      stderrRaw += chunk;
-      if (Buffer.byteLength(stderrRaw, 'utf8') > MAX_OUTPUT_BYTES * 2) {
-        stderrRaw = stderrRaw.slice(0, MAX_OUTPUT_BYTES);
-      }
+      stderrCap.push(chunk);
     });
     child.on('error', (err) => finish(1, err.message));
     child.on('close', (code) => finish(code));

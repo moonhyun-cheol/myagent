@@ -6,13 +6,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentPluginRecord } from './agent-plugin-store.js';
 import { auditPluginEvent } from './agent-plugin-store.js';
+import { limitHeadTail } from './output-head-tail.js';
 
 const MAX_OUT = 100_000;
 
 function truncate(text: string): string {
-  const buf = Buffer.from(text, 'utf8');
-  if (buf.length <= MAX_OUT) return text;
-  return `${buf.subarray(0, MAX_OUT).toString('utf8')}\n… (output truncated)`;
+  return limitHeadTail(text, MAX_OUT).text;
 }
 
 function resolveNodeExe(cqrRoot: string): string | null {

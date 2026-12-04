@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { normalizeWorkspacePath } from '../security/dev-workspace-guard.js';
 import { commandFailureKind } from './agent-tool-result.js';
+import { limitHeadTail } from './output-head-tail.js';
 import {
   formatRunTerminalOutput,
   runTerminalCommand,
@@ -18,13 +19,10 @@ export type DetectedTestRunner =
 
 const MAX_OUTPUT = 100_000;
 
+/** Keep the start and the end (test summary/failures); drop the middle. */
 function truncate(text: string): { text: string; truncated: boolean } {
-  const buf = Buffer.from(text, 'utf8');
-  if (buf.length <= MAX_OUTPUT) return { text, truncated: false };
-  return {
-    text: `${buf.subarray(0, MAX_OUTPUT).toString('utf8')}\n… (output truncated)`,
-    truncated: true,
-  };
+  const { text: out, truncated } = limitHeadTail(text, MAX_OUTPUT);
+  return { text: out, truncated };
 }
 
 function resolveRunner(bin: string): string {
