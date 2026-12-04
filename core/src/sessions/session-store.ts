@@ -25,10 +25,14 @@ import {
   sanitizeWorkTimeline,
   type WorkTimelineItem,
 } from './work-timeline.js';
-import { redactActivity, type ToolActivity } from '../agent/tool-activity.js';
+import {
+  clipToolActivityOutput,
+  redactActivity,
+  redactActivityBounded,
+  type ToolActivity,
+} from '../agent/tool-activity.js';
 
 const MAX_IMPORTED_TOOL_ACTIVITY = 500;
-const MAX_IMPORTED_TOOL_OUTPUT_CHARS = 200_000;
 
 /** Portable import: keep finished work-log rows only; local cancel bindings never travel. */
 function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefined {
@@ -43,8 +47,8 @@ function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefine
       ? item.state
       : 'cancelled';
     const startedAt = num(item.startedAt) ?? 0;
-    const output = typeof item.output === 'string' ? redactActivity(item.output) : '';
-    const clipped = output.length > MAX_IMPORTED_TOOL_OUTPUT_CHARS;
+    // Same cap as live rows; keep the most recent output (B26).
+    const clipped = clipToolActivityOutput(typeof item.output === 'string' ? item.output : '', redactActivityBounded);
     const finishedAt = num(item.finishedAt);
     const lastOutputAt = num(item.lastOutputAt);
     out.push({
@@ -57,8 +61,8 @@ function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefine
       updatedAt: num(item.updatedAt) ?? startedAt,
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       ...(lastOutputAt !== undefined ? { lastOutputAt } : {}),
-      output: clipped ? output.slice(0, MAX_IMPORTED_TOOL_OUTPUT_CHARS) : output,
-      truncated: clipped || item.truncated === true,
+      output: clipped.output,
+      truncated: clipped.truncated || item.truncated === true,
       ...(typeof item.exitCode === 'number' || item.exitCode === null ? { exitCode: item.exitCode as number | null } : {}),
       ...(state === 'failed' && (item.failureKind === 'command_failed' || item.failureKind === 'call_failed')
         ? { failureKind: item.failureKind }

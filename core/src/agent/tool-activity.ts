@@ -1,5 +1,86 @@
 import { agentToolOutputOk } from './agent-tool-result.js';
 
+/**
+ * Per-row display output cap (characters). Live rows, pending partial lines and imported
+ * rows share it. Past the cap the head is dropped and the most recent output is kept.
+ */
+export const MAX_TOOL_ACTIVITY_OUTPUT_CHARS = 200_000;
+
+const DROPPED_MARKER_RE = /^\[앞부분 ([\d,]+)자 생략 · 최근 출력만 표시\]\n/;
+
+export function toolActivityDroppedMarker(dropped: number): string {
+  return `[앞부분 ${dropped.toLocaleString('en-US')}자 생략 · 최근 출력만 표시]\n`;
+}
+
+/** Split an existing leading drop marker off a stored output (imported rows). */
+function splitDroppedMarker(text: string): { dropped: number; body: string } {
+  const m = DROPPED_MARKER_RE.exec(text);
+  if (!m) return { dropped: 0, body: text };
+  return { dropped: Number(m[1].replace(/,/g, '')) || 0, body: text.slice(m[0].length) };
+}
+
+/** Keep the newest `limit` chars; start on a line boundary when one is close. */
+function keepTail(body: string, limit: number): { body: string; dropped: number } {
+  if (body.length <= limit) return { body, dropped: 0 };
+  let cut = body.length - limit;
+  const nl = body.indexOf('\n', cut);
+  if (nl >= 0 && nl - cut < 2_000) cut = nl + 1;
+  return { body: body.slice(cut), dropped: cut };
+}
+
+const REDACT_PIECE_CHARS = 4_000;
+const REDACT_BOUNDARY_RE = /[\s,;&"'`]/;
+
+/**
+ * redactActivity on bounded pieces. The key=value rule backtracks quadratically on a long
+ * run of word characters, so a multi-MB line without spaces would stall the event loop.
+ * Pieces end on a separator when one is near, so `key=value` pairs and tokens stay whole;
+ * only a separator-free run longer than a piece is hard-cut (no key=value can live there).
+ */
+export function redactActivityBounded(text: string): string {
+  if (text.length <= REDACT_PIECE_CHARS * 2) return redactActivity(text);
+  const out: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + REDACT_PIECE_CHARS);
+    if (end < text.length) {
+      for (let i = end; i > start + REDACT_PIECE_CHARS / 2; i--) {
+        if (REDACT_BOUNDARY_RE.test(text[i - 1]!)) { end = i; break; }
+      }
+    }
+    out.push(redactActivity(text.slice(start, end)));
+    start = end;
+  }
+  return out.join('');
+}
+
+/**
+ * Clip stored/imported output to the recent part. `redact` runs on a bounded window
+ * (2× limit) so a secret cut at the window edge is dropped with the head, not kept half-masked.
+ */
+export function clipToolActivityOutput(
+  raw: string,
+  redact: (text: string) => string = redactActivityBounded,
+  limit = MAX_TOOL_ACTIVITY_OUTPUT_CHARS,
+): { output: string; truncated: boolean } {
+  const { dropped: prior, body } = splitDroppedMarker(raw);
+  const windowStart = Math.max(0, body.length - limit * 2);
+  let redacted = redact(body.slice(windowStart));
+  let lead = 0;
+  if (windowStart > 0) {
+    // The window may start inside a token; drop that partial line/token.
+    const nl = redacted.indexOf('\n');
+    lead = nl >= 0 && nl < 2_000 ? nl + 1 : redacted.search(/\s/) + 1;
+    redacted = redacted.slice(lead);
+  }
+  const tail = keepTail(redacted, limit);
+  const dropped = prior + windowStart + lead + tail.dropped;
+  return {
+    output: dropped > 0 ? `${toolActivityDroppedMarker(dropped)}${tail.body}` : tail.body,
+    truncated: dropped > 0,
+  };
+}
+
 export interface ToolActivity {
   id: string;
   /** Stable id shared by every tool call returned by the same model response. */
@@ -63,8 +144,20 @@ export function createToolActivity(
   let closed = false;
   const pending = { stdout: '', stderr: '' };
   const privateKey = { stdout: false, stderr: false };
+  const limit = MAX_TOOL_ACTIVITY_OUTPUT_CHARS;
+  // Redacted output kept so far, and how many leading chars were dropped (B19).
+  let body = '';
+  let dropped = 0;
+  const trimBody = () => {
+    const tail = keepTail(body, limit);
+    body = tail.body;
+    dropped += tail.dropped;
+  };
   const publish = () => {
     timer = undefined;
+    if (body.length > limit) trimBody();
+    row.output = dropped > 0 ? `${toolActivityDroppedMarker(dropped)}${body}` : body;
+    row.truncated = dropped > 0;
     row.updatedAt = Date.now();
     try { emit?.({ ...row }); } catch { /* observer cannot fail execution */ }
   };
@@ -74,9 +167,31 @@ export function createToolActivity(
       if (/-----END .*PRIVATE KEY/.test(text)) privateKey[stream] = false;
       text = '[REDACTED PRIVATE KEY]\n';
     }
-    const chunk = `${stream === 'stderr' ? '[stderr] ' : ''}${redactActivity(text)}`;
-    row.output += chunk;
+    // Only the newest `limit` chars of one line can ever be shown; drop the rest unredacted.
+    if (text.length > limit) {
+      dropped += text.length - limit;
+      text = text.slice(-limit);
+      const ws = text.search(/\s/);
+      if (ws > 0 && ws < 2_000) { dropped += ws + 1; text = text.slice(ws + 1); }
+    }
+    const chunk = `${stream === 'stderr' ? '[stderr] ' : ''}${redactActivityBounded(text)}`;
+    body += chunk;
+    // Amortized: trim to the cap only after doubling, and always before publishing.
+    if (body.length > limit * 2) trimBody();
     if (!timer) timer = setTimeout(publish, 120);
+  };
+  /**
+   * A line still open past the cap: only its newest `limit` chars can be shown, so the head
+   * is counted as dropped without being redacted or stored. A private-key marker in the head
+   * still switches masking on for the rest of the stream.
+   */
+  const trimOversizedPending = (stream: 'stdout' | 'stderr') => {
+    const text = pending[stream];
+    const cut = text.length - limit;
+    if (cut <= 0) return;
+    if (/-----BEGIN .*PRIVATE KEY/.test(text.slice(0, cut + 64))) privateKey[stream] = true;
+    dropped += cut;
+    pending[stream] = text.slice(cut);
   };
   publish();
   return {
@@ -96,6 +211,8 @@ export function createToolActivity(
         if (part.endsWith('\n')) {
           append(stream, pending[stream]);
           pending[stream] = '';
+        } else if (pending[stream].length > limit) {
+          trimOversizedPending(stream);
         }
       }
       if (!timer) timer = setTimeout(publish, 120);
