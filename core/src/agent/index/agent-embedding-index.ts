@@ -901,10 +901,13 @@ export function buildEmbeddingSearchContext(
 ): string {
   if (!embeddingsEnabled()) return '';
   try {
-    const ranked = searchEmbeddingIndex(workspaceRoot, message, {
-      maxHits: opts?.maxHits ?? DEFAULT_MAX_HITS,
-      cqrRoot: opts?.cqrRoot,
-    });
+    // Run start never builds the index (B23): use what exists, build off the run path.
+    const index = promptReadyEmbeddingIndex(workspaceRoot, opts?.cqrRoot);
+    if (!index?.chunks.length) return '';
+    const q = message.trim();
+    if (!q) return '';
+    const ranked = rankHits(index, embedLocalText(q, { expandSynonyms: true }),
+      opts?.maxHits ?? DEFAULT_MAX_HITS, 'local-hashed-tf');
     const hits = selectPromptEmbeddingHits(ranked, embedPromptMinScore());
     const block = formatEmbeddingHitsBlock(hits, 'Embedding retrieval (local hashed TF)');
     if (!block) return '';
@@ -913,6 +916,43 @@ export function buildEmbeddingSearchContext(
   } catch {
     return '';
   }
+}
+
+const backgroundEmbeddingBuilds = new Set<string>();
+
+/** Build/refresh the local index after the current turn's synchronous work (B23). */
+function scheduleEmbeddingIndexBuild(workspaceRoot: string, cqrRoot?: string): void {
+  const key = workspaceKey(workspaceRoot);
+  if (backgroundEmbeddingBuilds.has(key)) return;
+  backgroundEmbeddingBuilds.add(key);
+  setImmediate(() => {
+    try {
+      ensureEmbeddingIndex(workspaceRoot, { cqrRoot });
+    } catch {
+      /* a failed background build only means no hint next time */
+    } finally {
+      backgroundEmbeddingBuilds.delete(key);
+    }
+  });
+}
+
+/**
+ * Index usable for an automatic prompt hint without walking the workspace: fresh memory
+ * entry, else a stale/dirty one, else the saved index on disk. Anything but a fresh
+ * entry schedules a background rebuild. Null (no hint) when nothing exists yet.
+ */
+function promptReadyEmbeddingIndex(workspaceRoot: string, cqrRoot?: string): EmbeddingIndexFile | null {
+  const key = workspaceKey(workspaceRoot);
+  const entry = memCache.get(key);
+  if (entry && !entry.dirty && Date.now() - entry.builtAt <= TTL_MS) return entry.index;
+  let index = entry?.index ?? null;
+  if (!index && cqrRoot) {
+    index = loadIndexFromDisk(cqrRoot, workspaceRoot, 'local');
+    // builtAt 0 + dirty: served as-is until the background rebuild replaces it.
+    if (index) memCache.set(key, { builtAt: 0, index, dirty: true });
+  }
+  scheduleEmbeddingIndexBuild(workspaceRoot, cqrRoot);
+  return index;
 }
 
 export function hybridRankPaths(
