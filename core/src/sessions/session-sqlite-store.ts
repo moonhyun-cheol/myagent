@@ -472,6 +472,23 @@ export class SessionSqliteStore {
     });
   }
 
+  /** True when the session row exists; no message rows are read (B21). */
+  exists(id: string): boolean {
+    return this.withDbReadOnly((db) => Boolean(db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(id)));
+  }
+
+  /** Session metadata only (the sessions row), without reading message rows (B22). */
+  loadMeta(id: string): Omit<SessionRecord, 'messages'> | null {
+    return this.withDbReadOnly((db) => {
+      const row = db.prepare('SELECT body FROM sessions WHERE id = ?').get(id) as { body: string } | undefined;
+      if (!row) return null;
+      const meta = JSON.parse(row.body) as SessionRecord;
+      // Older rows may still carry an inline transcript; metadata callers never see it.
+      delete (meta as Partial<SessionRecord>).messages;
+      return meta;
+    });
+  }
+
   /**
    * Session metadata plus only the newest `limit` messages (same cursor rules as `page`).
    * Opening a long conversation no longer reads and ships the whole transcript first.

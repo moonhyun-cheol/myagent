@@ -154,6 +154,40 @@ try {
   assert.deepEqual(store.responsesStates('policy'), {});
   console.log('PASS: execution policy and private continuation lanes persist independently');
 
+  // B21/B22: existence and metadata without reading message rows; same id rules as load.
+  {
+    store.setPinnedInstructions('policy', ['항상 한국어']);
+    assert.equal(store.exists('policy'), true);
+    assert.equal(store.exists('missing-session'), false);
+    for (const bad of ['', '../policy', 'po/licy', 'policy\\x', '..', 'a'.repeat(500)]) {
+      assert.equal(store.exists(bad), store.load(bad) !== null, `exists(${JSON.stringify(bad)})`);
+      assert.equal(store.loadMeta(bad) === null, store.load(bad) === null, `loadMeta(${JSON.stringify(bad)})`);
+    }
+    const meta = store.loadMeta('policy');
+    const loaded = store.load('policy');
+    assert.equal('messages' in meta, false);
+    const { messages: _m, ...loadedMeta } = loaded;
+    assert.deepEqual(meta, loadedMeta);
+    assert.deepEqual(store.getPinnedInstructions('policy'), ['항상 한국어']);
+    // A legacy body that still carries an inline transcript is hidden from metadata callers.
+    const raw = new DatabaseSync(path.join(dir, 'sessions.sqlite'));
+    raw.prepare(`UPDATE sessions SET body = json_set(body, '$.messages', json('[{"role":"user","content":"x"}]')) WHERE id = 'policy'`).run();
+    raw.close();
+    assert.equal('messages' in store.loadMeta('policy'), false);
+    store.ensure('tomb-check', {});
+    assert.equal(store.exists('tomb-check'), true);
+    assert.ok(store.delete('tomb-check'));
+    assert.equal(store.exists('tomb-check'), false);
+    assert.equal(store.loadMeta('tomb-check'), null);
+    // Route guards use exists(): todos and pinned-instructions stay 404 for unknown ids.
+    const src = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');
+    const todoBranch = src.slice(src.indexOf('      if (sessionTodoMatch && method ==='), src.indexOf('      if (sessionPinnedMatch && method ==='));
+    assert.ok(todoBranch.includes('sessionStore.exists(sid)') && !todoBranch.includes('sessionStore.load('));
+    const pinnedBranch = src.slice(src.indexOf("      if (sessionPinnedMatch && method === 'GET')"), src.indexOf("      if (sessionPinnedMatch && method === 'PUT')"));
+    assert.ok(pinnedBranch.includes('sessionStore.exists(') && !pinnedBranch.includes('sessionStore.load('));
+  }
+  console.log('PASS: exists/loadMeta (missing, deleted, invalid ids), no transcript in metadata, route guards');
+
   const imported = store.importPortable({ conversation: { title: '긴 기록', messages: Array.from({ length: 3000 }, (_, i) => msg(i)) } });
   assert.equal(store.load(imported.id).messages.length, 3000);
   store.rename(imported.id, '수정');

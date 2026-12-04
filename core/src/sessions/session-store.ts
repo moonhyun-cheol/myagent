@@ -296,6 +296,28 @@ export class SessionStore {
     return rec;
   }
 
+  /** Existence check without reading the transcript (B21). Same id rules as `load`. */
+  exists(id: string): boolean {
+    const safe = sanitizeId(id);
+    if (!safe) return false;
+    return this.database.exists(safe);
+  }
+
+  /**
+   * Metadata (title, execution policy, pinned instructions, …) without message rows (B22).
+   * Read-only view: never pass it to `save`.
+   */
+  loadMeta(id: string): Omit<SessionRecord, 'messages'> | null {
+    const safe = sanitizeId(id);
+    if (!safe) return null;
+    const rec = this.database.loadMeta(safe);
+    if (!rec) return null;
+    if (rec.project_id === undefined) rec.project_id = null;
+    if (rec.workspace_project_id === undefined) rec.workspace_project_id = null;
+    rec.execution_policy = normalizeExecutionPolicy(rec.execution_policy);
+    return rec;
+  }
+
   /** Same as `load`, but only the newest `limit` messages plus a `messages_page` cursor. */
   loadRecent(id: string, limit: number): (SessionRecord & { messages_page: Omit<MessagePage, 'messages'> }) | null {
     const safe = sanitizeId(id);
@@ -763,7 +785,7 @@ export class SessionStore {
   }
 
   getPinnedInstructions(id: string): string[] {
-    return normalizePinnedInstructions(this.load(id)?.pinned_instructions) ?? [];
+    return normalizePinnedInstructions(this.loadMeta(id)?.pinned_instructions) ?? [];
   }
 
   /** Standing instructions are not conversation activity: ordering/auto-archive stay unchanged. */

@@ -502,7 +502,7 @@ export class ChatOrchestrator {
     }
     const requestedExecutionPolicy = normalizeExecutionPolicy(
       req.execution_policy,
-      this.sessionStore.load(sessionId)?.execution_policy,
+      this.sessionStore.loadMeta(sessionId)?.execution_policy,
     );
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
@@ -858,7 +858,7 @@ export class ChatOrchestrator {
     }
     const requestedExecutionPolicy = normalizeExecutionPolicy(
       req.execution_policy,
-      this.sessionStore.load(sessionId)?.execution_policy,
+      this.sessionStore.loadMeta(sessionId)?.execution_policy,
     );
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
@@ -1182,7 +1182,7 @@ export class ChatOrchestrator {
                   targets: approvalReq.targets,
                   expires: approvalReq.expires,
                   timeout_ms: approvalTimeoutMs,
-                  session_title: this.sessionStore.load(sessionId)?.title ?? '',
+                  session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
                 return wait;
               },
@@ -1244,7 +1244,7 @@ export class ChatOrchestrator {
                   access: 'operation',
                   expires: 'once',
                   timeout_ms: TOOL_APPROVAL_TIMEOUT_MS,
-                  session_title: this.sessionStore.load(sessionId)?.title ?? '',
+                  session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
                 const approved = await wait;
                 if (!approved) {
