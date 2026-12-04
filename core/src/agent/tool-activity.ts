@@ -110,12 +110,16 @@ export function redactActivity(text: string): string {
       clean = clean.split(value).join('[REDACTED]');
     }
   }
-  return clean
+  clean = clean
     .replace(/-----BEGIN[\s\S]*?(?:PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*|$))/g, '[REDACTED PRIVATE KEY]')
     .replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED]')
-    .replace(/\b(Bearer|Basic)\s+[^\s"']+/gi, '$1 [REDACTED]')
-    .replace(/((?:["']?(?:[\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*)["']?)\s*(?:=|:|\s)\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&}]+)/gi, '$1[REDACTED]')
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REDACTED]@');
+    .replace(/\b(Bearer|Basic)\s+[^\s"']+/gi, '$1 [REDACTED]');
+  // The key=value rule can only match text containing one of its keywords. Checking first
+  // skips its quadratic backtracking on long word runs (e.g. 1,000 'x' per line) (B19).
+  if (/(?:token|secret|password|api[_-]?key|credential)/i.test(clean)) {
+    clean = clean.replace(/((?:["']?(?:[\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*)["']?)\s*(?:=|:|\s)\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&}]+)/gi, '$1[REDACTED]');
+  }
+  return clean.replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REDACTED]@');
 }
 
 /** Remote command line: `[server_id] <cwd> $ <command>` so the log shows where it ran. */
