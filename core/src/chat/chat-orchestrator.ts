@@ -1744,13 +1744,13 @@ export class ChatOrchestrator {
       const raw = e instanceof Error ? e.message : String(e);
       if (streamedPartial.trim() && isUpstreamConnectionDrop(raw)) {
         this.savePartialAssistant(sessionId, streamedPartial, routing.mode, failModel || 'stopped');
-        const msg = withFailureModelLine(formatChatErrorMessage(e), failModel);
+        const msg = withFailureModelLine(formatChatErrorMessage(e, { sawOutput: true }), failModel);
         sseEvent(res, { type: 'error', message: msg });
         sseEvent(res, { type: 'done', model: resolved.display, mode: routing.mode });
         sseDone(res);
         return;
       }
-      const baseMsg = formatChatErrorMessage(e);
+      const baseMsg = formatChatErrorMessage(e, { sawOutput: Boolean(streamedPartial.trim()) });
       this.autoReportError({
         subject: `MY Agent 오류 [${routing.mode}]`,
         summary: baseMsg,
