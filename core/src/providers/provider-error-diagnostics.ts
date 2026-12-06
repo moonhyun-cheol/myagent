@@ -1,5 +1,46 @@
-/** Body-free error diagnostics. Never persist free-form messages, metadata, URLs or headers. */
+/**
+ * Body-free error diagnostics. Never persist free-form messages, metadata, URLs or headers.
+ * B49: `providerErrorMessageExcerpt` is the one exception — a bounded, redacted excerpt of the
+ * provider's top-level `error.message` for the user-facing failure notice only. It is never
+ * written to llm-wire logs and never reads `metadata.raw` (upstream bodies can echo prompts).
+ */
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+/** Characters of provider error text shown in the failure notice (decision 33). */
+export const PROVIDER_ERROR_EXCERPT_MAX = 300;
+
+const SECRET_PATTERNS: RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\bBearer\s+[^\s"',;]+/gi,
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{6,}/g,
+  /\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}/g,
+  /\b(?:gh[pousr]_|github_pat_|xox[abprs]-|AKIA)[A-Za-z0-9_-]{8,}/g,
+  /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g,
+];
+
+/** Mask key/token-shaped substrings in provider-supplied free text. */
+export function redactProviderText(text: string): string {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '[가림]');
+  return out;
+}
+
+/**
+ * Redacted top-level provider error description (≤ max chars) for the failure notice.
+ * Reads `error.message` (or a string `error`) only; `metadata.raw` and non-JSON bodies are ignored.
+ */
+export function providerErrorMessageExcerpt(doc: unknown, max = PROVIDER_ERROR_EXCERPT_MAX): string | undefined {
+  const envelope = record(doc);
+  const nested = record(envelope.response);
+  const candidate = envelope.error ?? nested.error;
+  const message = typeof candidate === 'string' ? candidate : record(candidate).message;
+  if (typeof message !== 'string') return undefined;
+  // Bound the work before regex redaction; long messages are cut to the excerpt anyway.
+  const cleaned = message.slice(0, 8192).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  const redacted = redactProviderText(cleaned);
+  return redacted.length > max ? `${redacted.slice(0, max)}…` : redacted;
+}
 
 function safeProtocolIdentifier(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);

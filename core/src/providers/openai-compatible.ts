@@ -2,6 +2,7 @@ import { fetchWithUsage } from './llm-usage-log.js';
 import { fetchWithDeadline } from './request-deadline.js';
 import { fetchWithProviderRetry, providerHttpErrorFor } from './retry-policy.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
+import { PROVIDER_ERROR_EXCERPT_MAX, providerErrorMessageExcerpt, redactProviderText } from './provider-error-diagnostics.js';
 import { readWithIdleTimeout, resolveStreamIdleTimeoutMs } from './stream-idle.js';
 import type { ProviderWireApi } from './types.js';
 import type { ResponsesContinuationState } from '../sessions/types.js';
@@ -217,9 +218,10 @@ export function extractAssistantContent(message: unknown): string {
 function extractApiError(data: unknown, status: number, text: string): string {
   if (data && typeof data === 'object') {
     const doc = data as Record<string, unknown>;
-    if (doc.detail != null) return String(doc.detail);
-    const err = doc.error as { message?: string } | undefined;
-    if (err?.message) return err.message;
+    // B49: same redacted ≤300-char excerpt as the Responses and Messages paths.
+    if (doc.detail != null) return redactProviderText(String(doc.detail)).slice(0, PROVIDER_ERROR_EXCERPT_MAX);
+    const excerpt = providerErrorMessageExcerpt(doc);
+    if (excerpt) return excerpt;
   }
   return formatHttpBodyError(status, text);
 }
@@ -239,7 +241,7 @@ export function formatHttpBodyError(status: number, text: string): string {
   if (isHtmlErrorBody(text)) {
     return `UPSTREAM_HTML_ERROR (${status})`;
   }
-  return `HTTP ${status}: ${text.slice(0, 200)}`;
+  return `HTTP ${status}: ${redactProviderText(text.slice(0, 200))}`;
 }
 
 function throwIfInvalidJsonBody(res: Response, text: string): never {
@@ -425,7 +427,7 @@ async function chatCompletionAt(
     logLlmWireResponse(reqId, {
       ok: false,
       status: res.status,
-      error: `invalid JSON: ${text.slice(0, 240)}`,
+      error: `invalid JSON: ${redactProviderText(text.slice(0, 240))}`,
       durationMs: Date.now() - t0,
     });
     throwIfInvalidJsonBody(res, text);
@@ -566,10 +568,10 @@ async function chatCompletionStreamAt(
         ok: false,
         status: res.status,
         stream: true,
-        error: text.slice(0, 240),
+        error: redactProviderText(text.slice(0, 240)),
         durationMs: Date.now() - t0,
       });
-      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${text.slice(0, 240)}`);
+      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${redactProviderText(text.slice(0, 240))}`);
     }
     const err = extractApiError(data, res.status, text);
     logLlmWireResponse(reqId, {
@@ -1090,7 +1092,7 @@ async function chatCompletionWithToolsAt(
     logLlmWireResponse(reqId, {
       ok: false,
       status: res.status,
-      error: `invalid JSON: ${text.slice(0, 240)}`,
+      error: `invalid JSON: ${redactProviderText(text.slice(0, 240))}`,
       durationMs: Date.now() - t0,
     });
     throwIfInvalidJsonBody(res, text);
@@ -1284,10 +1286,10 @@ async function chatCompletionWithToolsStreamAt(
         ok: false,
         status: res.status,
         stream: true,
-        error: text.slice(0, 240),
+        error: redactProviderText(text.slice(0, 240)),
         durationMs: Date.now() - t0,
       });
-      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${text.slice(0, 240)}`);
+      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${redactProviderText(text.slice(0, 240))}`);
     }
     const err = extractApiError(data, res.status, text);
     logLlmWireResponse(reqId, {

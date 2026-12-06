@@ -8,7 +8,7 @@ import {
   providerRetryLimit,
   withProviderRetry,
 } from './retry-policy.js';
-import { providerErrorDiagnostics } from './provider-error-diagnostics.js';
+import { providerErrorDiagnostics, providerErrorMessageExcerpt } from './provider-error-diagnostics.js';
 import { logResponsesBoundary } from './llm-wire-log.js';
 import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
 import { openRouterChatCapability } from '../models/openrouter-chat-catalog.js';
@@ -617,10 +617,16 @@ function safeErrorFields(doc: ResponsesDocument, response?: Response) {
   return providerErrorDiagnostics(doc, response);
 }
 
+/** B49: redacted provider description for the failure notice only (never logged). */
+function providerMessageSuffix(doc: unknown): string {
+  const excerpt = providerErrorMessageExcerpt(doc);
+  return excerpt ? ` message=${JSON.stringify(excerpt)}` : '';
+}
+
 function assertCompleted(doc: ResponsesDocument, sawOutput = false): void {
   if (doc.error || (doc.status && doc.status !== 'completed')) {
     throw new ResponsesFailedError(
-      `RESPONSES_FAILED: status=${safeIdentifier(doc.status) ?? 'error'} ${JSON.stringify(safeErrorFields(doc))}`,
+      `RESPONSES_FAILED: status=${safeIdentifier(doc.status) ?? 'error'} ${JSON.stringify(safeErrorFields(doc))}${providerMessageSuffix(doc)}`,
       sawOutput || Boolean(doc.output?.length),
     );
   }
@@ -641,7 +647,7 @@ async function readDocument(response: Response): Promise<ResponsesDocument> {
   if (!response.ok) {
     throw new ResponsesHttpError(
       response.status,
-      `RESPONSES_HTTP_${response.status}: Provider returned error ${JSON.stringify(safeErrorFields(doc, response))}`,
+      `RESPONSES_HTTP_${response.status}: Provider returned error ${JSON.stringify(safeErrorFields(doc, response))}${providerMessageSuffix(doc)}`,
       parseRetryAfterMs(response),
     );
   }
@@ -738,7 +744,10 @@ function applyStreamEvent(raw: string, acc: StreamAccumulator, handlers?: ToolSt
   } else if (type === 'response.failed' || type === 'response.incomplete' || type === 'error') {
     const doc = (event.response ?? event) as ResponsesDocument;
     const sawOutput = Boolean(acc.content || acc.thought || acc.fallbackThought || acc.calls.size || acc.mediaItems.length);
-    throw new ResponsesFailedError(`RESPONSES_FAILED: event=${type} ${JSON.stringify(safeErrorFields(doc))}`, sawOutput);
+    throw new ResponsesFailedError(
+      `RESPONSES_FAILED: event=${type} ${JSON.stringify(safeErrorFields(doc))}${providerMessageSuffix(type === 'error' ? { error: event } : doc)}`,
+      sawOutput,
+    );
   }
 }
 
