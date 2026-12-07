@@ -83,6 +83,24 @@ export function embedMaxChunks(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 /**
+ * Run-start time an automatic prompt hint may spend building or refreshing the local
+ * index before falling back to the background build (env `MY_AGENT_EMBED_PROMPT_SYNC_MS`,
+ * default 500, 0 = never at run start). Same bound as the query-hint walk (B15).
+ */
+export function embedPromptSyncBudgetMs(env: NodeJS.ProcessEnv = process.env): number {
+  return parsePositiveInt(env.MY_AGENT_EMBED_PROMPT_SYNC_MS, 500, 0, 5_000);
+}
+
+/** Optional time limit for a synchronous build; `timedOut` reports an unfinished walk. */
+type BuildDeadline = { at: number; timedOut: boolean };
+
+function deadlinePassed(deadline: BuildDeadline | undefined): boolean {
+  if (!deadline) return false;
+  if (!deadline.timedOut && Date.now() >= deadline.at) deadline.timedOut = true;
+  return deadline.timedOut;
+}
+
+/**
  * Lower = prefer when capping the index (src/core before tests/fixtures).
  * Exported for verify + callers that need ranking hints.
  */
@@ -336,11 +354,11 @@ function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }
 
-function collectCodeFiles(workspaceRoot: string, maxFiles: number): string[] {
+function collectCodeFiles(workspaceRoot: string, maxFiles: number, deadline?: BuildDeadline): string[] {
   const files: string[] = [];
   const scanCap = Math.min(Math.max(maxFiles * 4, maxFiles), SCAN_HARD_CAP);
   const walk = (rel: string): void => {
-    if (files.length >= scanCap) return;
+    if (files.length >= scanCap || deadlinePassed(deadline)) return;
     let abs: string;
     try {
       abs = resolveDevWorkspaceReadPath(workspaceRoot, rel);
@@ -370,7 +388,7 @@ function collectCodeFiles(workspaceRoot: string, maxFiles: number): string[] {
       if (name.startsWith('.') && name !== '.env') continue;
       if (SKIP_DIRS.has(name)) continue;
       walk(rel === '.' ? name : `${rel}/${name}`);
-      if (files.length >= scanCap) break;
+      if (files.length >= scanCap || deadline?.timedOut) break;
     }
   };
   walk('.');
@@ -473,10 +491,11 @@ function saveIndexToDisk(
 function rebuildLocalIncremental(
   workspaceRoot: string,
   prev: EmbeddingIndexFile | null,
+  deadline?: BuildDeadline,
 ): EmbeddingIndexFile {
   const maxFiles = embedMaxFiles();
   const maxChunks = embedMaxChunks();
-  const paths = collectCodeFiles(workspaceRoot, maxFiles);
+  const paths = collectCodeFiles(workspaceRoot, maxFiles, deadline);
   const prevByPath = new Map<string, EmbeddingChunkRecord[]>();
   if (prev) {
     for (const c of prev.chunks) {
@@ -487,7 +506,7 @@ function rebuildLocalIncremental(
   }
   const chunks: EmbeddingChunkRecord[] = [];
   for (const rel of paths) {
-    if (chunks.length >= maxChunks) break;
+    if (chunks.length >= maxChunks || deadlinePassed(deadline)) break;
     let abs: string;
     try {
       abs = resolveDevWorkspaceReadPath(workspaceRoot, rel);
@@ -902,7 +921,7 @@ export function buildEmbeddingSearchContext(
 ): string {
   if (!embeddingsEnabled()) return '';
   try {
-    // Run start never builds the index (B23): use what exists, build off the run path.
+    // Run start builds/refreshes only within a short budget (B23); longer work runs off the run path.
     const index = promptReadyEmbeddingIndex(workspaceRoot, opts?.cqrRoot);
     if (!index?.chunks.length) return '';
     const q = message.trim();
@@ -1021,9 +1040,12 @@ function scheduleEmbeddingIndexBuild(workspaceRoot: string, cqrRoot?: string): v
 }
 
 /**
- * Index usable for an automatic prompt hint without walking the workspace: fresh memory
- * entry, else a stale/dirty one, else the saved index on disk. Anything but a fresh
- * entry schedules a background rebuild. Null (no hint) when nothing exists yet.
+ * Index for an automatic prompt hint. A fresh memory entry is used as-is. Otherwise the
+ * same incremental rebuild as before B23 runs within `embedPromptSyncBudgetMs`, so the
+ * first question in a new workspace and the turn after an edit get a current hint (unchanged
+ * files reuse their chunks). When the budget runs out, the stale memory/disk index is used
+ * (or, with nothing saved yet, the files the partial build reached) and the full build moves
+ * to the background. Null (no hint) only when nothing could be indexed.
  */
 function promptReadyEmbeddingIndex(workspaceRoot: string, cqrRoot?: string): EmbeddingIndexFile | null {
   const key = workspaceKey(workspaceRoot);
@@ -1035,8 +1057,21 @@ function promptReadyEmbeddingIndex(workspaceRoot: string, cqrRoot?: string): Emb
     // builtAt 0 + dirty: served as-is until the background rebuild replaces it.
     if (index) memCache.set(key, { builtAt: 0, index, dirty: true });
   }
+  // A background build is already running: do not walk the workspace twice.
+  if (backgroundEmbeddingBuilds.has(key)) return index;
+  const startedAt = Date.now();
+  const deadline: BuildDeadline = { at: startedAt + embedPromptSyncBudgetMs(), timedOut: false };
+  const built = rebuildLocalIncremental(workspaceRoot, index, deadline);
+  if (!deadline.timedOut) {
+    memCache.set(key, { builtAt: startedAt, index: built, dirty: false });
+    if (cqrRoot) {
+      try { saveIndexToDisk(cqrRoot, built, 'local'); } catch { /* ignore */ }
+    }
+    return built;
+  }
   scheduleEmbeddingIndexBuild(workspaceRoot, cqrRoot);
-  return index;
+  // A partial build is never cached; it only stands in when nothing was saved yet.
+  return index ?? (built.chunks.length ? built : null);
 }
 
 export function hybridRankPaths(
