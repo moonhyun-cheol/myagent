@@ -303,7 +303,6 @@ export function ChatPane() {
         : [];
   }, [chat, statusText]);
   const contextBudget = useWorkspaceStore((s) => s.contextBudget);
-  const openGateText = useWorkspaceStore((s) => s.openGateText);
   const sendAiMessage = useWorkspaceStore((s) => s.sendAiMessage);
   const buildFromPlan = useWorkspaceStore((s) => s.buildFromPlan);
   const [planBuildTurnId, setPlanBuildTurnId] = useState<string | null>(null);
@@ -2209,17 +2208,6 @@ export function ChatPane() {
             </div>
             );
           })}
-          {openGateText && !busy ? (
-            <div className="flex items-start gap-2 rounded-xl border border-warning/35 bg-warning/5 px-3 py-2 text-sm text-text">
-              <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-warning">
-                  Exit Gate · 1
-                </p>
-                <p className="mt-0.5 leading-snug">{openGateText}</p>
-                <p className="mt-1 text-[11px] text-muted">다음 턴은 이 게이트만 닫으면 됩니다.</p>
-              </div>
-            </div>
-          ) : null}
           {busy ? (
             <div className="flex items-start gap-2 rounded-xl border border-accent/25 bg-accent/5 px-3 py-2.5 text-sm text-accent">
               <CircleNotch size={16} className="mt-0.5 shrink-0 animate-spin" />
@@ -2234,9 +2222,6 @@ export function ChatPane() {
                     )}
                   </span>
                 </div>
-                {openGateText ? (
-                  <p className="mt-0.5 text-[11px] text-warning">Exit Gate: {openGateText}</p>
-                ) : null}
               </div>
             </div>
           ) : null}

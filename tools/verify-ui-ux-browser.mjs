@@ -68,7 +68,7 @@ try {
       assert.ok(chatFixture, 'unexpected chat stream');
       const events = chatFixture === 'disconnect'
         ? [{ type:'token', text:'연결 전 받은 본문' }]
-        : [{ type:'tool_approval', id:'budget-test', tool:'step_budget', summary:'추가 작업을 진행할까요?', args_preview:JSON.stringify({ trigger:chatFixture }) }, { type:'done' }];
+        : [{ type:'status', text:'Exit Gate OPEN: legacy banner fixture' }, { type:'tool_approval', id:'budget-test', tool:'step_budget', summary:'추가 작업을 진행할까요?', args_preview:JSON.stringify({ trigger:chatFixture }) }, { type:'done' }];
       return route.fulfill({ status:200, contentType:'text/event-stream', body: events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join('') });
     }
     else if (u.pathname === '/chat/cancel') body = {runId:JSON.parse(request.postData()).runId,state:chatCancelCanFinish?'stopped':'stopping'};
@@ -256,8 +256,10 @@ try {
     await page.getByText(title,{exact:true}).first().waitFor();
     await page.waitForFunction(title => window.__ux.store.getState().statusText === `${title} · 응답 대기 중`, title);
     await page.getByRole('button',{name:confirm,exact:true}).waitFor();
+    assert.equal(await page.getByText('Exit Gate: legacy banner fixture',{exact:true}).count(),0);
     await page.getByRole('button',{name:'여기서 멈추기',exact:true}).click();
     await page.waitForFunction(()=>!window.__ux.store.getState().busy);
+    assert.equal(await page.getByText('Exit Gate · 1',{exact:true}).count(),0);
   }
   chatFixture = 'disconnect';
   await page.evaluate(() => { void window.__ux.store.getState().sendAiMessage('격리 연결 끊김 검사'); });

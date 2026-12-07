@@ -536,8 +536,6 @@ interface WorkspaceState {
   /** Viewed session is currently running. */
   busy: boolean;
   statusText: string;
-  /** Sticky single Exit Gate (last OPEN from status); cleared on release/session clear. */
-  openGateText: string;
   /** Last SSE context_budget snapshot for ChatPane usage line. */
   contextBudget: {
     usedChars: number;
@@ -1447,14 +1445,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
               });
             },
             onStatus: (t) => {
-              const text = String(t || '');
-              if (/Exit Gate OPEN/i.test(text)) {
-                const m = text.match(/Exit Gate OPEN\s*[·:-]\s*(.+)/i);
-                const gate = (m?.[1] || text).trim().slice(0, 120);
-                set({ openGateText: gate });
-              } else if (/Exit Gate.*해제|Critic PASS.*openGate/i.test(text)) {
-                set({ openGateText: '' });
-              }
               const displayStatus = formatProgressStep(t);
               if (!displayStatus) return;
               const activeTurn = job.chat.find((turn) => turn.id === job.assistantId);
@@ -1836,7 +1826,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     canvasEdges: [],
     busy: false,
     statusText: '',
-    openGateText: '',
     contextBudget: null,
     selectedModel: 'auto',
     activeExecutionPolicy: { reasoning: 'auto', autopilot: 'auto', approval: 'ask', workspace_behavior: 'agent' },
