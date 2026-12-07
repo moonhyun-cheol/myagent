@@ -196,7 +196,10 @@ try {
       assert.match(error.message, /previous_response_not_found/);
       assert.match(error.message, /req_safe_123/);
       assert.equal(error.message.includes(key), false);
-      assert.equal(error.message.includes('USER_CODE_SENTINEL'), false);
+      // B49 (decision 33, option A): the top-level provider description is shown, key-redacted.
+      // metadata.raw stays out of the notice and every local log (checked below).
+      assert.match(error.message, /message="\[가림\] USER_CODE_SENTINEL"/);
+      assert.equal(error.message.includes('ENCRYPTED_SENTINEL'), false);
       return true;
     });
     assert.equal(received.length, before + 1);
@@ -347,7 +350,20 @@ try {
     await assert.rejects(invoke(state('provider_state')), error => {
       assert.match(error.message, /context_length_exceeded/);
       assert.match(error.message, /rate_limit/);
+      assert.match(error.message, /message="temporarily rate-limited upstream"/);
       assert.equal(error.message.includes('USER_CODE_SENTINEL'), false);
+      return true;
+    });
+  });
+  await test('B49 provider description excerpt is capped at 300 chars and token-redacted', async () => {
+    status = 400;
+    doc = { error: { code: 'invalid_request_error', message: `Bearer abc.def eyJhbGciOiJIUzI1NiJ9.payload ${'x'.repeat(900)} TAIL_SENTINEL` } };
+    await assert.rejects(invoke(state('provider_state')), error => {
+      const m = /message="([^"]*)"/.exec(error.message);
+      assert.ok(m, error.message);
+      assert.ok(m[1].length <= 301, String(m[1].length));
+      assert.equal(m[1].includes('TAIL_SENTINEL'), false);
+      assert.equal(/Bearer abc|eyJhbGci/.test(m[1]), false);
       return true;
     });
   });

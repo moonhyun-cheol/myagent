@@ -3,6 +3,9 @@ import { assertDevWorkspaceRootReadable, normalizeWorkspacePath } from '../secur
 import { runTerminalCommandAsync, killProcessTree, type RunTerminalResult } from './run-terminal.js';
 import { detectTestRunner, resolvePytestCandidates, runWorkspaceTests } from './run-tests.js';
 import { detectDiagnostics, runWorkspaceDiagnostics } from './run-diagnostics.js';
+import { HeadTailCapture, limitHeadTail } from './output-head-tail.js';
+
+const MAX_VERIFY_OUTPUT_BYTES = 100_000;
 
 type Options = {
   command?: string; timeoutMs?: number; signal?: AbortSignal; jobId?: string;
@@ -17,7 +20,8 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
   const command = [file, ...args].join(' ');
   if (opts.signal?.aborted) return { ok: false, cancelled: true, command, cwd, exit_code: null, stdout: '', stderr: 'cancelled', truncated: false };
   return new Promise((resolve) => {
-    let stdout = '', stderr = '', truncated = false, settled = false, timedOut = false;
+    const caps = { stdout: new HeadTailCapture(MAX_VERIFY_OUTPUT_BYTES), stderr: new HeadTailCapture(MAX_VERIFY_OUTPUT_BYTES) };
+    let settled = false, timedOut = false;
     const child = spawn(file, args, { cwd, windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
     const stop = () => { killProcessTree(child); };
     const timer = setTimeout(() => { timedOut = true; stop(); }, opts.timeoutMs ?? 180_000);
@@ -26,6 +30,11 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
       if (settled) return;
       settled = true; clearTimeout(timer); opts.signal?.removeEventListener('abort', stop);
       const cancelled = opts.signal?.aborted === true;
+      const out = caps.stdout.result();
+      const err = caps.stderr.result();
+      const stdout = out.text;
+      const stderr = err.text;
+      const truncated = out.truncated || err.truncated;
       resolve({ ok: code === 0 && !error && !timedOut && !cancelled,
         exit_code: timedOut || cancelled ? null : code, command, cwd, stdout,
         stderr: [stderr, error, timedOut ? 'ERROR: timed out' : '', cancelled ? 'ERROR: cancelled' : ''].filter(Boolean).join('\n'),
@@ -35,8 +44,7 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
       child[stream].setEncoding('utf8');
       child[stream].on('data', (chunk: string) => {
         try { opts.onOutput?.(stream, chunk); } catch { /* observer only */ }
-        if (stream === 'stdout') { if (stdout.length + chunk.length > 100_000) truncated = true; stdout = (stdout + chunk).slice(0, 100_000); }
-        else { if (stderr.length + chunk.length > 100_000) truncated = true; stderr = (stderr + chunk).slice(0, 100_000); }
+        caps[stream].push(chunk);
       });
     }
     child.on('error', (error) => finish(1, error.message));
@@ -46,9 +54,11 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
 
 function formatted(result: RunTerminalResult, detected: unknown): string {
   const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+  // Keep the start and the end (test summary / final error); drop the middle.
+  const limited = limitHeadTail(combined, MAX_VERIFY_OUTPUT_BYTES);
   return JSON.stringify({ ok: result.ok, exit_code: result.exit_code, cancelled: result.cancelled,
-    detected, command: result.command, output: combined.slice(0, 100_000) || '(no output)',
-    truncated: result.truncated || combined.length > 100_000, cwd: result.cwd }, null, 2);
+    detected, command: result.command, output: limited.text || '(no output)',
+    truncated: result.truncated || limited.truncated, cwd: result.cwd }, null, 2);
 }
 
 export async function runWorkspaceTestsAsync(root: string, opts: Options = {}): Promise<string> {

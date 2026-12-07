@@ -4,7 +4,6 @@ import { hasActiveChatRuns, listActiveChatSessionIds } from '../chat/chat-runs.j
 import type { ILicenseGate } from '../license/types.js';
 import type { PersonalSchedulerRuntime } from '../scheduler/personal-scheduler-runtime.js';
 import type { PersonalSchedulerService } from '../scheduler/personal-scheduler-service.js';
-import { isAutomatonBackgroundBusy } from './automaton-background-registry.js';
 import { isAgentWorkBusy, listActiveWork } from './active-work-registry.js';
 import { isMutateReviewPending, isWorkspaceBusy } from './ui-busy-state.js';
 
@@ -47,10 +46,6 @@ export function evaluateUpdateGate(input: {
   if (isMutateReviewPending()) {
     reasons.push('mutate_review_pending');
   }
-  if (isAutomatonBackgroundBusy()) {
-    reasons.push('automaton_background');
-  }
-
   const unique = [...new Set(reasons)];
   return {
     ready: unique.length === 0,

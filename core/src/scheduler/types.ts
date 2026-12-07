@@ -84,6 +84,7 @@ export interface SchedulerFeedItem {
 }
 
 export interface SchedulerExecutionResult {
+  status: 'succeeded' | 'cancelled';
   content: string;
   attachments?: SchedulerFeedAttachment[];
 }

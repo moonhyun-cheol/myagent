@@ -5,6 +5,10 @@
  * model (possibly steered by untrusted content) must not be able to echo them, so variables whose
  * name looks like a credential are dropped. Users can pass specific names through with
  * `MY_AGENT_TERMINAL_ENV_ALLOW` (comma/space separated, case-insensitive).
+ *
+ * B29: variables that identify the running app instance (its root and API port) are dropped
+ * too, so a command started from the agent (e.g. a dev checkout's `node core/dist/main.js` or a
+ * verify script) cannot silently attach to — or write into — the user's live install.
  */
 
 const SECRET_NAME_RE =
@@ -12,6 +16,13 @@ const SECRET_NAME_RE =
 
 /** Names that match the pattern but are not secrets and are needed by common tooling. */
 const ALWAYS_KEEP = new Set(['PSMODULEPATH', 'PATH', 'PATHEXT']);
+
+/** App-instance variables set by the shell/core for itself; never inherited by terminals. */
+const APP_INSTANCE_NAMES = new Set(['MY_AGENT_ROOT', 'CQR_API_PORT', 'MY_AGENT_ORGANIZATION_MODULE_ROOT']);
+
+export function isAppInstanceEnvName(name: string): boolean {
+  return APP_INSTANCE_NAMES.has(name.toUpperCase());
+}
 
 function allowList(env: NodeJS.ProcessEnv): Set<string> {
   const raw = env.MY_AGENT_TERMINAL_ENV_ALLOW ?? '';
@@ -33,6 +44,7 @@ export function buildTerminalEnv(source: NodeJS.ProcessEnv = process.env): NodeJ
   const out: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(source)) {
     if (value === undefined) continue;
+    if (isAppInstanceEnvName(name)) continue;
     if (isSecretEnvName(name) && !allow.has(name.toUpperCase())) continue;
     out[name] = value;
   }

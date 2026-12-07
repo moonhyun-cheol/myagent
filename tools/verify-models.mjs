@@ -90,10 +90,12 @@ try {
     console.error('create isolated model test session failed', sessionResponse.status, await sessionResponse.text());
     process.exit(1);
   }
+  // No-folder chats also default to Agent. This fixture checks the local model
+  // on the plain chat path, not the web-only Agent's remote-provider contract.
   const chat = await fetch(`http://127.0.0.1:${port}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CQR-Session': testSessionId },
-    body: JSON.stringify({ message: 'hi', model: llm.id, attachments: [] }),
+    body: JSON.stringify({ message: 'hi', model: llm.id, attachments: [], execution_policy: { workspace_behavior: 'ask' } }),
   });
   const chatData = await chat.json();
   if (!chat.ok || !String(chatData.content).includes('test-tiny.gguf')) {

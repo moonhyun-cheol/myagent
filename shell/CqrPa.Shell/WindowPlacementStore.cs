@@ -51,7 +51,7 @@ internal sealed class WindowPlacementStore
     }
 
     private static string SettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        CqrPaths.LocalApplicationData(),
         "MY Agent",
         "window-placement.json");
 

@@ -1,3 +1,5 @@
+import { agentToolOutputOk } from './agent-tool-result.js';
+
 export type ToolFailureClass =
   | 'validation'
   | 'not_found'
@@ -105,12 +107,17 @@ export function formatToolSelfCorrection(
 }
 
 export function isRecoverableToolFailure(output: string): boolean {
+  // B27: whether the call failed is decided only by the structured result (`ERROR:` prefix,
+  // `ok: false`, non-zero `exit_code`). Words like "not found" inside a successful result
+  // (command stdout, MCP text, file bodies) never turn it into a failure; the text classes
+  // below only choose the correction hint for an already-failed call.
+  if (agentToolOutputOk(output)) return false;
   // Soft exploration re-hit: run continues with mutate instructions — not a failure streak.
   if (/TOOL_LOOP_GUARD/i.test(output) && /,\s*success\)/i.test(output)) return false;
   if (/ALREADY_SEARCHED/i.test(output)) return false;
   // Bare npm package reads: one correction is enough; don't burn the full streak.
   if (/BARE_MODULE_READ/i.test(output)) return false;
-  return classifyToolOutputFailure(output) !== null;
+  return true;
 }
 
 /** Soft guidance when retrieval returned zero hits (not a hard ERROR). */

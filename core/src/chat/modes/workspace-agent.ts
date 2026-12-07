@@ -28,7 +28,7 @@ import { formatDebugIngestNote, registerDebugIngest } from '../../agent/agent-de
 import { resolveLlmSkillMode, resolveSkillSystemPrompt } from '../../skills/chat-skill-flow.js';
 import { appendBrandManualIfNeeded } from '../../providers/brand-manual-context.js';
 import { runMarOrCodeAgent } from '../../agent/agent-mar-runtime.js';
-import { appendAgentAuditEvent } from '../../agent/agent-audit-ledger.js';
+
 import { resolveAutopilotEnabled } from '../../agent/agent-autopilot.js';
 import { TOOL_PLANE_NO_WORKSPACE_REFUSAL } from '../../agent/agent-failure-plane.js';
 import { hasNasWriteConsent } from '../../security/nas-write-consent.js';
@@ -236,7 +236,7 @@ export async function runWorkspaceCodeAgent(opts: {
   const fileAccess: 'workspace' | 'none' = sessionRoot ? 'workspace' : 'none';
   const preRequestedBehavior = resolveWorkspaceBehavior(normalizeExecutionPolicy(
     req.execution_policy,
-    sessionStore.load(sessionId)?.execution_policy,
+    sessionStore.loadMeta(sessionId)?.execution_policy,
   ));
   if (!workspaceRoot && preRequestedBehavior === 'agent') {
     workspaceRoot = webOnlyScratchRoot(cqrRoot, sessionId);
@@ -316,7 +316,7 @@ export async function runWorkspaceCodeAgent(opts: {
   const overrides = loadUserOverrides(configPath);
   const requestedPolicy = normalizeExecutionPolicy(
     req.execution_policy,
-    sessionStore.load(sessionId)?.execution_policy,
+    sessionStore.loadMeta(sessionId)?.execution_policy,
   );
   sessionStore.setExecutionPolicy(sessionId, requestedPolicy);
   const workspaceBehavior = resolveWorkspaceBehavior(requestedPolicy);
@@ -358,13 +358,6 @@ export async function runWorkspaceCodeAgent(opts: {
   callbacks?.onExecutionPolicy?.({
     requested: requestedPolicy,
     effective: { reasoning: reasoningEffort, autopilot: autopilot === true, approval: requestedPolicy.approval },
-  });
-  appendAgentAuditEvent(cqrRoot, {
-    type: 'run_start',
-    sessionId,
-    detail: workspaceBehavior === 'agent'
-      ? 'workspace_agent:model_directed_tools'
-      : `workspace_agent:${workspaceBehavior}`,
   });
   callbacks?.onStatus?.(workspaceBehavior === 'debug'
     ? 'Debug 모드 · 가설 → 임시 로그 → 재현 → 수정 → 로그 정리 순서로 진행합니다'

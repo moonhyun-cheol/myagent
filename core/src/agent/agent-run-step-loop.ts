@@ -812,6 +812,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       });
       if (hitl.needed) {
         let approved = false;
+        let denyReason: 'user_rejected' | 'timeout' = 'user_rejected';
         // SSH gate: a remote command runs only on a person's own Accept in the chat UI.
         // Autopilot / reviewer / scheduler free-pass outcomes and headless confirm=true
         // are all refused here, independent of what the approval callback decided.
@@ -856,6 +857,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             ...(state.untrustedSourcesSeen.size ? { untrustedSourcesInRun: [...state.untrustedSourcesSeen] } : {}),
           }));
           approved = outcome.approved && (!humanOnly || outcome.by === 'user');
+          if (!outcome.approved && outcome.denyReason === 'timeout') denyReason = 'timeout';
           if (!approved) {
             /* denied, or a non-human approval of a human-only tool */
           } else if (outcome.approved && outcome.by === 'reviewer') {
@@ -897,7 +899,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           continue;
         }
         if (!approved) {
-          const output = formatApprovalDenied(execCall.function.name, 'user_rejected');
+          const output = formatApprovalDenied(execCall.function.name, denyReason);
           if (isAuditedWebTool(execCall.function.name)) {
             recordWebActionAudit({
               cqrRoot: state.opts.cqrRoot, sessionId: state.opts.sessionId,
@@ -905,7 +907,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             });
           }
           loopGuard.noteResult(execCall, output);
-          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (거절됨)`);
+          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (${denyReason === 'timeout' ? '승인 시간 초과' : '거절됨'})`);
           pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
           continue;
         }
@@ -1206,7 +1208,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (
         execCall.function.name === 'edit_file'
         && typeof args.path === 'string'
-        && (output.startsWith('ERROR:') || /"ok"\s*:\s*false/.test(output))
+        && !agentToolOutputOk(output)
       ) {
         // Failed hunk must not sticky-block a later read_file on the same path.
         state.readBodiesFetchedThisRun.delete(normalizeAgentPath(args.path));
@@ -1218,7 +1220,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         !commandFailed
         && !isBodyToolSuccess(execCall.function.name, output)
         && isRecoverableToolFailure(output)
-        && !output.includes('tool_call_failed')
+        && !output.trimStart().startsWith('ERROR: tool_call_failed')
         && !toolOutputHasSyntaxBroken(execCall.function.name, output)
       ) {
         if (execCall.function.name === 'write_file' || execCall.function.name === 'apply_patch') {
@@ -1546,8 +1548,18 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
 
   const persisted = persistContinuationSnapshot('실행 상한 도달 · 재개 상태 저장');
   const modelContent = (state.lastModelOutput || state.answerBuf).trim();
+  // B41: the stop reason belongs in the answer body too. A run whose last step was a
+  // tool call has no text, and the empty-reply fallback would hide why it stopped.
+  const stopLine = budgetStopReason
+    ? `멈춘 이유: ${budgetStopReason}`
+    : `멈춘 이유: 실행 단계 상한(${stepLimit} 스텝)에 도달했습니다.`;
+  const stopBody = modelContent
+    ? `${modelContent}\n\n> ${stopLine}`
+    : persisted.saved
+      ? `${stopLine}\n\n「이어서 진행」이라고 보내면 저장된 재개 상태에서 이어갑니다.`
+      : stopLine;
   return state.finish({
-    content: modelContent,
+    content: stopBody,
     model: persisted.snapshot.model ?? state.lastModel,
     steps: state.steps,
     applicationNotice: {

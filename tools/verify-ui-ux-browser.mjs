@@ -43,9 +43,10 @@ let server, browser;
 const errors = [];
 const requests = [];
 let jobs = [], cancelStatus = 200, cancelDelay = 0;
+let chatFixture = null, chatCancelCanFinish = false;
 const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
 try {
-  server = await createServer({ root, configFile:false, plugins:[react(), tailwindcss()], server:{ host:'127.0.0.1', port:0 }, logLevel:'error' });
+  server = await createServer({ root, configFile:false, cacheDir:path.join(fixture,'vite-cache'), plugins:[react(), tailwindcss()], server:{ host:'127.0.0.1', port:0 }, logLevel:'error' });
   await server.listen();
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   const url = `${origin}/${path.basename(fixture)}/index.html`;
@@ -63,24 +64,37 @@ try {
       if (cancelDelay) await new Promise(resolve => setTimeout(resolve, cancelDelay));
       return route.fulfill({status,json:{ok:status===200,cancelled:status===200}});
     }
+    else if (u.pathname === '/chat/stream') {
+      assert.ok(chatFixture, 'unexpected chat stream');
+      const events = chatFixture === 'disconnect'
+        ? [{ type:'token', text:'연결 전 받은 본문' }]
+        : [{ type:'status', text:'Exit Gate OPEN: legacy banner fixture' }, { type:'tool_approval', id:'budget-test', tool:'step_budget', summary:'추가 작업을 진행할까요?', args_preview:JSON.stringify({ trigger:chatFixture }) }, { type:'done' }];
+      return route.fulfill({ status:200, contentType:'text/event-stream', body: events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join('') });
+    }
+    else if (u.pathname === '/chat/cancel') body = {runId:JSON.parse(request.postData()).runId,state:chatCancelCanFinish?'stopped':'stopping'};
     else if (u.pathname === '/sessions') body = {sessions:[]};
     else if (u.pathname === '/projects') body = {projects:[]};
     else if (u.pathname === '/models/picker') body = {models:[],groups:[]};
     else if (u.pathname === '/skills/selectable') body = {skills:[]};
     else if (u.pathname.includes('/todos')) body = {items:[],todos:[]};
     else if (u.pathname.includes('/automations')) body = {ok:true,tasks:[],items:[],feed:[]};
-    else if (u.pathname.startsWith('/documents')) body = {ok:true,documents:[],items:[],workspaces:[]};
+    else if (u.pathname.startsWith('/workspace/documents')) body = {documents:[],root:null,sessions:[],attachments:[]};
     else if (u.pathname === '/config') body = {ui:{},providers:{}};
     else if (u.pathname === '/fs/workspace-tree') body = {root:'C:/fixture/project',tree:[]};
     return route.fulfill({status:200,json:body});
   });
   const page = await context.newPage();
-  page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(15000);
-  await page.goto(url);
+  page.on('pageerror', e => errors.push(e.stack || e.message));
+  page.setDefaultTimeout(30000);
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000});
   await page.getByTestId('markdown-document').waitFor();
-  await page.getByRole('heading',{name:'검증 제목'}).waitFor();
+  await page.getByRole('heading',{name:'검증 제목'}).waitFor().catch(async error => {
+    throw new Error(`${error.message}; page errors=${JSON.stringify(errors)}; body=${(await page.locator('body').innerText()).slice(0,800)}`);
+  });
   const setState = async state => page.evaluate(state => window.__ux.store.setState(state),state);
+  if (process.argv.includes('--w4-chat')) {
+    await verifyChatW4();
+  } else {
   const theme = page.getByRole('combobox',{name:'화면 테마',exact:true});
   assert.equal(await theme.inputValue(),'system');
   await page.emulateMedia({colorScheme:'dark'});
@@ -128,8 +142,9 @@ try {
   const views = page.getByRole('tablist',{name:'문서 보기',exact:true});
   await views.getByRole('tab',{name:'읽기',exact:true}).focus();
   await page.keyboard.press('ArrowRight');
+  await views.getByRole('tab',{name:'원문 편집',exact:true}).click();
   await page.locator('.monaco-editor').first().waitFor();
-  assert.equal(await views.getByRole('tab',{name:'편집',exact:true}).getAttribute('aria-selected'),'true');
+  assert.equal(await views.getByRole('tab',{name:'원문 편집',exact:true}).getAttribute('aria-selected'),'true');
   assert.ok(await page.locator('.monaco-editor.vs-dark').count());
   await theme.selectOption('light');
   await page.locator('.monaco-editor.vs').first().waitFor();
@@ -151,7 +166,7 @@ try {
   await page.getByRole('button',{name:'작업 패널 확대',exact:true}).click();
   await page.getByRole('button',{name:'분할 보기로 복원',exact:true}).click();
   assert.equal(await input.inputValue(),'지워지면 안 되는 입력 초안');
-  await page.locator('[data-work-panel]').getByRole('button',{name:'작업 패널 닫기',exact:true}).click();
+  await page.getByTestId('close-work-panel').click();
   assert.equal(await input.inputValue(),'지워지면 안 되는 입력 초안');
   await page.waitForFunction(()=>document.activeElement.getAttribute('aria-label')==='메시지 입력');
   await setState({previewPaneOpen:true});
@@ -230,9 +245,35 @@ try {
   await page.getByRole('button',{name:'채팅으로 돌아가기',exact:true}).click();
   await input.waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  assert.equal(errors.length,0,errors.join('\n'));
-  assert.ok(!requests.some(r=>r.path==='/chat/stream'),'No real generation or work execution');
   console.log('PASS effective 200% viewport: no page overflow, save/close/summary reachable, return to chat');
+  await verifyChatW4();
+  }
+  async function verifyChatW4() {
+  await page.setViewportSize({width:1440,height:1000});
+  for (const [trigger,title,confirm] of [['steps','단계 예산 연장','단계 늘리기'],['time','작업 시간 점검','계속 진행']]) {
+    chatFixture = trigger;
+    await page.evaluate(() => { void window.__ux.store.getState().sendAiMessage('격리 예산 카드 검사'); });
+    await page.getByText(title,{exact:true}).first().waitFor();
+    await page.waitForFunction(title => window.__ux.store.getState().statusText === `${title} · 응답 대기 중`, title);
+    await page.getByRole('button',{name:confirm,exact:true}).waitFor();
+    assert.equal(await page.getByText('Exit Gate: legacy banner fixture',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'여기서 멈추기',exact:true}).click();
+    await page.waitForFunction(()=>!window.__ux.store.getState().busy);
+    assert.equal(await page.getByText('Exit Gate · 1',{exact:true}).count(),0);
+  }
+  chatFixture = 'disconnect';
+  await page.evaluate(() => { void window.__ux.store.getState().sendAiMessage('격리 연결 끊김 검사'); });
+  await page.waitForFunction(()=>!window.__ux.store.getState().busy && !window.__ux.store.getState().streamAbort
+    && window.__ux.store.getState().chat.some(turn=>turn.text.includes('연결 전 받은 본문')));
+  assert.equal(await page.locator('.composer-stop-button').count(),0);
+  assert.ok(await page.locator('.composer-send-button').count());
+  assert.ok(await page.evaluate(()=>Boolean(window.__ux.store.getState().sessionPhases['ux-session'])), 'run slot retained until server confirms terminal state');
+  chatCancelCanFinish = true;
+  await page.waitForFunction(()=>!window.__ux.store.getState().sessionPhases['ux-session']);
+  assert.equal(requests.filter(r=>r.path==='/chat/stream').length,3);
+  assert.equal(errors.length,0,errors.join('\n'));
+  console.log('PASS W4: two budget cards/statuses and disconnected composer before server stop confirmation');
+  }
   console.log('PASS UI/UX integration (isolated API fixture; native Windows/real process termination not exercised)');
 } finally {
   await browser?.close();

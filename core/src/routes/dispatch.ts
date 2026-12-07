@@ -3202,7 +3202,7 @@ export async function dispatchApiRequest(
 
       if (sessionTodoMatch && method === 'GET') {
         const sid = decodeURIComponent(sessionTodoMatch[1]);
-        if (!sessionStore.load(sid)) return sendJson(res, 404, { error: 'SESSION_NOT_FOUND' });
+        if (!sessionStore.exists(sid)) return sendJson(res, 404, { error: 'SESSION_NOT_FOUND' });
         const ledger = loadAgentRunMeta(cqrRoot, sid).todoLedger;
         res.setHeader('Cache-Control', 'no-store');
         return sendJson(res, 200, { sessionId: sid, todos: ledger?.todos ?? [], updatedAt: ledger?.updatedAt ?? null });
@@ -3211,7 +3211,7 @@ export async function dispatchApiRequest(
       const sessionPinnedMatch = url.pathname.match(/^\/sessions\/([^/]+)\/pinned-instructions$/);
       if (sessionPinnedMatch && method === 'GET') {
         license.assertFeature('chat');
-        if (!sessionStore.load(sessionPinnedMatch[1])) return sendJson(res, 404, { error: 'SESSION_NOT_FOUND' });
+        if (!sessionStore.exists(sessionPinnedMatch[1])) return sendJson(res, 404, { error: 'SESSION_NOT_FOUND' });
         return sendJson(res, 200, { items: sessionStore.getPinnedInstructions(sessionPinnedMatch[1]) });
       }
       if (sessionPinnedMatch && method === 'PUT') {
@@ -3276,7 +3276,11 @@ export async function dispatchApiRequest(
           autopilot?: 'off' | 'auto' | 'on';
           approval?: 'ask' | 'delegate' | 'autopilot';
         };
-        const rec = sessionStore.setExecutionPolicy(sessionPolicyMatch[1], normalizeExecutionPolicy(body));
+        if (!sessionStore.setExecutionPolicy(sessionPolicyMatch[1], normalizeExecutionPolicy(body))) {
+          return sendJson(res, 404, { error: 'NOT_FOUND' });
+        }
+        // Response shape unchanged: the full public record (this route is not on the run-start path).
+        const rec = sessionStore.load(sessionPolicyMatch[1]);
         if (!rec) return sendJson(res, 404, { error: 'NOT_FOUND' });
         return sendJson(res, 200, sessionStore.publicRecord(rec));
       }

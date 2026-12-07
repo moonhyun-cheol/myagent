@@ -62,6 +62,7 @@ import {
   writeWorkspaceFsFile,
   rollbackWorkspaceCheckpoint,
   cancelRunTerminalJob,
+  ChatStreamDisconnectedError,
   confirmChatRunStopped,
   type ChatRunStopProgress,
   type PickerModel,
@@ -452,6 +453,8 @@ interface LiveJob {
   stopProgress?: ChatRunStopProgress;
   /** Background re-confirmation loop is active after the first 20s window. */
   stopWatching?: boolean;
+  /** Keep run ownership for the send queue without showing a live stream. */
+  transportLost?: boolean;
   abort: AbortController;
   userTurn: ChatTurn;
   assistantId: string;
@@ -533,8 +536,6 @@ interface WorkspaceState {
   /** Viewed session is currently running. */
   busy: boolean;
   statusText: string;
-  /** Sticky single Exit Gate (last OPEN from status); cleared on release/session clear. */
-  openGateText: string;
   /** Last SSE context_budget snapshot for ChatPane usage line. */
   contextBudget: {
     usedChars: number;
@@ -1068,9 +1069,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     const phase = sid ? get().sessionPhases[sid] : undefined;
     const live = sid ? liveJobs.get(sid) : undefined;
     set({
-      busy: Boolean(phase),
+      busy: Boolean(phase) && !live?.transportLost,
       statusText: live?.statusText ?? (sid ? detachedRuns.get(sid)?.statusText : undefined) ?? '',
-      streamAbort: live?.abort ?? null,
+      streamAbort: live?.transportLost ? null : live?.abort ?? null,
     });
   };
 
@@ -1085,7 +1086,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       set({
         chat,
         statusText: job.statusText,
-        busy: true,
+        busy: !job.transportLost,
+        ...(job.transportLost ? { streamAbort: null } : {}),
       });
     }
   };
@@ -1242,6 +1244,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
   const onStopProgress = (sid: string, job: LiveJob, progress: ChatRunStopProgress) => {
     if (liveJobs.get(sid) !== job) return;
     job.stopProgress = progress;
+    if (job.transportLost) return;
     if (get().sessionPhases[sid] === 'stop_failed') {
       patchLiveChat(sid, job.chat, formatStopPending(job));
     } else {
@@ -1282,7 +1285,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
   const finishJob = async (sid: string, expected: LiveJob) => {
     if (liveJobs.get(sid) !== expected) return;
     if (expected.abort.signal.aborted) {
-      if (get().sessionPhases[sid] !== 'stop_failed') {
+      if (!expected.transportLost && get().sessionPhases[sid] !== 'stop_failed') {
         const running = formatStopRunningTools(expected.stopProgress);
         expected.statusText = running ? `중지 중… · ${running}` : '중지 중…';
         set({ sessionPhases: { ...get().sessionPhases, [sid]: 'stopping' } });
@@ -1294,7 +1297,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (liveJobs.get(sid) !== expected) return;
       if (!stopped) {
         set({ sessionPhases: { ...get().sessionPhases, [sid]: 'stop_failed' } });
-        patchLiveChat(sid, expected.chat, formatStopPending(expected));
+        if (!expected.transportLost) patchLiveChat(sid, expected.chat, formatStopPending(expected));
         watchUntilStopped(sid, expected);
         return;
       }
@@ -1442,14 +1445,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
               });
             },
             onStatus: (t) => {
-              const text = String(t || '');
-              if (/Exit Gate OPEN/i.test(text)) {
-                const m = text.match(/Exit Gate OPEN\s*[·:-]\s*(.+)/i);
-                const gate = (m?.[1] || text).trim().slice(0, 120);
-                set({ openGateText: gate });
-              } else if (/Exit Gate.*해제|Critic PASS.*openGate/i.test(text)) {
-                set({ openGateText: '' });
-              }
               const displayStatus = formatProgressStep(t);
               if (!displayStatus) return;
               const activeTurn = job.chat.find((turn) => turn.id === job.assistantId);
@@ -1703,8 +1698,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           return;
         }
         // ADR-008: never demote tool-plane (code) → tool-less chat — that invents "no tools".
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(msg);
+        throw err;
       }
 
       if (job.abort.signal.aborted) {
@@ -1783,7 +1777,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
       const rawMessage = err instanceof Error ? err.message : String(err);
       const message = humanizeStreamError(rawMessage);
-      patchAssistant({ text: `[오류] ${message}`, streamPreview: undefined });
+      if (err instanceof ChatStreamDisconnectedError) {
+        job.transportLost = true;
+        job.statusText = message;
+        const partial = job.chat.find(turn => turn.id === job.assistantId)?.text;
+        patchAssistant({
+          text: partial?.trim() && partial !== '작업 중…' ? partial : `[오류] ${message}`,
+          streamPreview: undefined,
+        });
+      } else {
+        patchAssistant({ text: `[오류] ${message}`, streamPreview: undefined });
+      }
       // A network error is not proof of server termination either.
       job.abort.abort();
       if (get().activeSessionId === sid) {
@@ -1822,7 +1826,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     canvasEdges: [],
     busy: false,
     statusText: '',
-    openGateText: '',
     contextBudget: null,
     selectedModel: 'auto',
     activeExecutionPolicy: { reasoning: 'auto', autopilot: 'auto', approval: 'ask', workspace_behavior: 'agent' },
@@ -3863,7 +3866,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         void confirmChatRunStopped(sid, detached.runId, { timeoutMs: 0 });
         return;
       }
-      if (!phase || !job) return;
+      if (!phase || !job || job.transportLost) return;
       if (phase === 'stopping') return;
       if (phase === 'stop_failed') { void finishJob(sid, job); return; }
       job.statusText = '중지 중…';

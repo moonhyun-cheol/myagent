@@ -86,6 +86,9 @@ export function findFilesByNameHint(workspaceRoot: string, hint: string, max = 8
   return hits;
 }
 
+/** Total walk time all automatic query hints may spend filling a partial index (B15). */
+export const QUERY_HINT_WALK_BUDGET_MS = 500;
+
 /** Pre-run workspace search for the user message (no tool call required). */
 export function buildQuerySearchContext(
   workspaceRoot: string,
@@ -106,11 +109,18 @@ export function buildQuerySearchContext(
   ];
   let used = sections[0].length;
   const seenHit = new Set<string>();
+  // A partial token index may miss later files; fill from a walk, but all queries together
+  // share one small budget so run start stays bounded (B15).
+  const walkDeadline = Date.now() + QUERY_HINT_WALK_BUDGET_MS;
 
   for (const q of queries.slice(0, MAX_QUERIES + 2)) {
     let hits: SearchHit[] = [];
     try {
-      hits = searchWorkspaceFilesAdvanced(workspaceRoot, q, { maxHits: MAX_HITS_PER_QUERY });
+      const walkMs = walkDeadline - Date.now();
+      hits = searchWorkspaceFilesAdvanced(workspaceRoot, q, {
+        maxHits: MAX_HITS_PER_QUERY,
+        ...(walkMs > 0 ? { fillFromWalk: true, walkTimeLimitMs: walkMs } : {}),
+      });
     } catch {
       hits = [];
     }

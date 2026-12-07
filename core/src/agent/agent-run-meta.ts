@@ -57,7 +57,7 @@ export interface AgentRunMeta {
   activeTask?: SessionActiveTask | null;
   /** Model-authored TODO state subordinate to activeTask; evidence retention is advisory only. */
   todoLedger?: TodoLedger;
-  /** Exact tool bodies live under data/evidence-runs; session meta keeps references only. */
+  /** Exact result bodies live under data/evidence-runs; meta also keeps evidence metadata, including tool arguments. */
   evidenceRecords?: EvidenceRecord[];
   /** Last deterministic hand-off retained only for backward-compatible resume reads. */
   lastProgressCheckpoint?: AgentProgressCheckpoint;

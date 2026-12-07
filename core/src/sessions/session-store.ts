@@ -25,10 +25,14 @@ import {
   sanitizeWorkTimeline,
   type WorkTimelineItem,
 } from './work-timeline.js';
-import { redactActivity, type ToolActivity } from '../agent/tool-activity.js';
+import {
+  clipToolActivityOutput,
+  redactActivity,
+  redactActivityBounded,
+  type ToolActivity,
+} from '../agent/tool-activity.js';
 
 const MAX_IMPORTED_TOOL_ACTIVITY = 500;
-const MAX_IMPORTED_TOOL_OUTPUT_CHARS = 200_000;
 
 /** Portable import: keep finished work-log rows only; local cancel bindings never travel. */
 function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefined {
@@ -43,8 +47,8 @@ function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefine
       ? item.state
       : 'cancelled';
     const startedAt = num(item.startedAt) ?? 0;
-    const output = typeof item.output === 'string' ? redactActivity(item.output) : '';
-    const clipped = output.length > MAX_IMPORTED_TOOL_OUTPUT_CHARS;
+    // Same cap as live rows; keep the most recent output (B26).
+    const clipped = clipToolActivityOutput(typeof item.output === 'string' ? item.output : '', redactActivityBounded);
     const finishedAt = num(item.finishedAt);
     const lastOutputAt = num(item.lastOutputAt);
     out.push({
@@ -57,8 +61,8 @@ function sanitizeImportedToolActivity(value: unknown): ToolActivity[] | undefine
       updatedAt: num(item.updatedAt) ?? startedAt,
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       ...(lastOutputAt !== undefined ? { lastOutputAt } : {}),
-      output: clipped ? output.slice(0, MAX_IMPORTED_TOOL_OUTPUT_CHARS) : output,
-      truncated: clipped || item.truncated === true,
+      output: clipped.output,
+      truncated: clipped.truncated || item.truncated === true,
       ...(typeof item.exitCode === 'number' || item.exitCode === null ? { exitCode: item.exitCode as number | null } : {}),
       ...(state === 'failed' && (item.failureKind === 'command_failed' || item.failureKind === 'call_failed')
         ? { failureKind: item.failureKind }
@@ -285,6 +289,28 @@ export class SessionStore {
     const safe = sanitizeId(id);
     if (!safe) return null;
     const rec = this.database.load(safe);
+    if (!rec) return null;
+    if (rec.project_id === undefined) rec.project_id = null;
+    if (rec.workspace_project_id === undefined) rec.workspace_project_id = null;
+    rec.execution_policy = normalizeExecutionPolicy(rec.execution_policy);
+    return rec;
+  }
+
+  /** Existence check without reading the transcript (B21). Same id rules as `load`. */
+  exists(id: string): boolean {
+    const safe = sanitizeId(id);
+    if (!safe) return false;
+    return this.database.exists(safe);
+  }
+
+  /**
+   * Metadata (title, execution policy, pinned instructions, …) without message rows (B22).
+   * Read-only view: never pass it to `save`.
+   */
+  loadMeta(id: string): Omit<SessionRecord, 'messages'> | null {
+    const safe = sanitizeId(id);
+    if (!safe) return null;
+    const rec = this.database.loadMeta(safe);
     if (!rec) return null;
     if (rec.project_id === undefined) rec.project_id = null;
     if (rec.workspace_project_id === undefined) rec.workspace_project_id = null;
@@ -556,7 +582,8 @@ export class SessionStore {
     };
   }
 
-  append(id: string, message: SessionMessage): SessionRecord {
+  /** Appends one row; the transcript is not read (B22). Returns the updated metadata. */
+  append(id: string, message: SessionMessage): Omit<SessionRecord, 'messages'> {
     assertChatRunWritable(id);
     const run = currentChatRun();
     if (run) {
@@ -566,7 +593,7 @@ export class SessionStore {
         ...(message.role === 'assistant' ? { reply_to_run_id: run.runId, status: 'completed' as const } : {}),
       };
     }
-    const rec = this.ensure(id);
+    const rec: Omit<SessionRecord, 'messages'> = this.loadMeta(id) ?? this.ensure(id);
     let storedMessage = message;
     if (message.role === 'assistant') {
       const pendingThought = this.pendingAssistantThought.get(rec.id);
@@ -590,7 +617,6 @@ export class SessionStore {
           }
         : normalizedMessage;
     }
-    rec.messages.push(storedMessage);
     if (storedMessage.role === 'user' && rec.title === '새 대화') {
       rec.title = storedMessage.content.trim().slice(0, 48) || '새 대화';
     }
@@ -759,7 +785,7 @@ export class SessionStore {
   }
 
   getPinnedInstructions(id: string): string[] {
-    return normalizePinnedInstructions(this.load(id)?.pinned_instructions) ?? [];
+    return normalizePinnedInstructions(this.loadMeta(id)?.pinned_instructions) ?? [];
   }
 
   /** Standing instructions are not conversation activity: ordering/auto-archive stay unchanged. */
@@ -821,12 +847,14 @@ export class SessionStore {
     return true;
   }
 
-  setExecutionPolicy(id: string, policy: ExecutionPolicy): SessionRecord | null {
-    const rec = this.load(id);
+  /** Metadata-only write: the transcript is neither read nor rewritten (B22). */
+  setExecutionPolicy(id: string, policy: ExecutionPolicy): Omit<SessionRecord, 'messages'> | null {
+    const rec = this.loadMeta(id);
     if (!rec) return null;
+    assertChatRunWritable(rec.id);
     rec.execution_policy = normalizeExecutionPolicy(policy);
     rec.updated_at = new Date().toISOString();
-    this.save(rec);
+    if (!this.database.saveMeta(rec)) return null;
     return rec;
   }
 

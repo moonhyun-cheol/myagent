@@ -1,5 +1,8 @@
 import { fetchWithUsage } from './llm-usage-log.js';
+import { fetchWithDeadline } from './request-deadline.js';
+import { fetchWithProviderRetry, providerHttpErrorFor } from './retry-policy.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
+import { PROVIDER_ERROR_EXCERPT_MAX, providerErrorMessageExcerpt, redactProviderText } from './provider-error-diagnostics.js';
 import { readWithIdleTimeout, resolveStreamIdleTimeoutMs } from './stream-idle.js';
 import type { ProviderWireApi } from './types.js';
 import type { ResponsesContinuationState } from '../sessions/types.js';
@@ -215,9 +218,10 @@ export function extractAssistantContent(message: unknown): string {
 function extractApiError(data: unknown, status: number, text: string): string {
   if (data && typeof data === 'object') {
     const doc = data as Record<string, unknown>;
-    if (doc.detail != null) return String(doc.detail);
-    const err = doc.error as { message?: string } | undefined;
-    if (err?.message) return err.message;
+    // B49: same redacted ≤300-char excerpt as the Responses and Messages paths.
+    if (doc.detail != null) return redactProviderText(String(doc.detail)).slice(0, PROVIDER_ERROR_EXCERPT_MAX);
+    const excerpt = providerErrorMessageExcerpt(doc);
+    if (excerpt) return excerpt;
   }
   return formatHttpBodyError(status, text);
 }
@@ -237,11 +241,12 @@ export function formatHttpBodyError(status: number, text: string): string {
   if (isHtmlErrorBody(text)) {
     return `UPSTREAM_HTML_ERROR (${status})`;
   }
-  return `HTTP ${status}: ${text.slice(0, 200)}`;
+  return `HTTP ${status}: ${redactProviderText(text.slice(0, 200))}`;
 }
 
-function throwIfInvalidJsonBody(status: number, text: string): never {
-  throw new Error(formatHttpBodyError(status, text));
+function throwIfInvalidJsonBody(res: Response, text: string): never {
+  const message = formatHttpBodyError(res.status, text);
+  throw res.ok ? new Error(message) : providerHttpErrorFor(res, message);
 }
 
 export function isOwuiPassthroughDisabled(message: string): boolean {
@@ -336,41 +341,22 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 }
 
+/**
+ * One model HTTP request. B48/B51: retryable statuses follow the shared retry-policy
+ * table (same count and waits as Responses/Messages). B44: thrown errors (timeouts,
+ * connection drops) are not retried here; the agent step / run layers own them.
+ */
 async function fetchWithRetry(
   url: string,
   init: RequestInit,
-  opts: { maxAttempts?: number; baseDelayMs?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { timeoutMs?: number; signal?: AbortSignal; onRetryStatus?: (text: string) => void } = {},
 ): Promise<Response> {
-  const max = opts.maxAttempts ?? 3;
-  const base = opts.baseDelayMs ?? 500;
-  let lastErr: unknown;
-  for (let i = 0; i < max; i++) {
-    throwIfAborted(opts.signal);
-    try {
-      const signals: AbortSignal[] = [];
-      if (opts.signal) signals.push(opts.signal);
-      if (opts.timeoutMs) signals.push(AbortSignal.timeout(opts.timeoutMs));
-      const signal =
-        signals.length === 0
-          ? undefined
-          : signals.length === 1
-            ? signals[0]
-            : AbortSignal.any(signals);
-      const res = await fetchWithUsage(url, { ...init, signal }, i + 1);
-      if (
-        (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) &&
-        i < max - 1
-      ) {
-        await sleep(base * 2 ** i);
-        continue;
-      }
-      return res;
-    } catch (e) {
-      lastErr = e;
-      if (i < max - 1) await sleep(base * 2 ** i);
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+  throwIfAborted(opts.signal);
+  return fetchWithProviderRetry((attempt) => opts.timeoutMs
+    // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+    ? fetchWithDeadline(init, { signal: opts.signal, timeoutMs: opts.timeoutMs }, (req) => fetchWithUsage(url, req, attempt))
+    : fetchWithUsage(url, opts.signal ? { ...init, signal: opts.signal } : init, attempt),
+  { signal: opts.signal, onRetryStatus: opts.onRetryStatus });
 }
 
 function candidateChatBases(baseUrl: string): string[] {
@@ -424,7 +410,7 @@ async function chatCompletionAt(
       },
       body: JSON.stringify(body),
     },
-    { timeoutMs: opts?.timeoutMs ?? 120_000, signal: opts?.signal },
+    { timeoutMs: opts?.timeoutMs ?? 120_000, signal: opts?.signal, onRetryStatus: opts?.onRetryStatus },
   );
 
   const text = await res.text();
@@ -441,10 +427,10 @@ async function chatCompletionAt(
     logLlmWireResponse(reqId, {
       ok: false,
       status: res.status,
-      error: `invalid JSON: ${text.slice(0, 240)}`,
+      error: `invalid JSON: ${redactProviderText(text.slice(0, 240))}`,
       durationMs: Date.now() - t0,
     });
-    throwIfInvalidJsonBody(res.status, text);
+    throwIfInvalidJsonBody(res, text);
   }
 
   if (!res.ok) {
@@ -455,7 +441,7 @@ async function chatCompletionAt(
       error: err,
       durationMs: Date.now() - t0,
     });
-    throw new Error(err);
+    throw providerHttpErrorFor(res, err);
   }
 
   const content = extractAssistantContent(data.choices?.[0]?.message);
@@ -569,7 +555,7 @@ async function chatCompletionStreamAt(
       },
       body: JSON.stringify(buildChatCompletionBody({ model, messages, stream: true }, opts)),
     },
-    { timeoutMs: opts?.timeoutMs ?? 300_000, signal: opts?.signal },
+    { timeoutMs: opts?.timeoutMs ?? 300_000, signal: opts?.signal, onRetryStatus: opts?.onRetryStatus },
   );
 
   if (!res.ok) {
@@ -582,10 +568,10 @@ async function chatCompletionStreamAt(
         ok: false,
         status: res.status,
         stream: true,
-        error: text.slice(0, 240),
+        error: redactProviderText(text.slice(0, 240)),
         durationMs: Date.now() - t0,
       });
-      throw new Error(`HTTP ${res.status}: ${text.slice(0, 240)}`);
+      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${redactProviderText(text.slice(0, 240))}`);
     }
     const err = extractApiError(data, res.status, text);
     logLlmWireResponse(reqId, {
@@ -595,7 +581,7 @@ async function chatCompletionStreamAt(
       error: err,
       durationMs: Date.now() - t0,
     });
-    throw new Error(err);
+    throw providerHttpErrorFor(res, err);
   }
 
   if (!res.body) {
@@ -900,7 +886,7 @@ async function fetchModelsDetailedFromUrl(url: string, apiKey: string): Promise<
         : data && typeof data === 'object' && 'error' in data
           ? String((data as { error?: { message?: string } }).error?.message ?? '')
           : `HTTP ${res.status}: ${text.slice(0, 200)}`;
-    throw new Error(err);
+    throw providerHttpErrorFor(res, err);
   }
   return parseRemoteModels(data);
 }
@@ -1090,8 +1076,7 @@ async function chatCompletionWithToolsAt(
         ),
       ),
     },
-    // Keep retries light — multi-minute 4×180s backoff made "large fetch" feel stuck.
-    { maxAttempts: 2, baseDelayMs: 800, timeoutMs: opts?.timeoutMs ?? 180_000, signal: opts?.signal },
+    { timeoutMs: opts?.timeoutMs ?? 180_000, signal: opts?.signal, onRetryStatus: opts?.onRetryStatus },
   );
 
   const text = await res.text();
@@ -1107,10 +1092,10 @@ async function chatCompletionWithToolsAt(
     logLlmWireResponse(reqId, {
       ok: false,
       status: res.status,
-      error: `invalid JSON: ${text.slice(0, 240)}`,
+      error: `invalid JSON: ${redactProviderText(text.slice(0, 240))}`,
       durationMs: Date.now() - t0,
     });
-    throwIfInvalidJsonBody(res.status, text);
+    throwIfInvalidJsonBody(res, text);
   }
   if (!res.ok) {
     const err = extractApiError(data, res.status, text);
@@ -1120,7 +1105,7 @@ async function chatCompletionWithToolsAt(
       error: err,
       durationMs: Date.now() - t0,
     });
-    throw new Error(err);
+    throw providerHttpErrorFor(res, err);
   }
 
   const choice = data.choices?.[0];
@@ -1288,7 +1273,7 @@ async function chatCompletionWithToolsStreamAt(
         ),
       ),
     },
-    { timeoutMs: opts?.timeoutMs ?? 180_000, signal: opts?.signal },
+    { timeoutMs: opts?.timeoutMs ?? 180_000, signal: opts?.signal, onRetryStatus: opts?.onRetryStatus },
   );
 
   if (!res.ok) {
@@ -1301,10 +1286,10 @@ async function chatCompletionWithToolsStreamAt(
         ok: false,
         status: res.status,
         stream: true,
-        error: text.slice(0, 240),
+        error: redactProviderText(text.slice(0, 240)),
         durationMs: Date.now() - t0,
       });
-      throw new Error(`HTTP ${res.status}: ${text.slice(0, 240)}`);
+      throw providerHttpErrorFor(res, `HTTP ${res.status}: ${redactProviderText(text.slice(0, 240))}`);
     }
     const err = extractApiError(data, res.status, text);
     logLlmWireResponse(reqId, {
@@ -1314,7 +1299,7 @@ async function chatCompletionWithToolsStreamAt(
       error: err,
       durationMs: Date.now() - t0,
     });
-    throw new Error(err);
+    throw providerHttpErrorFor(res, err);
   }
   if (!res.body) {
     logLlmWireResponse(reqId, {

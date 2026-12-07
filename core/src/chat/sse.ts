@@ -67,9 +67,13 @@ export function sseEvent(res: ServerResponse, payload: unknown): void {
   if (run && payload && typeof payload === 'object') {
     const event = payload as { type?: string; text?: string };
     if (typeof event.text === 'string') {
-      if (event.type === 'token') run.partial = (run.partial + event.text).slice(-200_000);
-      if (event.type === 'content_replace') run.partial = event.text.slice(-200_000);
-      if (event.type === 'token' || event.type === 'content_replace') run.checkpoint?.();
+      if (event.type === 'token' || event.type === 'content_replace') {
+        const hadBody = Boolean(run.partial.trim());
+        run.partial = (event.type === 'token' ? run.partial + event.text : event.text).slice(-200_000);
+        // A recent thought/tool checkpoint can still have an empty body. Persist the
+        // first visible text before emitting it, then use the existing checkpoint cadence.
+        run.checkpoint?.((!hadBody && Boolean(run.partial.trim())) || event.type === 'content_replace');
+      }
     }
     payload = { ...payload, runId: run.runId };
   }

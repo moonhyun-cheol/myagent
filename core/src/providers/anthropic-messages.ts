@@ -1,5 +1,8 @@
 import { fetchWithUsage } from './llm-usage-log.js';
+import { fetchWithDeadline } from './request-deadline.js';
+import { fetchWithProviderRetry, providerHttpErrorFor } from './retry-policy.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
+import { providerErrorMessageExcerpt, redactProviderText } from './provider-error-diagnostics.js';
 import type {
   AgentToolCallPayload,
   ChatCompletionOptions,
@@ -164,27 +167,33 @@ async function postMessages(
   body: Record<string, unknown>,
   opts?: ChatCompletionOptions,
 ): Promise<Response> {
-  const signals: AbortSignal[] = [];
-  if (opts?.signal) signals.push(opts.signal);
-  signals.push(AbortSignal.timeout(opts?.timeoutMs ?? 300_000));
-  return fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify(body),
-    signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals),
-  });
+  const serialized = JSON.stringify(body);
+  // B48/B51: retryable statuses follow the shared retry-policy table.
+  return fetchWithProviderRetry((attempt) =>
+    // B45/B37: deadline timer + product fetch waits instead of AbortSignal.any.
+    fetchWithDeadline({
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: serialized,
+    }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 },
+    (init) => fetchWithUsage(`${baseUrl.replace(/\/$/, '')}/messages`, init, attempt)),
+  { signal: opts?.signal, onRetryStatus: opts?.onRetryStatus });
 }
 
 async function readDocument(response: Response): Promise<AnthropicDocument> {
   const text = await response.text();
   let doc: AnthropicDocument;
   try { doc = JSON.parse(text) as AnthropicDocument; }
-  catch { throw new Error(`MESSAGES_INVALID_JSON: ${text.slice(0, 160)}`); }
-  if (!response.ok) throw new Error(`MESSAGES_HTTP_${response.status}: ${doc.error?.message || text.slice(0, 160)}`);
+  catch {
+    const message = `MESSAGES_INVALID_JSON: ${redactProviderText(text.slice(0, 160))}`;
+    throw response.ok ? new Error(message) : providerHttpErrorFor(response, message);
+  }
+  // B49: redacted ≤300-char provider description, same as the other wire paths.
+  if (!response.ok) throw providerHttpErrorFor(response, `MESSAGES_HTTP_${response.status}: ${providerErrorMessageExcerpt(doc) || redactProviderText(text.slice(0, 160))}`);
   return doc;
 }
 
@@ -297,7 +306,7 @@ async function messagesStream(
       if (nextUsage) usage = mergeUsage(usage, nextUsage);
     } else if (event.type === 'error') {
       const error = event.error as { message?: string } | undefined;
-      throw new Error(`MESSAGES_STREAM_FAILED: ${error?.message || 'unknown'}`);
+      throw new Error(`MESSAGES_STREAM_FAILED: ${providerErrorMessageExcerpt({ error }) || 'unknown'}`);
     }
   };
   while (true) {

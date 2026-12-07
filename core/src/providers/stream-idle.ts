@@ -1,10 +1,9 @@
 /**
  * Stream stall detection for model responses.
  *
- * The per-request timeout (10 min for agent steps) covers the whole response, so a stream
- * that stops sending bytes mid-way would otherwise hold a step until that limit. Reads that
- * see no bytes for the idle window are cancelled with a STREAM_IDLE_TIMEOUT error, which the
- * agent step loop treats as a retryable infra timeout.
+ * This is a per-read limit, separate from the provider request deadline. That deadline is
+ * per attempt, not a cap on the whole turn or on retries. An idle read is cancelled with
+ * STREAM_IDLE_TIMEOUT and is treated as a retryable infrastructure timeout by the agent.
  *
  * Any bytes reset the window, including SSE keep-alive comments (OpenRouter sends
  * `: OPENROUTER PROCESSING` while a model is thinking). Before the first output delta the

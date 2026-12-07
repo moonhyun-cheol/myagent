@@ -31,6 +31,7 @@ import { UNTRUSTED_CONTENT_SYSTEM_RULE } from './untrusted-content.js';
 import { formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
 import { loadTurnContextRecords, turnContextKey } from './agent-turn-context-store.js';
 import type { SessionMessage } from '../sessions/types.js';
+import { isRetryableHttpStatus, providerErrorStatus, providerRetriesExhausted } from '../providers/retry-policy.js';
 
 const CODE_SNIPPET_MAX = 1200;
 
@@ -312,7 +313,15 @@ export function messagesHadToolRole(messages: ChatMessage[]): boolean {
   return messages.some((m) => m.role === 'tool');
 }
 
+/**
+ * Retry-worthy model failure for the step / run layers (B48). The HTTP status carried on
+ * the error decides via the retry-policy table; failures whose in-call retry budget is
+ * already spent are not retried again. Message wording is only a fallback without status.
+ */
 export function isOwuiOrGatewayError(err: unknown): boolean {
+  if (providerRetriesExhausted(err)) return false;
+  const status = providerErrorStatus(err);
+  if (status !== undefined) return isRetryableHttpStatus(status);
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
   return (

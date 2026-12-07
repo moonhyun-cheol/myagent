@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
 
 const root = process.cwd();
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -24,9 +25,11 @@ assert.ok(install.indexOf('Invoke-InstallPreflight') < install.indexOf('Recover-
 assert.ok(install.includes("'tools\\lab'"));
 const publish = read('tools/publish.mjs');
 const filterSource = publish.slice(publish.indexOf('const skipDirs ='), publish.indexOf('function copyTree('));
-const shouldCopy = vm.runInNewContext(`${filterSource}\nshouldCopy`);
+const shouldCopy = vm.runInNewContext(`${filterSource}\nshouldCopy`, { isInstallZipDevelopmentPath });
+const developmentResidue = ['.myagent-debug/trace.txt', '.rulebook-link.yml', '.build/index.json',
+  'ui/workspace/tsconfig.tsbuildinfo', 'shell/CqrPa.Updater/bin/Debug/old.dll', 'shell/CqrPa.Updater/obj/build.json'];
 for (const rel of ['tools/lab', 'tools/lab/a/bin/Debug/file.dll', 'tools\\lab\\file.txt',
-  'Log History/diagnostics/data/logs/report.json', 'deploy-publish.log', 'private.jsonl']) {
+  'Log History/diagnostics/data/logs/report.json', 'deploy-publish.log', 'private.jsonl', ...developmentResidue]) {
   assert.equal(shouldCopy(rel), false, `developer experiment leaked: ${rel}`);
 }
 for (const rel of ['tools/install/install-preflight.ps1', 'tools/playwright-runtime.ps1', 'core/dist/main.js']) {
@@ -205,7 +208,18 @@ foreach ($case in @(
     assert.match(leaked.stderr, /final ZIP contains developer-only files/);
     rmSync(path.join(app, rel.split('/')[0]), { recursive: true, force: true });
   }
-  console.log('installer-package-guards: PASS (clean accepted; lab, diagnostic history and logs rejected in stage and ZIP)');
+  for (const rel of developmentResidue) {
+    put(rel);
+    pack();
+    const leaked = verify();
+    assert.equal(leaked.status, 1, leaked.stderr || leaked.stdout);
+    assert.match(leaked.stderr, /developer-only path must not ship/);
+    const parts = rel.split('/');
+    const blocked = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find(isInstallZipDevelopmentPath);
+    assert.ok(leaked.stderr.includes(`final ZIP contains developer-only files: app/${blocked}`), leaked.stderr);
+    rmSync(path.join(app, blocked), { recursive: true, force: true });
+  }
+  console.log('installer-package-guards: PASS (clean accepted; developer-only paths rejected in stage and ZIP)');
 } finally {
   rmSync(fixture, { recursive: true, force: true });
 }

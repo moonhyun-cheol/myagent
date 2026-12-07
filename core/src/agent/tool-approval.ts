@@ -68,6 +68,8 @@ export type ToolApprovalOutcome =
      * snapshot does not block execution.
      */
     snapshot?: 'best_effort';
+    /** Why a user approval did not happen (B42): no answer before the card expired vs. rejected. */
+    denyReason?: 'user_rejected' | 'timeout';
   };
 
 export function normalizeToolApprovalOutcome(
@@ -304,9 +306,16 @@ export function canDelegateToolApproval(
 }
 
 type Pending = {
-  resolve: (approved: boolean) => void;
+  resolve: (approved: boolean, reason?: ToolApprovalWaitReason) => void;
   timer: ReturnType<typeof setTimeout>;
 };
+
+/** How an approval wait ended. `timeout` = the card expired without an answer. */
+export type ToolApprovalWaitReason = 'approved' | 'rejected' | 'timeout' | 'aborted';
+export interface ToolApprovalWaitResult {
+  approved: boolean;
+  reason: ToolApprovalWaitReason;
+}
 
 const pending = new Map<string, Pending>();
 /** Server-side approval wait; sent to the UI as timeout_ms so the dialog closes in step. */
@@ -329,25 +338,37 @@ export function waitForToolApproval(
   id: string,
   opts?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<boolean> {
+  return waitForToolApprovalOutcome(id, opts).then((result) => result.approved);
+}
+
+/** Same wait, but keeps why it ended so a timeout is not reported as a rejection (B42). */
+export function waitForToolApprovalOutcome(
+  id: string,
+  opts?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<ToolApprovalWaitResult> {
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const signal = opts?.signal ?? currentChatRun()?.controller.signal;
   return new Promise((resolve) => {
-    const onAbort = () => finish(false);
-    const finish = (approved: boolean) => {
+    const onAbort = () => finish(false, 'aborted');
+    const finish = (approved: boolean, reason?: ToolApprovalWaitReason) => {
       const row = pending.get(id);
       if (!row) return;
       signal?.removeEventListener('abort', onAbort);
       clearTimeout(row.timer);
       pending.delete(id);
-      resolve(approved && !signal?.aborted);
+      if (signal?.aborted) {
+        resolve({ approved: false, reason: 'aborted' });
+        return;
+      }
+      resolve({ approved, reason: reason ?? (approved ? 'approved' : 'rejected') });
     };
 
-    const timer = setTimeout(() => finish(false), timeoutMs);
+    const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
     pending.set(id, { resolve: finish, timer });
 
     if (signal) {
       if (signal.aborted) {
-        finish(false);
+        finish(false, 'aborted');
         return;
       }
       signal.addEventListener(

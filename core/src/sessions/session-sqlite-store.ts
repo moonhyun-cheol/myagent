@@ -334,9 +334,21 @@ export class SessionSqliteStore {
     }));
   }
 
-  append(rec: SessionRecord, message: SessionMessage): void {
+  /**
+   * Rewrite only the sessions row (metadata). Message rows, drafts and continuation state are
+   * untouched, so a policy/title change never reads or rewrites the transcript (B22).
+   */
+  saveMeta(rec: Omit<SessionRecord, 'messages'>): boolean {
+    return this.withDb((db) => this.transaction(db, () => {
+      const { messages: _m, responses_state: _chat, responses_states: _lanes, ...metadata } = rec as SessionRecord;
+      const updated = db.prepare('UPDATE sessions SET body = ? WHERE id = ?').run(JSON.stringify(metadata), rec.id);
+      return Number(updated.changes) > 0;
+    }));
+  }
+
+  append(rec: Omit<SessionRecord, 'messages'>, message: SessionMessage): void {
     this.withDb((db) => this.transaction(db, () => {
-      const { messages: _messages, ...metadata } = rec;
+      const { messages: _messages, ...metadata } = rec as SessionRecord;
       const updated = db.prepare('UPDATE sessions SET body = ? WHERE id = ?').run(JSON.stringify(metadata), rec.id);
       if (!Number(updated.changes)) throw new Error('SESSION_NOT_FOUND');
       db.prepare(`INSERT INTO messages(session_id, seq, body)
@@ -388,6 +400,7 @@ export class SessionSqliteStore {
       if (messages.some((m) => m.role === 'user' && m.run_id === draft.run_id)
         && !messages.some((m) => m.role === 'assistant' && m.run_id === draft.run_id)) {
         const partial = JSON.parse(draft.body) as SessionMessage;
+        const hasSavedBody = Boolean(partial.content.trim());
         const recovered: SessionMessage = { ...partial, role: 'assistant', status: 'stopped', model_exclude: true,
           content: partial.content.trim() || '(응답 중단 — 저장된 본문 없음)',
           ...(partial.tool_activity ? { tool_activity: partial.tool_activity.map((activity) => activity.state === 'running'
@@ -395,7 +408,9 @@ export class SessionSqliteStore {
                 output: `${activity.output}\n[실행 기록 중단: 실제 작업 결과는 별도 확인이 필요합니다.]`.slice(-12_000) }
             : activity) } : {}),
           application_notice: { kind: 'failure', title: '중단된 응답 복구',
-            message: '응답이 완료되지 않아 마지막 저장 내용을 복구했습니다. 도구 작업은 자동 재실행하지 않습니다.' } };
+            message: hasSavedBody
+              ? '응답이 완료되지 않아 마지막으로 저장한 본문을 복구했습니다. 도구 작업은 자동 재실행하지 않습니다.'
+              : '저장된 내용 없음: 복구할 응답 본문이 없습니다. 도구 작업은 자동 재실행하지 않습니다.' } };
         const rec = { ...JSON.parse(row.body), messages: [...messages, recovered] } as SessionRecord;
         rec.updated_at = new Date().toISOString();
         this.saveRecord(db, rec);
@@ -469,6 +484,23 @@ export class SessionSqliteStore {
         const messages = db.prepare('SELECT body FROM messages WHERE session_id = ? ORDER BY seq').all(id) as unknown as Row[];
         return { ...JSON.parse(row.body), messages: messages.map((m) => JSON.parse(m.body)) } as SessionRecord;
       } finally { db.exec('COMMIT'); }
+    });
+  }
+
+  /** True when the session row exists; no message rows are read (B21). */
+  exists(id: string): boolean {
+    return this.withDbReadOnly((db) => Boolean(db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(id)));
+  }
+
+  /** Session metadata only (the sessions row), without reading message rows (B22). */
+  loadMeta(id: string): Omit<SessionRecord, 'messages'> | null {
+    return this.withDbReadOnly((db) => {
+      const row = db.prepare('SELECT body FROM sessions WHERE id = ?').get(id) as { body: string } | undefined;
+      if (!row) return null;
+      const meta = JSON.parse(row.body) as SessionRecord;
+      // Older rows may still carry an inline transcript; metadata callers never see it.
+      delete (meta as Partial<SessionRecord>).messages;
+      return meta;
     });
   }
 

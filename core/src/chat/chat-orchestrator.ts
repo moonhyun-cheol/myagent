@@ -43,7 +43,7 @@ import {
 import { isOrgSkillMode } from '../skills/organization-skill-store.js';
 import { isUserSkillMode } from '../skills/user-skill-store.js';
 import { formatChatErrorMessage, isUpstreamConnectionDrop } from '../debug-session-log.js';
-import { createToolApprovalId, TOOL_APPROVAL_TIMEOUT_MS, waitForToolApproval } from '../agent/tool-approval.js';
+import { createToolApprovalId, TOOL_APPROVAL_TIMEOUT_MS, waitForToolApprovalOutcome } from '../agent/tool-approval.js';
 import {
   STEP_BUDGET_EXTENSION,
   STEP_BUDGET_MAX_AUTO_GRANTS,
@@ -62,6 +62,7 @@ import {
   toMessageUsage,
 } from '../agent/agent-usage-carry.js';
 import { reviewToolApproval } from '../agent/approval-auto-review.js';
+import { appendAgentAuditEvent } from '../agent/agent-audit-ledger.js';
 import { queueAutoErrorReport } from '../support/error-report-service.js';
 import { resolveRequestedModelForSession } from './session-context.js';
 import {
@@ -129,6 +130,7 @@ import {
   isInfraLlmFailure,
   isNoWorkspaceBoundError,
   shouldAutoResumeAfterInfra,
+  shouldRetryInfraRun,
   toolPlaneAutoResumeLimit,
   toolPlaneInfraRetryLimit,
 } from '../agent/agent-failure-plane.js';
@@ -502,7 +504,7 @@ export class ChatOrchestrator {
     }
     const requestedExecutionPolicy = normalizeExecutionPolicy(
       req.execution_policy,
-      this.sessionStore.load(sessionId)?.execution_policy,
+      this.sessionStore.loadMeta(sessionId)?.execution_policy,
     );
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
@@ -859,7 +861,7 @@ export class ChatOrchestrator {
     }
     const requestedExecutionPolicy = normalizeExecutionPolicy(
       req.execution_policy,
-      this.sessionStore.load(sessionId)?.execution_policy,
+      this.sessionStore.loadMeta(sessionId)?.execution_policy,
     );
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
@@ -1179,7 +1181,7 @@ export class ChatOrchestrator {
                   sseEvent(res, { type: 'status', text: `모델 판단 보류 · 사용자 승인 필요 — ${review.reason}` });
                 }
                 const approvalTimeoutMs = approvalReq.timeoutMs ?? TOOL_APPROVAL_TIMEOUT_MS;
-                const wait = waitForToolApproval(approvalReq.id, { signal, timeoutMs: approvalTimeoutMs });
+                const wait = waitForToolApprovalOutcome(approvalReq.id, { signal, timeoutMs: approvalTimeoutMs });
                 sseEvent(res, {
                   type: 'tool_approval',
                   id: approvalReq.id,
@@ -1192,9 +1194,12 @@ export class ChatOrchestrator {
                   targets: approvalReq.targets,
                   expires: approvalReq.expires,
                   timeout_ms: approvalTimeoutMs,
-                  session_title: this.sessionStore.load(sessionId)?.title ?? '',
+                  session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
-                return wait;
+                const waited = await wait;
+                if (waited.approved) return true;
+                // B42: an expired card is recorded as a timeout, not as a rejection.
+                return { approved: false, by: 'user', denyReason: waited.reason === 'timeout' ? 'timeout' : 'user_rejected' };
               },
               // A안: reviewer says continue/redirect → 「나 대신 승인」/Autopilot grant +50
               // automatically (max 2 per run); otherwise, or after that, the user is asked.
@@ -1231,7 +1236,7 @@ export class ChatOrchestrator {
                   return { extend: STEP_BUDGET_EXTENSION, auto: true, note: formatStepBudgetExtensionNote(review, STEP_BUDGET_EXTENSION, 'auto') };
                 }
                 const id = createToolApprovalId();
-                const wait = waitForToolApproval(id, { signal });
+                const wait = waitForToolApprovalOutcome(id, { signal });
                 const why = review.reviewer === 'unavailable' ? '검토 모델을 쓸 수 없어 직접 확인이 필요합니다' : `검토 모델 판단: ${verdictLabel} — ${review.reason}`;
                 sseEvent(res, {
                   type: 'tool_approval',
@@ -1254,13 +1259,34 @@ export class ChatOrchestrator {
                   access: 'operation',
                   expires: 'once',
                   timeout_ms: TOOL_APPROVAL_TIMEOUT_MS,
-                  session_title: this.sessionStore.load(sessionId)?.title ?? '',
+                  session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
-                const approved = await wait;
-                if (!approved) {
-                  return { extend: 0, stopReason: byTime
-                    ? `작업 ${elapsedLabel} 경과 후 계속 진행을 승인하지 않아 멈췄습니다.`
-                    : '추가 실행 예산을 승인하지 않아 멈췄습니다.' };
+                const waited = await wait;
+                if (waited.reason === 'approved' || waited.reason === 'rejected') {
+                  try {
+                    appendAgentAuditEvent(this.cqrRoot, {
+                      type: 'budget_approval',
+                      sessionId,
+                      tool: 'step_budget',
+                      ok: waited.approved,
+                      steps: facts.stepsUsed,
+                      detail: `trigger=${byTime ? 'time' : 'steps'} outcome=${waited.reason} approval_id=${id}`,
+                    });
+                  } catch {
+                    // A ledger error must not change the user's decision.
+                  }
+                }
+                if (!waited.approved) {
+                  // B42: say whether the card was rejected or expired without an answer.
+                  const cardMinutes = Math.round(TOOL_APPROVAL_TIMEOUT_MS / 60_000);
+                  const what = byTime ? `작업 ${elapsedLabel} 경과 후 계속 진행` : '추가 실행 예산';
+                  const stopReason = waited.reason === 'timeout'
+                    ? `${what} 확인 카드에 ${cardMinutes}분 동안 응답이 없어 멈췄습니다.`
+                    : waited.reason === 'aborted'
+                      ? `${what} 확인 중에 실행이 중지되었습니다.`
+                      : `${what}을 거절해 멈췄습니다.`;
+                  sseEvent(res, { type: 'status', text: stopReason });
+                  return { extend: 0, stopReason };
                 }
                 const granted = review.reviewer === 'unavailable' || review.verdict === 'stop_ask_user'
                   ? { ...review, verdict: 'continue' as const, reason: '사용자가 직접 승인했습니다.' }
@@ -1301,7 +1327,7 @@ export class ChatOrchestrator {
               lastErr = e;
               addAgentUsage(carriedUsage, agentUsageFromError(e));
               if (isAbortError(e) || signal?.aborted) break;
-              if (attempt < maxAttempts && isInfraLlmFailure(e)) continue;
+              if (attempt < maxAttempts && shouldRetryInfraRun(e)) continue;
               break;
             }
           }
@@ -1753,13 +1779,13 @@ export class ChatOrchestrator {
       const raw = e instanceof Error ? e.message : String(e);
       if (streamedPartial.trim() && isUpstreamConnectionDrop(raw)) {
         this.savePartialAssistant(sessionId, streamedPartial, routing.mode, failModel || 'stopped');
-        const msg = withFailureModelLine(formatChatErrorMessage(e), failModel);
+        const msg = withFailureModelLine(formatChatErrorMessage(e, { sawOutput: true }), failModel);
         sseEvent(res, { type: 'error', message: msg });
         sseEvent(res, { type: 'done', model: resolved.display, mode: routing.mode });
         sseDone(res);
         return;
       }
-      const baseMsg = formatChatErrorMessage(e);
+      const baseMsg = formatChatErrorMessage(e, { sawOutput: Boolean(streamedPartial.trim()) });
       this.autoReportError({
         subject: `MY Agent 오류 [${routing.mode}]`,
         summary: baseMsg,

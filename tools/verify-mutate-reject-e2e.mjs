@@ -178,7 +178,11 @@ async function startApi(mods, staged) {
   const ctx = {
     // Every request resolves its folder through the conversation (sessionFromReq
     // falls back to 'default'), so the binding is stubbed; the route code is real.
-    sessionStore: { load: () => ({ allowed_paths: [staged.workspace] }) },
+    // loadMeta: run-start scope reads use the metadata-only lookup (B22).
+    sessionStore: {
+      load: () => ({ allowed_paths: [staged.workspace] }),
+      loadMeta: () => ({ allowed_paths: [staged.workspace] }),
+    },
     projectStore: {},
     cqrRoot: staged.cqrRoot,
     paths: {},

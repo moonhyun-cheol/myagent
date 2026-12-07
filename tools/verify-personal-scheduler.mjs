@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   PersonalSchedulerService,
-  classifySchedulerContentOutcome,
+
   computeNextRun,
   isoWeekKey,
 } from '../core/dist/scheduler/personal-scheduler-service.js';
@@ -23,7 +23,11 @@ const service = PersonalSchedulerService.forRoot(root);
 const executed = [];
 const runtime = new PersonalSchedulerRuntime(service, async (task, run) => {
   executed.push({ taskId: task.id, runId: run.id });
+  if (task.name === 'Outcome stopped') return { status: 'cancelled', content: 'Everything completed successfully.' };
+  if (task.name === 'Outcome failed') throw new Error('No result returned');
+  if (task.name === 'Outcome succeeded') return { status: 'succeeded', content: '오류와 차단 사례: permission denied, not found' };
   return {
+    status: 'succeeded',
     content: `result:${task.name}`,
     attachments: [{ name: 'report.md', path: path.join(root, 'report.md') }],
   };
@@ -46,10 +50,7 @@ try {
   assert.equal(schedulerDefaults.executionPolicy.reasoning, 'auto');
   saveUserOverrides(schedulerConfigPath, { scheduler_default_model: 'provider:openai@gpt-test' }, root);
   assert.equal(resolveSchedulerExecutionConfig(loadUserOverrides(schedulerConfigPath)).model, 'provider:openai@gpt-test');
-  assert.equal(classifySchedulerContentOutcome('Everything completed successfully.'), 'success');
-  assert.equal(classifySchedulerContentOutcome('실행은 끝났지만 파일 생성에 실패했습니다.'), 'failed');
-  assert.equal(classifySchedulerContentOutcome('로그인이 필요해 작업이 차단되었습니다.'), 'blocked');
-  assert.equal(classifySchedulerContentOutcome('일부 항목은 누락되어 확인이 필요합니다.'), 'warning');
+
 
   const firstIsoWeekday = computeNextRun([{
     type: 'time',
@@ -136,11 +137,19 @@ try {
   assert.equal(readFileSync(generatedResultPath, 'utf8'), 'result:Weekly research');
   assert.equal(service.listRuns().find((run) => run.id === manualRun.id)?.outcome, 'success');
   assert.equal(service.listFeed()[0].outcome, 'success');
-  const contentFailureRun = service.createRun(manual.id, 'manual');
-  service.completeRun(contentFailureRun.id, manual, '자료 접근 권한이 없어 작업이 차단되었습니다.');
-  assert.equal(service.listRuns().find((run) => run.id === contentFailureRun.id)?.status, 'failed');
-  assert.equal(service.listRuns().find((run) => run.id === contentFailureRun.id)?.outcome, 'blocked');
-  assert.equal(service.listFeed()[0].outcome, 'blocked');
+  for (const [name, status, outcome] of [
+    ['Outcome succeeded', 'succeeded', 'success'],
+    ['Outcome stopped', 'cancelled', 'warning'],
+    ['Outcome failed', 'failed', 'failed'],
+  ]) {
+    const task = service.saveTask({ name, instruction: 'Outcome test', triggers: [{ type: 'manual', config: {} }] });
+    const run = runtime.runNow(task.id);
+    await waitFor(() => service.listRuns().some((row) => row.id === run.id && row.status === status));
+    assert.equal(service.listRuns().find((row) => row.id === run.id)?.outcome, outcome);
+    const feed = service.listFeed().find((row) => row.run_id === run.id);
+    assert.equal(feed?.kind, status === 'failed' ? 'error' : 'result');
+    if (status !== 'failed') assert.equal(feed.outcome, outcome);
+  }
 
   // 대기 중(queued) 실행은 취소되고, 큐 차례가 와도 executor를 시작하지 않는다.
   const cancelTarget = service.createRun(manual.id, 'manual');
@@ -281,7 +290,7 @@ try {
     crashed.markRunning(runningRun.id);
     const queuedRun = crashed.createRun(crashTask.id, 'manual');
     const reborn = PersonalSchedulerService.forRoot(recoveryRoot);
-    const rebornRuntime = new PersonalSchedulerRuntime(reborn, async () => ({ content: 'ok' }), 60_000);
+    const rebornRuntime = new PersonalSchedulerRuntime(reborn, async () => ({ status: 'succeeded', content: 'ok' }), 60_000);
     rebornRuntime.start();
     rebornRuntime.stop();
     assert.equal(reborn.listRuns().find((run) => run.id === runningRun.id)?.status, 'failed');

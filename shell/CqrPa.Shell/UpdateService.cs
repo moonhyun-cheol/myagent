@@ -228,6 +228,8 @@ internal sealed class UpdateService
         }
     }
 
+    public void DiscardDownload(DownloadedUpdate downloaded) => TryDeleteDirectory(downloaded.Directory);
+
     public Process LaunchUpdater(DownloadedUpdate downloaded)
     {
         var start = new ProcessStartInfo

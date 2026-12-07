@@ -30,7 +30,7 @@ export function resolveSessionScopeProjectId(
   // The sidebar location (project_id) is the only scope source. A chat the
   // sidebar lists under 개인 작업 has no project scope, whatever legacy
   // workspace_project_id it still carries.
-  return sessionStore.load(sessionId)?.project_id ?? null;
+  return sessionStore.loadMeta(sessionId)?.project_id ?? null;
 }
 
 /** Project id whose memory applies to this session (workspace node or general project). */
@@ -50,7 +50,7 @@ export function resolveRequestedModelForSession(
 ): string {
   const requested = requestedModel?.trim();
   if (requested && requested !== 'auto') return requested;
-  const session = sessionStore.load(sessionId);
+  const session = sessionStore.loadMeta(sessionId);
   if (session?.preferred_model?.trim()) return session.preferred_model.trim();
   const projectId = resolveSessionScopeProjectId(sessionStore, sessionId);
   if (projectId) {
@@ -73,7 +73,7 @@ export function buildUserMemoryContext(
     // Nearest first: this folder, then each parent up to the workspace root.
     const chain = projectId ? projectStore.ancestorChain(projectId) : [];
     const scopes = chain.map((p) => ({ id: p.id, title: projectStore.pathLabel(p.id) }));
-    const sessionTitle = sessionStore.load(sessionId)?.title ?? null;
+    const sessionTitle = sessionStore.loadMeta(sessionId)?.title ?? null;
     return store.formatForPrompt(scopes, sessionId, sessionTitle);
   } catch {
     return ''; // memory must never break context assembly
@@ -104,7 +104,7 @@ export function resolveSessionContextScope(
   projectStore: ProjectStore,
   sessionId: string,
 ): SessionContextScope {
-  const session = sessionStore.load(sessionId);
+  const session = sessionStore.loadMeta(sessionId);
   // project_id is the active peer scope when present. A retained
   // workspace_project_id is only a dormant filesystem binding in that case.
   if (session?.project_id) {
@@ -121,7 +121,7 @@ export function resolveWorkspaceRootsForSession(
   projectStore: ProjectStore,
   sessionId: string,
 ): string[] {
-  const session = sessionStore.load(sessionId);
+  const session = sessionStore.loadMeta(sessionId);
   const explicitRoots = session?.allowed_paths ?? [];
   if (explicitRoots.some((candidate) => candidate.trim())) {
     return [...new Set(explicitRoots.map((candidate) => candidate.trim()).filter(Boolean))];
@@ -231,7 +231,7 @@ function buildProjectContext(
   projectStore: ProjectStore,
   sessionId: string,
 ): string {
-  const session = sessionStore.load(sessionId);
+  const session = sessionStore.loadMeta(sessionId);
   const contextProjectId = resolveSessionScopeProjectId(sessionStore, sessionId);
   if (!contextProjectId) return '';
   const project = projectStore.get(contextProjectId);

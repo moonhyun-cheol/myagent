@@ -29,10 +29,19 @@ export function writeDebugSessionLog(
   }
 }
 
-export function formatChatErrorMessage(err: unknown): string {
+/**
+ * `sawOutput`: whether any assistant text reached the screen before the failure.
+ * B38: only claim "already shown text is kept" when output actually appeared.
+ * When the caller does not know, an error carrying `sawOutput` (ResponsesFailedError) is used.
+ */
+export function formatChatErrorMessage(err: unknown, opts?: { sawOutput?: boolean }): string {
   const raw = err instanceof Error ? err.message : String(err);
   const name = err instanceof Error ? err.name : '';
   const lower = raw.toLowerCase();
+  const errSawOutput = err && typeof err === 'object' && typeof (err as { sawOutput?: unknown }).sawOutput === 'boolean'
+    ? (err as { sawOutput: boolean }).sawOutput
+    : undefined;
+  const sawOutput = opts?.sawOutput ?? errSawOutput;
 
   if (raw.includes('OWUI_GATEWAY_TIMEOUT') || raw.includes('UPSTREAM_HTML_ERROR')) {
     return [
@@ -66,11 +75,21 @@ export function formatChatErrorMessage(err: unknown): string {
     return raw.trim();
   }
   if (isUpstreamConnectionDrop(raw)) {
+    if (sawOutput === false) {
+      return [
+        '**응답을 받기 전에 연결이 끊겼습니다**',
+        '',
+        'OpenRouter 또는 모델 제공사가 답변을 보내기 전에 연결을 닫았습니다. 이번 요청에서 받은 글은 없습니다.',
+        '같은 요청을 다시 보내거나, 요청을 짧게 나눠 주세요.',
+      ].join('\n');
+    }
     return [
       '**답변 도중 연결이 끊겼습니다**',
       '',
       'OpenRouter 또는 모델 제공사가 응답을 끝까지 보내기 전에 연결을 닫은 경우가 많습니다.',
-      '위에 이미 나온 글은 유지됩니다. 이어서 「이어서」라고 다시 보내거나, 요청을 짧게 나눠 주세요.',
+      sawOutput === true
+        ? '위에 이미 나온 글은 유지됩니다. 이어서 「이어서」라고 다시 보내거나, 요청을 짧게 나눠 주세요.'
+        : '화면에 나온 글이 있다면 그대로 남아 있습니다. 「이어서」라고 다시 보내거나, 요청을 짧게 나눠 주세요.',
     ].join('\n');
   }
   return raw;
