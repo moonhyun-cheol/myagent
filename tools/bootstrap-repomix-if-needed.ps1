@@ -5,10 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
-$repomix = Join-Path $Root 'runtime\oss-sidecars\node_modules\repomix\package.json'
-$repomixCmd = Join-Path $Root 'runtime\oss-sidecars\node_modules\.bin\repomix.cmd'
-if ((Test-Path -LiteralPath $repomix) -and (Test-Path -LiteralPath $repomixCmd)) { exit 0 }
-
-Write-Host 'bootstrap-repomix-if-needed: repo pack helper (internet)'
+# The bootstrap skips only when the installed build matches the catalog pin
+# (.cqr-pin.json / exact version); an older or unpinned copy is replaced.
+Write-Host 'bootstrap-repomix-if-needed: pinned repo pack helper (npm ci, internet)'
 & (Join-Path $PSScriptRoot 'bootstrap-oss-sidecars.ps1') -Root $Root -SkipIfExists -OnlyRepomix
 exit $LASTEXITCODE

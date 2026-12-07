@@ -5,9 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
-$markitdown = Join-Path $Root 'runtime\oss-sidecars\venv\Scripts\markitdown.exe'
-if (Test-Path -LiteralPath $markitdown) { exit 0 }
-
-Write-Host 'bootstrap-markitdown-if-needed: Excel/PPT/email to markdown (internet)'
+# The bootstrap skips only when the installed build matches the catalog pin
+# (.cqr-pin.json / exact version); an older or unpinned copy is replaced.
+Write-Host 'bootstrap-markitdown-if-needed: Excel/PPT/email to markdown with pinned uv + Python (internet)'
 & (Join-Path $PSScriptRoot 'bootstrap-oss-sidecars.ps1') -Root $Root -SkipIfExists -OnlyMarkitdown
 exit $LASTEXITCODE

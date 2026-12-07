@@ -5,23 +5,37 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
-
-$marker = Join-Path $Root 'runtime\oss-sidecars\.oss-sidecars-installed'
-$markitdown = Join-Path $Root 'runtime\oss-sidecars\venv\Scripts\markitdown.exe'
-$repomix = Join-Path $Root 'runtime\oss-sidecars\node_modules\repomix\package.json'
-$sg = Join-Path $Root 'runtime\oss-sidecars\bin\ast-grep.exe'
-$bundleVersion = 0
-if (Test-Path -LiteralPath $marker) {
-  try {
-    $bundleVersion = [int]((Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).bundleVersion)
-  } catch {
-    $bundleVersion = 0
-  }
-}
-if ($bundleVersion -ge 4 -and (Test-Path -LiteralPath $markitdown) -and (Test-Path -LiteralPath $repomix) -and (Test-Path -LiteralPath $sg)) {
+# Called after a delta update. Only the sidecars the user selected
+# (data\config\optional-runtimes.json, catalog defaults when absent) are brought
+# to the catalog pin; unselected ones are never downloaded. The bootstrap skips a
+# component whose .cqr-pin.json / exact version already matches the pin.
+$helpers = Join-Path $PSScriptRoot 'install\optional-runtimes.ps1'
+if (-not (Test-Path -LiteralPath $helpers)) {
+  Write-Host 'bootstrap-oss-sidecars-if-needed: install\optional-runtimes.ps1 missing - nothing selected, skipped'
   exit 0
 }
-
-Write-Host 'bootstrap-oss-sidecars-if-needed: OSS sidecars setup (requires internet · same-experience)'
-& (Join-Path $PSScriptRoot 'bootstrap-oss-sidecars.ps1') -Root $Root -SkipIfExists
-exit $LASTEXITCODE
+. $helpers
+if (-not (Get-Command Test-OptionalRuntimeSelected -ErrorAction SilentlyContinue)) {
+  # Delta-updated PCs keep the older install\optional-runtimes.ps1; sidecars stay as installed.
+  Write-Host 'bootstrap-oss-sidecars-if-needed: older install helpers (delta update) - skipped; run install.bat from the latest ZIP to refresh sidecars'
+  exit 0
+}
+$switchById = [ordered]@{ markitdown = 'OnlyMarkitdown'; repomix = 'OnlyRepomix'; ast_grep = 'OnlyAstGrep' }
+$code = 0
+foreach ($id in $switchById.Keys) {
+  if (-not (Test-OptionalRuntimeSelected -Root $Root -Id $id)) {
+    Write-Host "bootstrap-oss-sidecars-if-needed: $id not selected - skipped"
+    continue
+  }
+  Write-Host "bootstrap-oss-sidecars-if-needed: ensuring pinned $id"
+  $splat = @{ Root = $Root; SkipIfExists = $true }
+  $splat[$switchById[$id]] = $true
+  try {
+    & (Join-Path $PSScriptRoot 'bootstrap-oss-sidecars.ps1') @splat
+    if ($LASTEXITCODE -ne 0) { $code = 1 }
+  } catch {
+    Write-Warning "bootstrap-oss-sidecars-if-needed: $id - $($_.Exception.Message)"
+    $code = 1
+  }
+}
+exit $code

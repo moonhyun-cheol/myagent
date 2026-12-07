@@ -2,6 +2,11 @@
 <#
 .SYNOPSIS
   Restore bundled production node_modules transactionally without using npm.
+.DESCRIPTION
+  Release ZIPs carry the tree as one nm.tar (+ nm.tar.json with SHA-256 and
+  file count) extracted by the OS tar.exe, so npm's deep paths never pass
+  through the 260-char ZIP/Expand-Archive limit. Older packages with an
+  unpacked nm\ folder are copied with robocopy.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Root,
@@ -11,16 +16,20 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
 . (Join-Path $PSScriptRoot 'core-npm-deps.ps1')
+$nativeHelpers = Join-Path $PSScriptRoot 'cqr-native.ps1'
+if (Test-Path -LiteralPath $nativeHelpers) { . $nativeHelpers }
 
 $vendored = Join-Path $Root 'nm'
+$vendoredTar = Join-Path $Root 'nm.tar'
 $target = Join-Path $Root 'node_modules'
 $staging = Join-Path $Root 'node_modules.installing'
 $backup = Join-Path $Root 'node_modules.previous'
 $verifyRoot = Join-Path $Root '.core-deps-verify'
 $nodeExe = Join-Path $Root 'runtime\node\node.exe'
 
-if (-not (Test-Path -LiteralPath $vendored)) {
-  throw "CORE_BUNDLE_MISSING: bundled runtime dependencies were not found at $vendored"
+$useTar = Test-Path -LiteralPath $vendoredTar
+if (-not $useTar -and -not (Test-Path -LiteralPath $vendored)) {
+  throw "CORE_BUNDLE_MISSING: bundled runtime dependencies were not found at $vendoredTar (or $vendored)"
 }
 if (-not (Test-Path -LiteralPath $nodeExe)) {
   throw 'CORE_NODE_MISSING: portable Node must be prepared before dependency restore'
@@ -42,9 +51,32 @@ if ((Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $backup)) {
 }
 
 try {
-  New-Item -ItemType Directory -Force -Path $staging | Out-Null
-  Get-ChildItem -LiteralPath $vendored -Force | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force
+  if ($useTar) {
+    if (-not (Get-Command Expand-CqrBundleTar -ErrorAction SilentlyContinue)) {
+      throw "CORE_BUNDLE_INCOMPLETE: installer helper missing ($nativeHelpers)"
+    }
+    Expand-CqrBundleTar -Tar $vendoredTar -Destination $staging -Code 'CORE_BUNDLE_INCOMPLETE'
+  } else {
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    $rc = 16
+    if (Test-Path -LiteralPath $robocopy) {
+      $prevEap = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        & $robocopy $vendored $staging /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
+        $rc = $LASTEXITCODE
+      } finally { $ErrorActionPreference = $prevEap }
+    }
+    if ($rc -ge 8) {
+      if (Test-Path -LiteralPath $robocopy) { throw "CORE_BUNDLE_INCOMPLETE: robocopy exit $rc copying $vendored" }
+      Get-ChildItem -LiteralPath $vendored -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force
+      }
+    }
+    $expected = @(Get-ChildItem -LiteralPath $vendored -Recurse -File -Force).Count
+    $actual = @(Get-ChildItem -LiteralPath $staging -Recurse -File -Force).Count
+    if ($expected -ne $actual) { throw "CORE_BUNDLE_INCOMPLETE: copied $actual of $expected files from $vendored" }
   }
 
   # Validate the staged tree before touching the current runtime.

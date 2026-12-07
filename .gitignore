@@ -136,3 +136,6 @@ tsconfig.tsbuildinfo
 patch-candidates/
 .my_agent_remote/
 
+
+# MY Agent debug mode traces (session temp)
+.myagent-debug/

@@ -1,11 +1,17 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Download official Node.js Windows x64 zip into runtime/node (install-time bootstrap).
+  Developer/repair bootstrap: place the pinned official Node.js Windows x64 zip
+  (node.exe + npm) into runtime/node. Release installers never call this: they
+  ship the same pinned runtime and fail with CORE_BUNDLE_INCOMPLETE:node instead.
+.DESCRIPTION
+  The pin {version, url, sha256} is read only from
+  core/config/defaults/optional-runtimes.json (node.pin). -Version together with
+  -ExpectedArchiveSha256 may override it explicitly (tests / developer trees).
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Dest,
-  [string]$Version = $env:CQR_NODE_VERSION,
+  [string]$Version = '',
   [string]$ExpectedArchiveSha256 = '',
   [switch]$SkipIfExists,
   [int]$DownloadTimeoutSec = 900
@@ -14,32 +20,59 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'cqr-native.ps1')
 
-if (-not $Version) { $Version = '22.15.0' }
-if (-not $ExpectedArchiveSha256 -and $Version -eq '22.15.0') {
-  # nodejs.org v22.15.0 SHASUMS256.txt, node-v22.15.0-win-x64.zip
-  $ExpectedArchiveSha256 = '06067d4f0d463f90ed803d5eca5b039a05dec5d70fc7b7cc254803a59bd0e27c'
+function Get-NodePinFromCatalog {
+  $catalogPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'core\config\defaults\optional-runtimes.json'
+  if (-not (Test-Path -LiteralPath $catalogPath)) { return $null }
+  try {
+    $doc = [IO.File]::ReadAllText($catalogPath, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+    return $doc.node.pin
+  } catch {
+    return $null
+  }
 }
-if (-not $ExpectedArchiveSha256) {
-  throw "bootstrap-node: no trusted SHA-256 is configured for Node $Version. Supply -ExpectedArchiveSha256 explicitly; unverified downloads are not allowed."
+
+$pinUrl = ''
+if (-not $Version -or -not $ExpectedArchiveSha256) {
+  $pin = Get-NodePinFromCatalog
+  if ($pin) {
+    if (-not $Version) { $Version = [string]$pin.version }
+    if ($Version -eq [string]$pin.version) {
+      if (-not $ExpectedArchiveSha256) { $ExpectedArchiveSha256 = [string]$pin.sha256 }
+      $pinUrl = [string]$pin.url
+    }
+  }
+}
+if (-not $Version -or -not $ExpectedArchiveSha256) {
+  throw "bootstrap-node: no trusted SHA-256 is configured for Node '$Version' (optional-runtimes.json node.pin). Supply -ExpectedArchiveSha256 explicitly; unverified downloads are not allowed."
 }
 
 $nodeExe = Join-Path $Dest 'node.exe'
 function Test-NodeRuntimeVersion([string]$Folder, [string]$ExpectedVersion) {
   $candidate = Join-Path $Folder 'node.exe'
-  if (-not (Test-Path -LiteralPath $candidate)) { return $false }
-  try {
-    $actual = (& $candidate -p 'process.versions.node' 2>$null | Select-Object -First 1).ToString().Trim()
-    return $actual -eq $ExpectedVersion
-  } catch {
+  if (-not (Test-Path -LiteralPath $candidate)) {
+    Write-Host "bootstrap-node: version check - node.exe missing in $Folder"
     return $false
   }
+  $code = Invoke-CqrNativeTimed -FilePath $candidate -ArgumentList @('-p', 'process.versions.node') -TimeoutSec 30 -Quiet
+  $actual = ([string]$script:CqrLastNativeOutput).Trim()
+  if ($code -ne 0 -or $actual -ne $ExpectedVersion) {
+    Write-Host "bootstrap-node: version check failed for $candidate (exit=$code expected=$ExpectedVersion output=$actual)"
+    return $false
+  }
+  return $true
 }
 if ($SkipIfExists -and (Test-NodeRuntimeVersion -Folder $Dest -ExpectedVersion $Version)) {
   Write-Host "bootstrap-node: skipped (verified $Version) -> $nodeExe"
   exit 0
 }
 
+# Build/developer cache first (tools\cache), then the shared machine cache.
+$zipName = "node-v$Version-win-x64.zip"
 $cacheDir = Join-Path $PSScriptRoot 'cache'
+if (-not (Test-Path -LiteralPath (Join-Path $cacheDir $zipName))) {
+  $sharedCache = if ($env:MY_AGENT_INSTALL_CACHE) { $env:MY_AGENT_INSTALL_CACHE } else { Join-Path (Get-CqrWorkBase) 'cache' }
+  $cacheDir = Join-Path $sharedCache $ExpectedArchiveSha256.ToLowerInvariant()
+}
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
 # Permission preflight: fail fast if the destination or cache is blocked
@@ -51,31 +84,28 @@ foreach ($needWritable in @($destParent, $cacheDir)) {
   }
 }
 
-$zipName = "node-v$Version-win-x64.zip"
 $zipPath = Join-Path $cacheDir $zipName
-$url = "https://nodejs.org/dist/v$Version/$zipName"
+$url = if ($pinUrl) { $pinUrl } else { "https://nodejs.org/dist/v$Version/$zipName" }
 
 if (-not (Test-Path -LiteralPath $zipPath)) {
   Write-Host "bootstrap-node: downloading $url"
   $dlCode = Invoke-CqrDownload -Uri $url -OutFile $zipPath -TimeoutSec $DownloadTimeoutSec
   if ($dlCode -eq 124) {
-    Write-Error "bootstrap-node: download timed out after ${DownloadTimeoutSec}s and was aborted. Check internet/proxy/antivirus and retry."
+    Write-Error "DOWNLOAD_FAILED: bootstrap-node download timed out after ${DownloadTimeoutSec}s and was aborted. Check internet/proxy/antivirus and retry."
   }
   if ($dlCode -ne 0) {
-    Write-Error "bootstrap-node: download failed ($url). Check internet/proxy and retry."
+    Write-Error "DOWNLOAD_FAILED: bootstrap-node download failed ($url). Check internet/proxy and retry."
   }
 }
 
-if ($ExpectedArchiveSha256) {
-  $actualArchiveSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($actualArchiveSha256 -ne $ExpectedArchiveSha256.ToLowerInvariant()) {
-    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-    throw "bootstrap-node: Node archive SHA-256 mismatch; removed untrusted cache/download (expected $ExpectedArchiveSha256, got $actualArchiveSha256)."
-  }
-  Write-Host "bootstrap-node: verified official archive SHA-256 ($actualArchiveSha256)"
+$actualArchiveSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualArchiveSha256 -ne $ExpectedArchiveSha256.ToLowerInvariant()) {
+  Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+  throw "bootstrap-node: Node archive SHA-256 mismatch; removed untrusted cache/download (expected $ExpectedArchiveSha256, got $actualArchiveSha256)."
 }
+Write-Host "bootstrap-node: verified official archive SHA-256 ($actualArchiveSha256)"
 
-$temp = Join-Path $env:TEMP ("cqr-node-" + [guid]::NewGuid().ToString('n'))
+$temp = Join-Path ([IO.Path]::GetTempPath()) ("cqr-node-" + [guid]::NewGuid().ToString('n'))
 $staging = $Dest + '.installing'
 $backup = $Dest + '.previous'
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
@@ -96,7 +126,7 @@ Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
 
 try {
   try {
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $temp -Force
+    Expand-CqrArchive -Archive $zipPath -Destination $temp
     $inner = Get-ChildItem -LiteralPath $temp -Directory | Select-Object -First 1
     if (-not $inner -or -not (Test-NodeRuntimeVersion -Folder $inner.FullName -ExpectedVersion $Version)) {
       throw "unexpected or invalid Node archive layout/version in $zipPath"
@@ -123,9 +153,7 @@ try {
     if (-not (Test-NodeRuntimeVersion -Folder $Dest -ExpectedVersion $Version)) {
       throw "installed runtime failed version check (expected $Version)"
     }
-    $versionOut = & $nodeExe -v 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "installed runtime failed final version command (exit $LASTEXITCODE)" }
-    Set-Content -LiteralPath (Join-Path $Dest 'node.version.txt') -Value "$versionOut`nwin-x64`n" -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $Dest 'node.version.txt') -Value "v$Version`nwin-x64`nsha256=$actualArchiveSha256`n" -Encoding UTF8
   } catch {
     if (Test-Path -LiteralPath $Dest) { Remove-Item -LiteralPath $Dest -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $Dest }
@@ -133,7 +161,7 @@ try {
   }
 
   Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
-  Write-Host "bootstrap-node OK -> $nodeExe ($versionOut)"
+  Write-Host "bootstrap-node OK -> $nodeExe (v$Version)"
 } finally {
   Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
   if (Test-Path -LiteralPath $temp) {

@@ -2,20 +2,20 @@
   "algorithm": "RSA-PSS-SHA256",
   "document": {
     "schema": "cqr-pa-update-feed/v1",
-    "update_sequence": 75,
+    "update_sequence": 77,
     "minimum_supported_sequence": 1,
-    "version": "1.1.27",
+    "version": "1.1.29",
     "channel": "stable",
-    "published_at": "2026-11-26T03:27:29.109Z",
+    "published_at": "2026-12-03T04:38:16.572Z",
     "asset": {
       "repository": "moonhyun-cheol/myagent",
-      "release_tag": "update-75",
-      "name": "MYAgent-v1.1.27-delta.zip",
-      "size": 279730829,
-      "sha256": "f26ef20aad31fcb1e3e6d7a4c2abaf44d02d60cf1a3d8270a056cdf1ec13cee4"
+      "release_tag": "update-77",
+      "name": "MYAgent-v1.1.29-delta.zip",
+      "size": 280754368,
+      "sha256": "fc5191fef7fcbd762b270bcf6596dd4724d12b9e90f8ae14f7e6549ec97dc6bd"
     },
-    "payload_manifest_sha256": "26c2acae62816f637623df04b071afaf2a1aef69b253d7b9cbdc9a83dbf15000",
-    "release_notes": ""
+    "payload_manifest_sha256": "95ac0b160d169c76a55814030e3f9e6010cad831de49b2a9e2d1aa5789856f8f",
+    "release_notes": "## 업데이트 내용\n\n- **보고서에 도표와 강조 박스** — 답변과 Markdown 문서에서 Mermaid 도표와 요약·사실·추론 등의 강조 박스를 볼 수 있습니다. 도표는 크게 열어 휠로 확대하고 드래그로 이동할 수 있습니다. 작업 폴더에 보고서를 쓸 때는 내용에 맞춰 도표와 강조 박스를 사용하도록 안내합니다.\n- **문서 열기 안정화** — 대화를 전환한 직후나 첫 도표 문서를 열 때 문서 패널이 초기 화면으로 돌아가던 문제를 고쳤습니다. 도표가 반복해서 그려지거나 스크롤바가 깜빡이던 문제도 줄였습니다.\n- **OpenRouter 모델 검색·선택 개선** — 「MY 모델 찾기」에서 공식 이미지·동영상 모델을 검색할 수 있습니다. 영상은 기존처럼 조직 모듈이 필요합니다. 대화 모델은 공식 지원 추론 단계만 표시하고, 도구나 이미지 입력을 지원하지 않으면 안내합니다.\n- **이미지·동영상 생성 옵션** — 모델이 지원하는 해상도·화면비·길이 등을 고를 수 있습니다. 「문장에서 옵션 읽기」를 켜면 ‘세로로 8초’ 같은 문장을 옵션으로 해석하며, 직접 고른 값이 우선합니다. 요청한 옵션과 실제 파일 크기·길이를 구분해 보여 줍니다.\n- **이미지 결과 표시 수정** — 공급자가 본문과 별도로 반환한 이미지도 답변에 저장하고 표시합니다.\n- **동영상 실패 안내** — 실패 사유, 청구 기록, 작업 ID와 표시 가능한 공급자 응답을 보여 줍니다. 사유 없이 빠르게 실패하고 청구 기록이 늘지 않은 경우 한 번 다시 요청하고, 그래도 실패하면 저장된 다른 영상 모델을 제안합니다.\n- **원격 MCP 호출 수정** — 이름에 밑줄이 있는 도구를 올바른 서버에 연결하고, 정상 결과의 문구를 오류로 오인하지 않도록 수정했습니다.\n"
   },
-  "signature": "fKXZXHUE6r/Q/pxoxPZb9QNRxp2kouFNksF8XY5/CoFcRjyjInZhlyV67R+40HXqdO/AYGOrF8nzejccPN4BLT0c8YVUuGhYEDpSObzNPHWjcUldE1z/EHSiHmTwvwawJSkxJyATBWhqNT56TWpx5L3v+lda+FBUEETYH55TAOZY3qKvWIYq1jbfSAp5nd0wEbAPbTtWPew72ox16F0yfcUmdrn/wuK/QSfTnqM9/tu7+fl1+xKZo/uH56JZWPeWMUrPKvKuNMUB9wIrmMZfUS8nDxQhWt9h/aSXAKH+9Xxdyp95JMJN1RtZM1Cki/IITV4toJOg2+E3BbwIYKPRJqulhqgpglyIn6Kxsun/Kb259WdtavDOKQjBTqnuXHYTUTZ6HHToExrgXluurRp9ZihPB9hwMzNA/hApZAypd7+v/uS9XI9SsX7XjPbvKthoNs4L/IrEeh8dPLKvGBOyIZHewdQcsOXAjDzC7WRu4rcum6a/cRH3blLHw5hH2ZGL"
+  "signature": "ar91YklxJtGrhwHigxhsJV2qg4j1//9mmibnQ9kJaAjmfPnn3Sl4D5I0bxwa+0YUgfIcwmHvZy7B5VH3oFlWcREVNJYoxfnFMNsK12FioR7pvVlh5bzTpCNh0x0eYBylUMZD02ZR5+xsb2a90Vy7RCaALvVxEAC5FTk8S5oX9quIVAAJQA65D8r4hnp1BHjNtb1nIaK+fu5fd9z5IpqmN+DgyCP4rguzO8RWiglpihNfB2DKPc4jT3lqO0QAp2A6nQt6K+q4gT1HErlryXIVvZ6HB1/Vy5JEcQJpM2F7SCYiBTh6Knj2nSbtx4zNndfszsnRJvwgA9gIjZb6N1mlAg+lHVqbZtkwFv9FvJ2q1yUV7ihPh7l5thcN574W5IEfAoi5cP16ZDQnVuIC5ENB3s1PIEmmttLDqxXnFbn5ufDM2pLc9KPBrMSXCEqRPdZQPcJuO32QDHMErwEuJyZza0gatx9dUd6NydxEnYgaZ3CisioeBHexQSZQmrlSXVY/"
 }

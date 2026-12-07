@@ -1,9 +1,1 @@
-{
-  "name": "cqr-pa-oss-sidecars",
-  "private": true,
-  "version": "0.1.0",
-  "description": "Portable Node CLI sidecars. Installed under runtime/oss-sidecars/ (token-free only).",
-  "dependencies": {
-    "repomix": "^1.0.0"
-  }
-}
+{"name":"cqr-pa-oss-sidecars","private":true,"version":"0.2.0","description":"Portable Node CLI sidecars. Installed under runtime/oss-sidecars/ (token-free only). Exact versions are locked by oss-sidecars-package-lock.json and installed with npm ci.","dependencies":{"repomix":"1.19.0"}}

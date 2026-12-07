@@ -56,18 +56,10 @@ foreach ($needWritable in @($packageRoot, $browsersDir)) {
   }
 }
 
-# --- Node resolution ----------------------------------------------------------
+# --- Node resolution (bundled only) ------------------------------------------
 $nodeExe = Join-Path $Root 'runtime\node\node.exe'
 if (-not (Test-Path -LiteralPath $nodeExe)) {
-  $sysNode = Get-Command node -ErrorAction SilentlyContinue
-  if ($sysNode -and $sysNode.Source -and (Test-Path -LiteralPath $sysNode.Source)) {
-    $nodeExe = $sysNode.Source
-  } else {
-    $nodeExe = $null
-  }
-}
-if (-not $nodeExe -or -not (Test-Path -LiteralPath $nodeExe)) {
-  Write-Error 'bootstrap-playwright: Node not found. Run tools\bootstrap-node.ps1 first or install Node 22+.'
+  Write-Error "RUNTIME_PREREQ_MISSING:node - bootstrap-playwright: bundled Node missing ($nodeExe). A PC-installed Node is never used; run install.bat from the complete install ZIP."
 }
 
 # Hangul profile / no system Node: npx.cmd falls back to PATH "node" and cmd fails.
@@ -77,30 +69,8 @@ if ($nodeDir) {
   $env:PATH = $nodeDir + [IO.Path]::PathSeparator + $env:PATH
 }
 
-# --- Timeout-bounded native runner --------------------------------------------
-# Bounds a child process so a stalled network cannot hang the installer forever.
-# Returns the exit code, or 124 (timed out) after killing the process tree.
-function Invoke-CqrNativeTimed {
-  param(
-    [Parameter(Mandatory = $true)][string]$FilePath,
-    [string[]]$ArgumentList = @(),
-    [int]$TimeoutSec = 600
-  )
-  if (-not (Test-Path -LiteralPath $FilePath)) {
-    Write-Host "Invoke-CqrNativeTimed: not found: $FilePath"
-    return 1
-  }
-  $nativeArguments = @($ArgumentList | ForEach-Object { ConvertTo-CqrNativeArgument ([string]$_) }) -join ' '
-  $proc = Start-Process -FilePath $FilePath -ArgumentList $nativeArguments -NoNewWindow -PassThru
-  if (-not $proc.WaitForExit([int]([Math]::Max(1, $TimeoutSec) * 1000))) {
-    Write-Host "bootstrap-playwright: step exceeded ${TimeoutSec}s -> aborting hung process (pid=$($proc.Id))"
-    try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null } catch { }
-    return 124
-  }
-  # Ensure ExitCode is materialized after a bounded wait.
-  try { $proc.WaitForExit() } catch { }
-  return [int]$proc.ExitCode
-}
+# Timeout-bounded runs use the shared Invoke-CqrNativeTimed from cqr-native.ps1
+# (captured stdout/stderr go to the install log); npm uses Invoke-CqrNpm.
 
 # --- Partial cleanup before retry --------------------------------------------
 # A marker without a real browser binary is stale. Remove that browser tree so
@@ -120,27 +90,11 @@ try {
   $packageJson = '{"name":"my-agent-playwright-runtime","private":true,"version":"1.0.0","dependencies":{"playwright":"' + $script:MyAgentPlaywrightVersion + '"}}'
   [IO.File]::WriteAllText((Join-Path $packageRoot 'package.json'), $packageJson + "`n", [Text.UTF8Encoding]::new($false))
   Write-Host "bootstrap-playwright: installing isolated playwright package $script:MyAgentPlaywrightVersion (node=$nodeExe)"
-  $npmCli = Join-Path $Root 'runtime\node\node_modules\npm\bin\npm-cli.js'
-  $code = 1
-  $playwrightInstallArgs = @('install', '--omit=dev', '--package-lock=false', '--no-fund', '--no-audit')
-  if (Test-Path -LiteralPath $npmCli) {
-    $code = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList (@($npmCli) + $playwrightInstallArgs) -TimeoutSec $NpmTimeoutSec
-    if ($code -eq 124) {
-      Write-Error "bootstrap-playwright: npm install timed out after ${NpmTimeoutSec}s. Check internet/proxy and retry."
-    }
-    if ($code -ne 0) { exit $code }
-  } else {
-    $sysNpm = Get-Command npm.cmd -ErrorAction SilentlyContinue
-    if (-not $sysNpm) { $sysNpm = Get-Command npm -ErrorAction SilentlyContinue }
-    if (-not $sysNpm -or -not $sysNpm.Source) {
-      Write-Error 'bootstrap-playwright: npm not found (portable npm-cli missing and no system npm). Run tools\bootstrap-node-if-needed.ps1 first.'
-    }
-    $code = Invoke-CqrNativeTimed -FilePath $sysNpm.Source -ArgumentList $playwrightInstallArgs -TimeoutSec $NpmTimeoutSec
-    if ($code -eq 124) {
-      Write-Error "bootstrap-playwright: npm install timed out after ${NpmTimeoutSec}s. Check internet/proxy and retry."
-    }
-    if ($code -ne 0) { exit $code }
+  $code = Invoke-CqrNpm -Root $Root -Arguments @('install', '--omit=dev', '--package-lock=false') -WorkingDirectory $packageRoot -TimeoutSec $NpmTimeoutSec
+  if ($code -eq 124) {
+    Write-Error "bootstrap-playwright: npm install timed out after ${NpmTimeoutSec}s. Check internet/proxy and retry."
   }
+  if ($code -ne 0) { exit $code }
 
   if (-not (Test-Path -LiteralPath $pwPkg)) {
     Write-Error "bootstrap-playwright: playwright package missing after npm install"
@@ -153,7 +107,10 @@ try {
   if (-not (Test-Path -LiteralPath $cliJs)) {
     Write-Error 'bootstrap-playwright: playwright CLI not found after package install'
   }
-  $code = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList @($cliJs, 'install', 'chromium') -TimeoutSec $DownloadTimeoutSec
+  if ($env:MY_AGENT_INSTALL_OFFLINE -eq '1') {
+    Write-Error "DOWNLOAD_FAILED: offline install mode blocks the Chromium download"
+  }
+  $code = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList @($cliJs, 'install', 'chromium') -TimeoutSec $DownloadTimeoutSec -WorkingDirectory $packageRoot
   if ($code -eq 124) {
     # Drop the partial download so the next attempt starts clean.
     Remove-Item -LiteralPath $browsersDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -195,7 +152,7 @@ const { chromium } = require($moduleLiteral);
 "@
   [IO.File]::WriteAllText($smokeScript, $smokeSource, [Text.UTF8Encoding]::new($false))
   try {
-    $smokeCode = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList @($smokeScript) -TimeoutSec 60
+    $smokeCode = Invoke-CqrNativeTimed -FilePath $nodeExe -ArgumentList @($smokeScript) -TimeoutSec 60 -WorkingDirectory $packageRoot
     if ($smokeCode -ne 0) {
       Remove-Item -LiteralPath $browsersDir -Recurse -Force -ErrorAction SilentlyContinue
       Write-Error "bootstrap-playwright: Chromium launch smoke failed (exit $smokeCode)"

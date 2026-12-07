@@ -10,8 +10,16 @@ const root = process.cwd();
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 const ps = (value) => `'${value.replaceAll("'", "''")}'`;
 const install = read('tools/install/install.ps1');
-for (const check of ['Assert-InstallWebView2Runtime', 'Assert-InstallDiskSpace']) {
-  assert.ok(install.indexOf(check) < install.indexOf('Recover-PendingInstallTransaction'), `${check} must precede recovery/mutation`);
+// The preflight table (WebView2, disk, running processes, path length, VC++ ...) must run
+// before any recovery or product mutation, and it must actually check WebView2 + disk.
+assert.ok(install.includes('Invoke-InstallPreflight'), 'install.ps1 must run Invoke-InstallPreflight');
+assert.ok(install.indexOf('Invoke-InstallPreflight') < install.indexOf('Recover-PendingInstallTransaction'), 'preflight must precede recovery/mutation');
+{
+  const preflightSrc = read('tools/install/install-preflight.ps1');
+  const fn = preflightSrc.slice(preflightSrc.indexOf('function Invoke-InstallPreflight'));
+  for (const check of ['Test-InstallWebView2Runtime', 'Get-InstallRequiredBytes', 'Get-InstallAvailableBytes']) {
+    assert.ok(fn.includes(check), `Invoke-InstallPreflight must use ${check}`);
+  }
 }
 assert.ok(install.includes("'tools\\lab'"));
 const publish = read('tools/publish.mjs');
@@ -100,14 +108,30 @@ Expect-Error { Assert-InstallDiskSpace $source $existing } 'INSTALL_DISK_SPACE_L
 function Get-InstallAvailableBytes([string]$TargetRoot) { return (1GB + 320) }
 Assert-InstallDiskSpace $source $existing
 if ([IO.File]::ReadAllText((Join-Path $existing 'user-data.txt')) -ne 'must-survive') { throw 'preflight touched existing data' }
-# Execute just the real UI completion handler without opening a window or running install.
+# Execute just the real UI completion handler (and its text/cause helpers) without opening a window or running install.
 $uiAst = [System.Management.Automation.Language.Parser]::ParseFile(${ps(path.join(root, 'tools/install/install-ui.ps1'))}, [ref]$null, [ref]$null)
-$handler = $uiAst.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Complete-Install'}, $true)
-Invoke-Expression $handler.Extent.Text
-foreach ($case in @(@{error='WEBVIEW2_RUNTIME_MISSING: fixture';expected='*WebView2 Runtime*'}, @{error='INSTALL_DISK_SPACE_LOW: fixture';expected='*disk space*'}, @{error='INSTALL_TARGET_IN_USE: fixture';expected='*still running*'}, @{error='ERROR: CORE_BUNDLE_VERIFY_FAILED: CORE_DEPENDENCY_LOAD_FAILED: fixture';expected='*Download the install ZIP again*'})) {
+foreach ($fnName in @('Get-UiText', 'Resolve-InstallFailureCode', 'Complete-Install')) {
+  $handler = $uiAst.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName}.GetNewClosure(), $true)
+  if (-not $handler) { throw ('install-ui function missing: ' + $fnName) }
+  Invoke-Expression $handler.Extent.Text
+}
+$catalogDoc = [IO.File]::ReadAllText(${ps(path.join(root, 'core/config/defaults/optional-runtimes.json'))}, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+$script:uiText = $catalogDoc.installer_ui
+foreach ($case in @(
+  @{error='WEBVIEW2_RUNTIME_MISSING: fixture';code='WEBVIEW2_RUNTIME_MISSING'},
+  @{error='INSTALL_DISK_SPACE_LOW: fixture';code='INSTALL_DISK_SPACE_LOW'},
+  @{error='INSTALL_TARGET_IN_USE: fixture';code='INSTALL_TARGET_IN_USE'},
+  @{error='ERROR: CORE_BUNDLE_VERIFY_FAILED: CORE_DEPENDENCY_LOAD_FAILED: fixture';code='CORE_BUNDLE_INCOMPLETE'},
+  @{error='ERROR: CORE_DEPENDENCY_CANVAS_BINARY_MISSING: CANVAS_BINARY_MISSING - fixture';code='CANVAS_BINARY_MISSING'},
+  @{error='ERROR: RUNTIME_PREREQ_MISSING:npm: fixture';code='RUNTIME_PREREQ_MISSING'},
+  @{error='ERROR: NPM_FILE_LOCKED: fixture';code='NPM_FILE_LOCKED'},
+  @{error='DOWNLOAD_FAILED: curl exit 7 (https://example.invalid)';code='DOWNLOAD_FAILED'},
+  @{error='ERROR: CORE_BUNDLE_INCOMPLETE:node: fixture';code='CORE_BUNDLE_INCOMPLETE'})) {
   $script:st = @{Timer=$null;Completed=$false;Proc=[pscustomobject]@{ExitCode=1};Bar=$null;LastLine=$case.error;LogPath=(Join-Path $fixture 'no-log');Title=[pscustomobject]@{Text=''};Status=[pscustomobject]@{Text=''};Detail=[pscustomobject]@{Text=''};Elapsed=[pscustomobject]@{Text=''}}
   Complete-Install
-  if ($script:st.Status.Text -notlike $case.expected) { throw ('Wrong UI failure guidance: ' + $script:st.Status.Text) }
+  if ($script:st.FailureCode -ne $case.code) { throw ('Wrong UI failure code for ' + $case.error + ': ' + $script:st.FailureCode) }
+  $expected = [string]$script:uiText.causes.($case.code)
+  if (-not $expected -or $script:st.Status.Text -ne $expected) { throw ('Wrong UI failure guidance: ' + $script:st.Status.Text) }
 }
 'installer-safety-runtime: PASS'
 `, 'utf8');
@@ -147,8 +171,9 @@ foreach ($case in @(@{error='WEBVIEW2_RUNTIME_MISSING: fixture';expected='*WebVi
     writeFileSync(file, content);
   };
   for (const rel of ['MYAgent.exe', 'MYAgent.Updater.exe', 'core/dist/main.js', 'ui/workspace/dist/index.html',
-    'runtime/node/node.exe', 'tools/install/install.ps1', 'tools/install/install-ui.ps1',
-    'tools/install/install-preflight.ps1', ...['@modelcontextprotocol/sdk', 'mammoth', 'pdf-parse', 'ssh2'].map((p) => `nm/${p}/package.json`)]) put(rel);
+    'runtime/node/node.exe', 'runtime/node/node_modules/npm/bin/npm-cli.js', 'tools/install/install.ps1', 'tools/install/install-ui.ps1',
+    'tools/install/install-preflight.ps1', ...['@modelcontextprotocol/sdk', 'mammoth', 'pdf-parse', 'ssh2', '@napi-rs/canvas'].map((p) => `nm/${p}/package.json`),
+    'nm/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node']) put(rel);
   for (const rel of ['core/config/defaults/deploy-defaults.json', 'core/config/defaults/skills/manifest.json',
     'core/config/defaults/license-public.pem']) put(rel, read(rel));
   put('core/dist/config/defaults/license-public.pem', read('core/config/defaults/license-public.pem'));

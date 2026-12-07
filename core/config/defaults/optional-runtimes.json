@@ -2,6 +2,111 @@
   "version": 1,
   "note": "Installer checklist only (the app has no Settings > Features page). Core is always copied; optional_runtimes download when checked. detail is shown when a checklist item is clicked. To add one later, re-run install.bat.",
   "help_idle": "항목을 누르면 무엇을 하는지, 언제 받으면 되는지 짧게 보여 줍니다.",
+  "node": {
+    "note": "Single source of the bundled Node.js pin. publish embeds this exact official zip (node + npm) and fails on any mismatch; release installers never download Node.",
+    "pin": {
+      "version": "22.15.0",
+      "url": "https://nodejs.org/dist/v22.15.0/node-v22.15.0-win-x64.zip",
+      "sha256": "06067d4f0d463f90ed803d5eca5b039a05dec5d70fc7b7cc254803a59bd0e27c"
+    }
+  },
+  "canvas": {
+    "note": "pdf-parse -> @napi-rs/canvas needs this Windows x64 binary. Its exact version is taken from package-lock.json at publish time.",
+    "package": "@napi-rs/canvas-win32-x64-msvc",
+    "binary": "skia.win32-x64-msvc.node"
+  },
+  "vc_runtime": {
+    "note": "App-local Visual C++ runtime DLLs are bundled only when publish finds them in the PE import tables of node.exe / skia.node / ast-grep.exe. Each entry: {name, sha256, source}. Empty = not required.",
+    "dlls": []
+  },
+  "installer_ui": {
+    "title": "MY Agent 설치",
+    "admin_block": "install.bat을 관리자 권한으로 실행하지 마세요.\r\n\r\n이 창을 닫고 install.bat을 그냥 더블클릭해 주세요(\"관리자 권한으로 실행\" 없이).",
+    "default_not_writable": "이 Windows 계정으로는 기본 설치 폴더에 파일을 만들거나 지울 수 없습니다:\r\n{path}\r\n\r\n본인 Windows 계정으로 로그인했는지, 백신이나 '제어된 폴더 액세스'가 막고 있지 않은지 확인한 뒤 install.bat을 다시 실행하세요.",
+    "confirm_folder": "MY Agent를 아래 폴더에 설치합니다(관리자 권한 필요 없음):\r\n{path}\r\n\r\n예 = 여기에 설치(권장)\r\n아니요 = 다른 폴더 고르기\r\n취소 = 끝내기",
+    "folder_dialog": "설치할 폴더를 고르세요. 드라이브 맨 위(C:\\), 바탕화면, 압축을 푼 설치 폴더는 고르지 마세요.",
+    "picked_not_writable": "이 Windows 계정으로는 아래 폴더에 파일을 만들거나 지울 수 없습니다:\r\n{path}\r\n\r\n다른 폴더를 고르세요. 권장 폴더:\r\n{default}",
+    "hint_root": "C:\\ 같은 드라이브 맨 위에는 설치할 수 없습니다.\r\n이런 폴더를 쓰세요:\r\n{default}",
+    "hint_system": "Program Files, Windows, ProgramData 아래에는 설치할 수 없습니다.\r\n이런 폴더를 쓰세요:\r\n{default}",
+    "hint_dump": "바탕화면, 문서, 다운로드, 사용자 폴더 바로 안에는 설치할 수 없습니다.\r\n(ZIP 파일은 바탕화면에 있어도 됩니다.)\r\n이런 폴더를 쓰세요:\r\n{default}",
+    "hint_source": "압축을 푼 설치 폴더, 그 안의 폴더, 그 폴더를 품은 폴더에는 설치할 수 없습니다.\r\n이런 폴더를 쓰세요:\r\n{default}",
+    "separate_copy": "이미 설치된 MY Agent가 있습니다:\r\n{recorded}\r\n\r\n아래 폴더에 설치하면 따로 하나가 더 생깁니다:\r\n{path}\r\n\r\n대화, 설정, 활성화 정보는 새 폴더로 옮겨지지 않습니다.\r\n기존 정보를 그대로 쓰려면 '아니요'를 누르고 기존 폴더에 설치하세요.\r\n\r\n따로 설치를 계속할까요?",
+    "checklist_title": "추가 기능 고르기",
+    "checklist_intro": "기본 기능은 이미 들어 있습니다. 지금 받을 추가 기능만 체크하세요. 나중에 받으려면 install.bat을 다시 실행하면 됩니다.",
+    "checklist_core": "기본 포함 (이름을 누르면 설명)",
+    "checklist_optional": "추가로 받을 기능",
+    "checklist_help": "이 기능은",
+    "checklist_later": "회사 스킬 팩과 MCP 서버는 이 목록에 없습니다. 나중에 앱 설정에서 추가하세요.",
+    "select_all": "모두 선택",
+    "clear_all": "모두 해제",
+    "continue": "계속",
+    "cancel": "취소",
+    "heading_running": "MY Agent를 설치하고 있습니다",
+    "status_preparing": "설치를 준비하고 있습니다.",
+    "status_step": "{label} 단계를 진행하고 있습니다.",
+    "heading_ok": "설치가 끝났습니다",
+    "status_ok": "바탕화면의 MY Agent 바로가기로 실행하세요.",
+    "heading_partial": "설치는 끝났지만 일부 기능이 빠졌습니다",
+    "status_partial": "MY Agent는 쓸 수 있지만, 고른 기능 중 일부를 설치하지 못했습니다: {names}",
+    "status_partial_state": "선택 기능 설치 결과를 저장하지 못했습니다. 아래 로그를 확인하세요.",
+    "heading_fail": "설치를 마치지 못했습니다",
+    "heading_ui_error": "설치 창 오류",
+    "status_ui_error": "설치 창에 오류가 났습니다. install.bat을 다시 실행하세요.",
+    "heading_start_fail": "설치를 시작하지 못했습니다",
+    "elapsed": "경과 {time}",
+    "log_label": "설치 로그 (전체 경로)",
+    "log_fallback": "C:\\ProgramData에 쓸 수 없어 로그를 다른 곳에 저장합니다: {reason}",
+    "open_folder": "로그 폴더 열기",
+    "copy_path": "경로 복사",
+    "copied": "로그 경로를 복사했습니다.",
+    "close": "닫기",
+    "col_state": "상태",
+    "col_step": "단계",
+    "col_time": "걸린 시간",
+    "col_result": "결과",
+    "result_ok": "v{version}",
+    "result_kept": "이미 있음 v{version}",
+    "result_fail": "실패: {code}",
+    "location": "설치 위치: {path}",
+    "cancel_confirm": "설치가 아직 진행 중입니다. 취소할까요?",
+    "cancel_title": "MY Agent 설치 취소",
+    "steps": {
+      "preflight": "사전 점검",
+      "copy": "제품 파일 복사",
+      "node": "Node·npm 확인",
+      "core_restore": "핵심 구성요소 복원",
+      "core_verify": "핵심 구성요소 검사(canvas 포함)",
+      "finish": "마무리"
+    },
+    "causes": {
+      "CANVAS_BINARY_MISSING": "PDF를 읽는 canvas 구성요소가 빠져 있습니다. 설치 ZIP을 다시 받아 설치하세요.",
+      "RUNTIME_PREREQ_MISSING": "설치에 필요한 내장 실행 파일이 빠져 있습니다. 설치 ZIP을 다시 받아 설치하세요.",
+      "CORE_BUNDLE_INCOMPLETE": "설치 파일이 일부 빠졌거나 손상되었습니다. 설치 ZIP을 다시 받으세요.",
+      "NPM_FILE_LOCKED": "백신 등이 파일을 잡고 있어 구성요소를 설치하지 못했습니다. 잠시 뒤 install.bat을 다시 실행하세요.",
+      "WEBVIEW2_RUNTIME_MISSING": "Microsoft Edge WebView2 런타임이 없습니다. 설치한 뒤 install.bat을 다시 실행하세요.",
+      "INSTALL_DISK_SPACE_LOW": "디스크 공간이 모자랍니다. 공간을 비우거나 다른 로컬 드라이브를 고르세요.",
+      "INSTALL_DISK_SPACE_UNKNOWN": "설치 폴더의 남은 공간을 확인하지 못했습니다. 로컬 드라이브의 폴더를 고르세요.",
+      "INSTALL_TARGET_IN_USE": "MY Agent가 아직 실행 중입니다. 완전히 종료한 뒤 다시 시도하세요.",
+      "INSTALL_ALREADY_RUNNING": "이 폴더에 다른 설치가 이미 진행 중입니다. 끝날 때까지 기다리세요.",
+      "INSTALL_PATH_TOO_LONG": "설치 폴더 경로가 너무 깁니다. C:\\MYAgent처럼 짧은 경로를 고르세요.",
+      "INSTALL_OS_UNSUPPORTED": "Windows 10 이상(64비트)에서만 설치할 수 있습니다.",
+      "DOWNLOAD_FAILED": "다운로드에 실패했습니다. 인터넷·프록시 연결을 확인한 뒤 install.bat을 다시 실행하세요.",
+      "SAME_OR_INSIDE_SOURCE": "압축을 푼 설치 폴더 밖의 폴더를 고르세요. 예: {default}",
+      "SHELL_FOLDER": "바탕화면, 문서, 다운로드 바로 안에는 설치할 수 없습니다. 예: {default}",
+      "RUN_AS_ADMIN": "install.bat을 관리자 권한으로 실행하지 마세요. 본인 계정으로 그냥 더블클릭하세요.",
+      "SYSTEM_FOLDER": "Program Files, Windows, ProgramData 아래에는 설치할 수 없습니다. 예: {default}",
+      "FOLDER_NOT_WRITABLE": "폴더 권한 때문에 설치하지 못했습니다. 백신이나 권한을 확인하거나 이 폴더를 쓰세요: {default}",
+      "DRIVE_ROOT": "C:\\ 같은 드라이브 맨 위에는 설치할 수 없습니다. 예: {default}",
+      "NETWORK_SOURCE": "공유·네트워크 폴더에서는 설치할 수 없습니다. ZIP을 C:\\Temp에 복사해 풀고 install.bat을 실행하세요.",
+      "NODE_START_FAILED": "내장 Node.js를 실행하지 못했습니다(네트워크 문제 아님). 로그를 확인하세요.",
+      "DOWNLOAD_HASH_MISMATCH": "받은 파일이 고정된 SHA-256과 다릅니다(프록시가 내용을 바꿨을 수 있음). 네트워크를 확인한 뒤 다시 실행하세요.",
+      "ARCHIVE_EXTRACT_FAILED": "받은 압축 파일을 풀지 못했습니다. 백신이나 디스크 공간을 확인한 뒤 다시 실행하세요.",
+      "PIP_INSTALL_FAILED": "Python 구성요소를 고정 목록대로 설치하지 못했습니다. 인터넷·프록시를 확인한 뒤 다시 실행하세요.",
+      "NPM_INSTALL_FAILED": "npm 구성요소를 고정 목록대로 설치하지 못했습니다. 인터넷·프록시를 확인한 뒤 다시 실행하세요.",
+      "OPTIONAL_INSTALL_FAILED": "선택 기능을 설치하지 못했습니다. 로그를 확인한 뒤 install.bat을 다시 실행하세요.",
+      "UNKNOWN": "설치 중 오류가 났습니다. 아래 로그 파일을 확인하세요."
+    }
+  },
   "core_features": [
     {
       "id": "chat",
@@ -88,6 +193,7 @@
       "detail": "에이전트가 웹페이지를 열고 스크린샷을 찍거나 버튼을 누를 때 필요합니다. 약 300MB이므로 화면 확인이나 웹 자동화가 필요할 때만 받으세요. 나중에 받으려면 install.bat을 다시 실행해 체크하면 됩니다.",
       "size_hint": "~300MB",
       "bootstrap": "tools/bootstrap-playwright-if-needed.ps1",
+      "pin": { "version": "1.52.0" },
       "markers": [
         "runtime/playwright/package/node_modules/playwright/package.json",
         "runtime/playwright/browsers/.chromium-installed"
@@ -98,9 +204,15 @@
       "id": "ffmpeg",
       "label": "동영상 첨부",
       "summary": "영상을 장면으로 나눠 보여 줍니다",
-      "detail": "채팅에 동영상을 붙이면 주요 장면을 뽑아 모델이 볼 수 있게 합니다. 영상을 쓰지 않으면 건너뛰세요. 약 80MB이며, 나중에 install.bat을 다시 실행해 받을 수 있습니다.",
-      "size_hint": "~80MB",
+      "detail": "채팅에 동영상을 붙이면 주요 장면을 뽑아 모델이 볼 수 있게 합니다. 영상을 쓰지 않으면 건너뛰세요. 약 220MB이며, 나중에 install.bat을 다시 실행해 받을 수 있습니다.",
+      "size_hint": "~220MB",
       "bootstrap": "tools/bootstrap-ffmpeg-if-needed.ps1",
+      "pin": {
+        "version": "9.1",
+        "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        "file": "ffmpeg-9.1-essentials_build.zip"
+      },
       "markers": ["runtime/ffmpeg/ffmpeg.exe"],
       "default_selected": false
     },
@@ -108,9 +220,25 @@
       "id": "markitdown",
       "label": "엑셀·PPT 문서 읽기",
       "summary": "엑셀·파워포인트·메일을 글로 바꿉니다",
-      "detail": "채팅에 엑셀, 파워포인트, 아웃룩 메일을 붙이면 내용을 읽어 답합니다. PDF·Word는 이 항목 없이도 읽을 수 있습니다. 약 60MB이며 파이썬이 필요합니다.",
-      "size_hint": "~60MB",
+      "detail": "채팅에 엑셀, 파워포인트, 아웃룩 메일을 붙이면 내용을 읽어 답합니다. PDF·Word는 이 항목 없이도 읽을 수 있습니다. 약 270MB이며 설치할 때 인터넷이 필요합니다. 버전과 SHA가 고정된 Python을 함께 받아 쓰고, PC에 따로 깔린 Python은 쓰지 않습니다.",
+      "size_hint": "~270MB",
       "bootstrap": "tools/bootstrap-markitdown-if-needed.ps1",
+      "pin": {
+        "version": "0.1.9",
+        "lock": "tools/requirements-oss-sidecars.lock.txt",
+        "uv": {
+          "version": "0.13.9",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-pc-windows-msvc.zip",
+          "sha256": "edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb",
+          "file": "uv-0.13.9-x86_64-pc-windows-msvc.zip"
+        },
+        "python": {
+          "version": "3.12.16+20261110",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+          "sha256": "355ee61b8207b91574491b1c6dc9b0ebb4408fc56bfafe498f3ef439314b52dc",
+          "file": "cpython-3.12.16-20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+        }
+      },
       "markers": ["runtime/oss-sidecars/venv/Scripts/markitdown.exe"],
       "default_selected": false
     },
@@ -121,6 +249,7 @@
       "detail": "큰 저장소를 모델에게 한 번에 넘길 때 씁니다. 설치할 때 인터넷 연결(npm)이 필요합니다. 약 20MB이며, 나중에 install.bat을 다시 실행해 받을 수도 있습니다.",
       "size_hint": "~20MB",
       "bootstrap": "tools/bootstrap-repomix-if-needed.ps1",
+      "pin": { "version": "1.19.0", "lock": "tools/oss-sidecars-package-lock.json" },
       "markers": ["runtime/oss-sidecars/node_modules/repomix/package.json"],
       "default_selected": false
     },
@@ -131,6 +260,12 @@
       "detail": "글자가 아니라 코드 구조로 찾을 때 씁니다. 용량이 작아 기본으로 체크되어 있으며, 원하지 않으면 체크를 끄면 됩니다. 약 15MB.",
       "size_hint": "~15MB",
       "bootstrap": "tools/bootstrap-ast-grep-if-needed.ps1",
+      "pin": {
+        "version": "0.45.0",
+        "url": "https://github.com/ast-grep/ast-grep/releases/download/0.45.0/app-x86_64-pc-windows-msvc.zip",
+        "sha256": "a1b5b7c06994992755d4cd0b9cf10c2f4a6e7b4a82d2810edee5985a59f67ac5",
+        "file": "ast-grep-0.45.0-x86_64-pc-windows-msvc.zip"
+      },
       "markers": ["runtime/oss-sidecars/bin/ast-grep.exe"],
       "default_selected": true
     }

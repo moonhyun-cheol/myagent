@@ -1,3 +1,5 @@
 # Portable OSS document sidecars (runtime/oss-sidecars/venv)
-# Install: tools/bootstrap-oss-sidecars.ps1
-markitdown[pptx,xlsx,xls,outlook]>=0.1.0
+# Install: tools/bootstrap-oss-sidecars.ps1 (bundled-pin uv + Python, uv pip install --require-hashes)
+# Exact versions + hashes: tools/requirements-oss-sidecars.lock.txt
+# Regenerate the lock: uv pip compile tools/requirements-oss-sidecars.txt --generate-hashes --python-version 3.12 --python-platform x86_64-pc-windows-msvc --no-header --emit-index-url -o tools/requirements-oss-sidecars.lock.txt
+markitdown[pptx,xlsx,xls,outlook]==0.1.9
