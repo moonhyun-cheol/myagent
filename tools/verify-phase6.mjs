@@ -45,6 +45,8 @@ try {
       mode: 'chat',
       model: 'provider:anthropic',
       attachments: [],
+      // Exercise the plain chat stream rather than the default Agent tools path.
+      execution_policy: { workspace_behavior: 'ask' },
     }),
   });
 
