@@ -44,7 +44,8 @@ export function buildTerminalEnv(source: NodeJS.ProcessEnv = process.env): NodeJ
   const out: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(source)) {
     if (value === undefined) continue;
-    if ((isSecretEnvName(name) || isAppInstanceEnvName(name)) && !allow.has(name.toUpperCase())) continue;
+    if (isAppInstanceEnvName(name)) continue;
+    if (isSecretEnvName(name) && !allow.has(name.toUpperCase())) continue;
     out[name] = value;
   }
   return out;
