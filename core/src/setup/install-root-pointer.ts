@@ -4,9 +4,8 @@
  *
  * File: %LOCALAPPDATA%\MYAgent\install-root.json (outside the install root).
  * Written by the installer right after INSTALL-DONE.txt (always) and by the core on boot.
- * Core boot only heals (B30): it never takes over a pointer that names another existing
- * install, and a development tree (root contains `.git`) only refreshes a pointer that
- * already names itself — booting a checkout/worktree must not redirect the real install.
+ * Core boot only heals a missing or stale pointer (B30). A development tree (root
+ * contains `.git`) never writes the pointer, even if it already names that tree.
  *
  * Contract: never throw — a pointer failure must not block install or startup.
  */
@@ -28,9 +27,9 @@ export interface InstallRootPointerResult {
   path: string | null;
   error?: string;
   doc?: InstallRootPointerDoc;
-  /** true when the boot rule left an existing pointer untouched (no write happened). */
+  /** true when the boot rule performed no write. */
   skipped?: boolean;
-  skipReason?: 'dev_tree' | 'other_install_present';
+  skipReason?: 'dev_tree' | 'install_present';
 }
 
 export interface InstallRootPointerOptions {
@@ -65,10 +64,6 @@ export function isDevelopmentTree(root: string): boolean {
   }
 }
 
-function samePath(a: string, b: string): boolean {
-  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
-}
 
 /** Root currently named by the pointer, or null when missing/unreadable/invalid. */
 function readPointedRoot(target: string): string | null {
@@ -85,16 +80,14 @@ function readPointedRoot(target: string): string | null {
 
 /**
  * B30 boot rule. Returns null when the boot may write, otherwise the reason to leave it.
- * - pointer names this root → refresh (keeps manifest_version current)
- * - this root is a development tree → never claim a missing or foreign pointer
- * - pointer names another root that still holds an install (manifest.json) → leave it
+ * - this root is a development tree → never write
+ * - pointer names a root that still holds an install (manifest.json) → leave it
  * - otherwise (missing, unreadable, or stale target) → heal
  */
 function bootSkipReason(target: string, root: string): InstallRootPointerResult['skipReason'] | null {
-  const pointed = readPointedRoot(target);
-  if (pointed && samePath(pointed, root)) return null;
   if (isDevelopmentTree(root)) return 'dev_tree';
-  if (pointed && existsSync(path.join(pointed, 'manifest.json'))) return 'other_install_present';
+  const pointed = readPointedRoot(target);
+  if (pointed && existsSync(path.join(pointed, 'manifest.json'))) return 'install_present';
   return null;
 }
 
