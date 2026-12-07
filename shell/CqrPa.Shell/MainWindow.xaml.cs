@@ -33,11 +33,19 @@ public partial class MainWindow : Window
     private Forms.ContextMenuStrip? _trayMenu;
     private bool _allowExit;
     private bool _minimizeToTrayOnClose = LoadMinimizeToTrayPreference();
+    private (bool Enabled, int IntervalMs) _updateSettings = LoadUpdateSettings();
+    private string _shellThemePreference = "system";
     private bool _shellDark;
 
     private bool _workspaceLoading;
 
-    internal UpdatePollingService? UpdatePolling { get; set; }
+    internal UpdatePollingService? UpdatePolling { get; private set; }
+
+    internal void ConfigureUpdatePolling(UpdatePollingService polling)
+    {
+        UpdatePolling = polling;
+        polling.ApplySettings(_updateSettings.Enabled, _updateSettings.IntervalMs);
+    }
 
     internal string CqrRoot => _cqrRoot;
 
@@ -80,6 +88,19 @@ public partial class MainWindow : Window
         UpdateMaximizeGlyph();
         MaximizeWorkArea.ApplyChrome(this, RootLayout, _restoredBorderThickness);
     }
+
+    private void PostCloseBehavior() => WebView.CoreWebView2?.PostWebMessageAsJson(
+        JsonSerializer.Serialize(new { type = "app.closeBehavior.current", minimizeToTray = _minimizeToTrayOnClose }));
+
+    private void PostUpdateSettings() => WebView.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new
+    {
+        type = "app.update.settings.current",
+        enabled = _updateSettings.Enabled,
+        pollIntervalMs = _updateSettings.IntervalMs,
+    }));
+
+    private void PostShellTheme() => WebView.CoreWebView2?.PostWebMessageAsJson(
+        JsonSerializer.Serialize(new { type = "app.theme.current", preference = _shellThemePreference }));
 
     private void TrySetWindowIcon()
     {
@@ -212,11 +233,17 @@ public partial class MainWindow : Window
                 case "inAppBrowser.openExternal":
                     OpenInDefaultBrowser(url ?? ActiveTab.Core?.Source);
                     break;
+                case "app.closeBehavior.get":
+                    PostCloseBehavior();
+                    break;
                 case "app.closeBehavior.set":
-                    var minimizeToTray = root.TryGetProperty("minimizeToTray", out var minimizeProperty)
-                        && minimizeProperty.ValueKind is JsonValueKind.True or JsonValueKind.False
-                        && minimizeProperty.GetBoolean();
-                    SetMinimizeToTrayOnClose(minimizeToTray);
+                    if (root.TryGetProperty("minimizeToTray", out var minimizeProperty)
+                        && minimizeProperty.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        SetMinimizeToTrayOnClose(minimizeProperty.GetBoolean());
+                    PostCloseBehavior();
+                    break;
+                case "app.theme.get":
+                    PostShellTheme();
                     break;
                 case "app.theme.set":
                 {
@@ -230,7 +257,8 @@ public partial class MainWindow : Window
                         && resolvedTheme is "light" or "dark"
                         && (themePreference == "system" || themePreference == resolvedTheme))
                     {
-                        ApplyShellTheme(themePreference, resolvedTheme == "dark", persist: true);
+                        ApplyShellTheme(themePreference, resolvedTheme == "dark", persist: themePreference != _shellThemePreference);
+                        PostShellTheme();
                     }
                     break;
                 }
@@ -244,18 +272,28 @@ public partial class MainWindow : Window
                     UpdatePolling?.TriggerFeedCheck(manualCheck);
                     break;
                 }
+                case "app.update.settings.get":
+                    PostUpdateSettings();
+                    break;
                 case "app.update.settings":
                 {
-                    var enabled = !root.TryGetProperty("enabled", out var enabledProperty)
-                        || (enabledProperty.ValueKind is JsonValueKind.True or JsonValueKind.False
-                            && enabledProperty.GetBoolean());
-                    int? pollIntervalMs = null;
+                    var settings = _updateSettings;
+                    if (root.TryGetProperty("enabled", out var enabledProperty)
+                        && enabledProperty.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        settings.Enabled = enabledProperty.GetBoolean();
                     if (root.TryGetProperty("pollIntervalMs", out var pollProperty)
-                        && pollProperty.TryGetInt32(out var pollMs))
+                        && pollProperty.ValueKind == JsonValueKind.Number && pollProperty.TryGetInt32(out var pollMs)
+                        && pollMs is 900_000 or 1_800_000 or 3_600_000)
                     {
-                        pollIntervalMs = pollMs;
+                        settings.IntervalMs = pollMs;
                     }
-                    UpdatePolling?.ApplySettings(enabled, pollIntervalMs);
+                    if (settings != _updateSettings)
+                    {
+                        _updateSettings = settings;
+                        SaveShellSettings();
+                        UpdatePolling?.ApplySettings(settings.Enabled, settings.IntervalMs);
+                    }
+                    PostUpdateSettings();
                     break;
                 }
                 case "filePicker.open":
@@ -626,12 +664,12 @@ public partial class MainWindow : Window
     }
 
     private static string TrayPreferencePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        CqrPaths.LocalApplicationData(),
         "MYAgent",
         "shell-settings.json");
 
     private static string ShellThemePreferencePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        CqrPaths.LocalApplicationData(),
         "MYAgent",
         "shell-theme.json");
 
@@ -673,6 +711,7 @@ public partial class MainWindow : Window
 
     private void ApplyShellTheme(string preference, bool dark, bool persist)
     {
+        _shellThemePreference = preference;
         _shellDark = dark;
         var colors = dark
             ? new[] { "#15171a", "#1d2024", "#484c52", "#eceff3", "#aeb4bd", "#30353c", "#3a4048", "#263a38", "#70cbbd", "#484c52", "#6b727c" }
@@ -725,13 +764,35 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void SaveMinimizeToTrayPreference(bool enabled)
+    private static (bool Enabled, int IntervalMs) LoadUpdateSettings()
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(TrayPreferencePath));
+            var root = document.RootElement;
+            var enabled = !root.TryGetProperty("updateAutoCheckEnabled", out var autoCheck) || autoCheck.ValueKind != JsonValueKind.False;
+            var interval = root.TryGetProperty("updatePollIntervalMs", out var intervalMs)
+                && intervalMs.ValueKind == JsonValueKind.Number && intervalMs.TryGetInt32(out var stored)
+                && stored is 900_000 or 1_800_000 or 3_600_000 ? stored : UpdatePollingService.DefaultPollMs;
+            return (enabled, interval);
+        }
+        catch { return (true, UpdatePollingService.DefaultPollMs); }
+    }
+
+    private void SaveShellSettings()
     {
         try
         {
             var directory = Path.GetDirectoryName(TrayPreferencePath);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(TrayPreferencePath, JsonSerializer.Serialize(new { minimizeToTrayOnClose = enabled }));
+            var temporaryPath = TrayPreferencePath + $".{Environment.ProcessId}.tmp";
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new
+            {
+                minimizeToTrayOnClose = _minimizeToTrayOnClose,
+                updateAutoCheckEnabled = _updateSettings.Enabled,
+                updatePollIntervalMs = _updateSettings.IntervalMs,
+            }));
+            File.Move(temporaryPath, TrayPreferencePath, overwrite: true);
         }
         catch
         {
@@ -742,7 +803,7 @@ public partial class MainWindow : Window
     private void SetMinimizeToTrayOnClose(bool enabled)
     {
         _minimizeToTrayOnClose = enabled;
-        SaveMinimizeToTrayPreference(enabled);
+        SaveShellSettings();
         if (enabled) EnsureTrayIcon();
         else DisposeTrayIcon();
     }

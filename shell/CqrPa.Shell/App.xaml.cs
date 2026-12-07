@@ -104,7 +104,7 @@ public partial class App : Application
         if (updateService is not null)
         {
             _updatePolling = new UpdatePollingService(win, root, _api.Port, updateService);
-            win.UpdatePolling = _updatePolling;
+            win.ConfigureUpdatePolling(_updatePolling);
             win.ContentRendered += async (_, _) =>
             {
                 try

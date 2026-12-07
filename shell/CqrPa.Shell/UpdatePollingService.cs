@@ -215,7 +215,7 @@ internal sealed class UpdatePromptDeclinedException : Exception
 
 internal sealed class UpdatePollingService : IDisposable
 {
-    private const int DefaultPollMs = 60 * 60 * 1000;
+    internal const int DefaultPollMs = 60 * 60 * 1000;
     private const int MinPollMs = 15 * 60 * 1000;
     private const int MaxPollMs = 24 * 60 * 60 * 1000;
     private const int DefaultIdleWatchMs = 60 * 1000;
@@ -276,7 +276,7 @@ internal sealed class UpdatePollingService : IDisposable
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         await Task.Delay(750, cancellationToken);
         await CheckFeedAsync(cancellationToken);
-        StartFeedPollTimer();
+        if (_feedPollTimer is null) StartFeedPollTimer();
     }
 
     public void TriggerFeedCheck(bool manual = false)

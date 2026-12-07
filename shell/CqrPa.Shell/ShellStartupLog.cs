@@ -24,7 +24,7 @@ internal static class ShellStartupLog
         {
             if (!string.IsNullOrWhiteSpace(_root))
                 return Path.Combine(_root, "data", "logs", "shell-startup.log");
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var local = CqrPaths.LocalApplicationData();
             return Path.Combine(local, "MYAgent", "shell-startup.log");
         }
     }

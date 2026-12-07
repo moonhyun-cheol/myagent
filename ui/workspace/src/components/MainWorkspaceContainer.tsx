@@ -4,7 +4,7 @@ import type { WorkspaceMode } from '../types';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { countAutomationFeedUnread, markAutomationFeedRead, openWorkspaceRootInExplorer } from '../api/myAgentClient';
 import { BrowserPane } from './BrowserPane';
-import { APP_PREFERENCES_CHANGED_EVENT, syncMinimizeToTrayOnClose } from '../lib/appPreferences';
+
 import { subscribeInAppBrowserActivation } from '../lib/inAppBrowserBridge';
 import { ChatPane } from './ChatPane';
 import { GeminiNavSidebar, type AppSurface } from './GeminiNavSidebar';
@@ -144,12 +144,7 @@ export function MainWorkspaceContainer() {
   const [activeSurface, setActiveSurface] = useState<AppSurface>('chat');
   const [automationUnread, setAutomationUnread] = useState(0);
   const detachedMode = new URLSearchParams(window.location.search).get('preview') as WorkspaceMode | null;
-  useEffect(() => {
-    const syncPreference = () => syncMinimizeToTrayOnClose();
-    syncPreference();
-    window.addEventListener(APP_PREFERENCES_CHANGED_EVENT, syncPreference);
-    return () => window.removeEventListener(APP_PREFERENCES_CHANGED_EVENT, syncPreference);
-  }, []);
+
   useEffect(() => {
     if (isAvailableWorkspacePreviewMode(detachedMode)) setMode(detachedMode);
   }, [detachedMode, setMode]);

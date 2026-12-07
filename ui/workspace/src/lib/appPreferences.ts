@@ -13,6 +13,8 @@ export const UPDATE_POLL_INTERVAL_OPTIONS = [
 
 type ShellWebViewHost = {
   postMessage: (message: unknown) => void;
+  addEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void;
+  removeEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void;
 };
 
 function shellWebView(): ShellWebViewHost | null {
@@ -37,36 +39,60 @@ export function loadUpdatePollIntervalMs(): number {
   return UPDATE_POLL_INTERVAL_OPTIONS.some((option) => option.ms === stored) ? stored : fallback;
 }
 
-export function syncMinimizeToTrayOnClose(enabled = loadMinimizeToTrayOnClose()): void {
-  shellWebView()?.postMessage({ type: 'app.closeBehavior.set', minimizeToTray: enabled });
+export function subscribeCloseBehavior(onValue: (value: boolean) => void): () => void {
+  const shell = shellWebView();
+  if (!shell) {
+    onValue(loadMinimizeToTrayOnClose());
+    return () => {};
+  }
+  const listener = ({ data }: MessageEvent) => {
+    if (data?.type !== 'app.closeBehavior.current' || typeof data.minimizeToTray !== 'boolean') return;
+    try { localStorage.setItem(MINIMIZE_TO_TRAY_STORAGE_KEY, String(data.minimizeToTray)); } catch { /* cache only */ }
+    onValue(data.minimizeToTray);
+  };
+  shell.addEventListener('message', listener);
+  shell.postMessage({ type: 'app.closeBehavior.get' });
+  return () => shell.removeEventListener('message', listener);
 }
 
-export function syncUpdateSettings(
-  enabled = loadUpdateAutoCheckEnabled(),
-  pollIntervalMs = loadUpdatePollIntervalMs(),
-): void {
-  shellWebView()?.postMessage({
-    type: 'app.update.settings',
-    enabled,
-    pollIntervalMs,
-  });
+export function subscribeUpdateSettings(onValue: (enabled: boolean, pollIntervalMs: number) => void): () => void {
+  const shell = shellWebView();
+  if (!shell) {
+    onValue(loadUpdateAutoCheckEnabled(), loadUpdatePollIntervalMs());
+    return () => {};
+  }
+  const listener = ({ data }: MessageEvent) => {
+    if (data?.type !== 'app.update.settings.current' || typeof data.enabled !== 'boolean'
+      || !UPDATE_POLL_INTERVAL_OPTIONS.some(option => option.ms === data.pollIntervalMs)) return;
+    try {
+      localStorage.setItem(UPDATE_AUTO_CHECK_STORAGE_KEY, String(data.enabled));
+      localStorage.setItem(UPDATE_POLL_INTERVAL_STORAGE_KEY, String(data.pollIntervalMs));
+    } catch { /* cache only */ }
+    onValue(data.enabled, data.pollIntervalMs);
+  };
+  shell.addEventListener('message', listener);
+  shell.postMessage({ type: 'app.update.settings.get' });
+  return () => shell.removeEventListener('message', listener);
 }
 
 export function saveMinimizeToTrayOnClose(enabled: boolean): void {
-  durableSetItem(MINIMIZE_TO_TRAY_STORAGE_KEY, String(enabled));
-  syncMinimizeToTrayOnClose(enabled);
+  const shell = shellWebView();
+  if (shell) shell.postMessage({ type: 'app.closeBehavior.set', minimizeToTray: enabled });
+  else durableSetItem(MINIMIZE_TO_TRAY_STORAGE_KEY, String(enabled));
   window.dispatchEvent(new CustomEvent(APP_PREFERENCES_CHANGED_EVENT));
 }
 
 export function saveUpdateAutoCheckEnabled(enabled: boolean): void {
-  durableSetItem(UPDATE_AUTO_CHECK_STORAGE_KEY, String(enabled));
-  syncUpdateSettings(enabled, loadUpdatePollIntervalMs());
+  const shell = shellWebView();
+  if (shell) shell.postMessage({ type: 'app.update.settings', enabled });
+  else durableSetItem(UPDATE_AUTO_CHECK_STORAGE_KEY, String(enabled));
   window.dispatchEvent(new CustomEvent(APP_PREFERENCES_CHANGED_EVENT));
 }
 
 export function saveUpdatePollIntervalMs(ms: number): void {
-  durableSetItem(UPDATE_POLL_INTERVAL_STORAGE_KEY, String(ms));
-  syncUpdateSettings(loadUpdateAutoCheckEnabled(), ms);
+  const shell = shellWebView();
+  if (shell) shell.postMessage({ type: 'app.update.settings', pollIntervalMs: ms });
+  else durableSetItem(UPDATE_POLL_INTERVAL_STORAGE_KEY, String(ms));
   window.dispatchEvent(new CustomEvent(APP_PREFERENCES_CHANGED_EVENT));
 }
 

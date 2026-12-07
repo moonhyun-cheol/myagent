@@ -2,6 +2,15 @@ namespace CqrPa.Shell;
 
 public static class CqrPaths
 {
+    // Match the Node side: an explicitly supplied LOCALAPPDATA isolates desktop state.
+    internal static string LocalApplicationData()
+    {
+        var configured = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        return !string.IsNullOrWhiteSpace(configured) && Path.IsPathFullyQualified(configured)
+            ? Path.GetFullPath(configured)
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    }
+
     public static string ResolveCqrRoot() => ResolveCqrRoot(out _);
 
     /// <summary>

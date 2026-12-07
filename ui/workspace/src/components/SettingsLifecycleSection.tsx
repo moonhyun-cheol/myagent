@@ -1,27 +1,27 @@
 import { ArrowClockwise, Power } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import {
-  loadMinimizeToTrayOnClose,
-  loadUpdateAutoCheckEnabled,
-  loadUpdatePollIntervalMs,
+
+
   saveMinimizeToTrayOnClose,
   saveUpdateAutoCheckEnabled,
   saveUpdatePollIntervalMs,
-  syncMinimizeToTrayOnClose,
-  syncUpdateSettings,
+  subscribeCloseBehavior,
+  subscribeUpdateSettings,
   triggerUpdateCheckNow,
   UPDATE_POLL_INTERVAL_OPTIONS,
 } from '../lib/appPreferences';
 
 export function SettingsLifecycleSection({ readOnly }: { readOnly: boolean }) {
-  const [minimizeToTray, setMinimizeToTray] = useState(loadMinimizeToTrayOnClose);
-  const [updateAutoCheck, setUpdateAutoCheck] = useState(loadUpdateAutoCheckEnabled);
-  const [pollIntervalMs, setPollIntervalMs] = useState(loadUpdatePollIntervalMs);
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean | null>(null);
+  const [updateAutoCheck, setUpdateAutoCheck] = useState<boolean | null>(null);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(UPDATE_POLL_INTERVAL_OPTIONS[0].ms);
 
-  useEffect(() => {
-    syncMinimizeToTrayOnClose();
-    syncUpdateSettings();
-  }, []);
+  useEffect(() => subscribeCloseBehavior(setMinimizeToTray), []);
+  useEffect(() => subscribeUpdateSettings((enabled, interval) => {
+    setUpdateAutoCheck(enabled);
+    setPollIntervalMs(interval);
+  }), []);
 
   const updateMinimizeToTray = (enabled: boolean) => {
     setMinimizeToTray(enabled);
@@ -59,8 +59,8 @@ export function SettingsLifecycleSection({ readOnly }: { readOnly: boolean }) {
           </span>
           <input
             type="checkbox"
-            checked={minimizeToTray}
-            disabled={readOnly}
+            checked={minimizeToTray ?? false}
+            disabled={readOnly || minimizeToTray === null}
             onChange={(event) => updateMinimizeToTray(event.target.checked)}
             className="mt-1 h-4 w-4 shrink-0 accent-accent"
             aria-label="종료 시 트레이에서 계속 실행"
@@ -78,8 +78,8 @@ export function SettingsLifecycleSection({ readOnly }: { readOnly: boolean }) {
             </span>
             <input
               type="checkbox"
-              checked={updateAutoCheck}
-              disabled={readOnly}
+              checked={updateAutoCheck ?? false}
+              disabled={readOnly || updateAutoCheck === null}
               onChange={(event) => updateAutoCheckSetting(event.target.checked)}
               className="mt-1 h-4 w-4 shrink-0 accent-accent"
               aria-label="업데이트 자동 확인"

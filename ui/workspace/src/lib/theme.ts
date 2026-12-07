@@ -12,18 +12,19 @@ let preference = load();
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 let snapshot = { preference, resolved: preference === 'system' ? (media.matches ? 'dark' : 'light') : preference };
 
-function syncShellTheme(resolved: 'light' | 'dark') {
-  const webview = (window as unknown as {
-    chrome?: { webview?: { postMessage: (message: unknown) => void } };
-  }).chrome?.webview;
-  webview?.postMessage({ type: 'app.theme.set', preference, resolved });
-}
+const webview = (window as unknown as {
+  chrome?: { webview?: {
+    postMessage: (message: unknown) => void;
+    addEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void;
+  } };
+}).chrome?.webview;
+let shellThemeReceived = false;
 
 function apply() {
   const resolved: 'light' | 'dark' = preference === 'system' ? (media.matches ? 'dark' : 'light') : preference;
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved;
-  syncShellTheme(resolved);
+
   if (snapshot.preference === preference && snapshot.resolved === resolved) return;
   snapshot = { preference, resolved };
   listeners.forEach(listener => listener());
@@ -32,22 +33,35 @@ function apply() {
 /** Call before React mounts, so native controls and the initial paint agree. */
 export function initializeTheme() {
   apply();
+  webview?.addEventListener('message', ({ data }) => {
+    if (data?.type !== 'app.theme.current' || !['system', 'light', 'dark'].includes(data.preference)) return;
+    shellThemeReceived = true;
+    preference = valid(data.preference);
+    try { localStorage.setItem(THEME_KEY, preference); } catch { /* cache only */ }
+    apply();
+  });
+  webview?.postMessage({ type: 'app.theme.get' });
 }
 
 /** Re-read after durable UI state hydration replaced the per-origin cache. */
 export function reloadThemePreference() {
-  preference = load();
+  if (!webview || !shellThemeReceived) preference = load();
   apply();
 }
 media.addEventListener('change', apply);
 window.addEventListener('storage', event => {
-  if (event.key !== THEME_KEY && event.key !== null) return;
+  if (webview || (event.key !== THEME_KEY && event.key !== null)) return;
   preference = load();
   apply();
 });
 
 export function setThemePreference(value: ThemePreference): boolean {
   preference = valid(value);
+  if (webview) {
+    apply();
+    webview.postMessage({ type: 'app.theme.set', preference, resolved: snapshot.resolved });
+    return true;
+  }
   let saved = true;
   try { durableSetItem(THEME_KEY, preference); } catch { saved = false; }
   apply();

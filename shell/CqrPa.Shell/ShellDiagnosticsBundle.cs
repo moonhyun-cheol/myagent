@@ -58,7 +58,7 @@ internal static class ShellDiagnosticsBundle
             }
 
             var local = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MYAgent");
+                CqrPaths.LocalApplicationData(), "MYAgent");
             AddFile(zip, Path.Combine(local, "shell-startup.log"), "localappdata/shell-startup.log", notes);
             AddFile(zip, Path.Combine(local, "install-root.json"), "localappdata/install-root.json", notes);
 
