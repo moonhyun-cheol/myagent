@@ -2257,6 +2257,12 @@ export async function deleteAttachment(id: string, ownerSessionId?: string): Pro
   }).catch(() => {});
 }
 
+export class ChatStreamDisconnectedError extends Error {
+  constructor(cause?: unknown) {
+    super('응답 연결이 끊겼습니다. 서버의 작업 종료를 확인하는 중입니다.', { cause });
+  }
+}
+
 export async function streamChat(
   opts: {
     message: string;
@@ -2327,7 +2333,10 @@ export async function streamChat(
   try {
   while (true) {
     assertCurrent();
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch((cause: unknown) => {
+      assertCurrent();
+      throw new ChatStreamDisconnectedError(cause);
+    });
     assertCurrent();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
@@ -2490,7 +2499,7 @@ export async function streamChat(
       }
     }
   }
-  if (!terminalEvent) throw new Error('응답 연결이 종료되었습니다. 서버 정지를 확인합니다.');
+  if (!terminalEvent) throw new ChatStreamDisconnectedError();
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
