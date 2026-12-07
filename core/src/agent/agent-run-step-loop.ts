@@ -1548,8 +1548,18 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
 
   const persisted = persistContinuationSnapshot('실행 상한 도달 · 재개 상태 저장');
   const modelContent = (state.lastModelOutput || state.answerBuf).trim();
+  // B41: the stop reason belongs in the answer body too. A run whose last step was a
+  // tool call has no text, and the empty-reply fallback would hide why it stopped.
+  const stopLine = budgetStopReason
+    ? `멈춘 이유: ${budgetStopReason}`
+    : `멈춘 이유: 실행 단계 상한(${stepLimit} 스텝)에 도달했습니다.`;
+  const stopBody = modelContent
+    ? `${modelContent}\n\n> ${stopLine}`
+    : persisted.saved
+      ? `${stopLine}\n\n「이어서 진행」이라고 보내면 저장된 재개 상태에서 이어갑니다.`
+      : stopLine;
   return state.finish({
-    content: modelContent,
+    content: stopBody,
     model: persisted.snapshot.model ?? state.lastModel,
     steps: state.steps,
     applicationNotice: {
