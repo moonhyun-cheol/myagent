@@ -62,6 +62,7 @@ import {
   toMessageUsage,
 } from '../agent/agent-usage-carry.js';
 import { reviewToolApproval } from '../agent/approval-auto-review.js';
+import { appendAgentAuditEvent } from '../agent/agent-audit-ledger.js';
 import { queueAutoErrorReport } from '../support/error-report-service.js';
 import { resolveRequestedModelForSession } from './session-context.js';
 import {
@@ -1251,6 +1252,20 @@ export class ChatOrchestrator {
                   session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
                 const waited = await wait;
+                if (waited.reason === 'approved' || waited.reason === 'rejected') {
+                  try {
+                    appendAgentAuditEvent(this.cqrRoot, {
+                      type: 'budget_approval',
+                      sessionId,
+                      tool: 'step_budget',
+                      ok: waited.approved,
+                      steps: facts.stepsUsed,
+                      detail: `trigger=${byTime ? 'time' : 'steps'} outcome=${waited.reason} approval_id=${id}`,
+                    });
+                  } catch {
+                    // A ledger error must not change the user's decision.
+                  }
+                }
                 if (!waited.approved) {
                   // B42: say whether the card was rejected or expired without an answer.
                   const cardMinutes = Math.round(TOOL_APPROVAL_TIMEOUT_MS / 60_000);

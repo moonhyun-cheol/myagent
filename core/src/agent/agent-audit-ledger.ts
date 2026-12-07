@@ -27,6 +27,7 @@ export type AgentAuditEventType =
   | 'turn_decision'
   | 'approval_review'
   | 'budget_review'
+  | 'budget_approval'
   | 'web_action';
 
 /** Browser / web download / user MCP action (see web-action-audit.ts). Host only — never path, query or values. */
