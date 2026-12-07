@@ -812,6 +812,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       });
       if (hitl.needed) {
         let approved = false;
+        let denyReason: 'user_rejected' | 'timeout' = 'user_rejected';
         // SSH gate: a remote command runs only on a person's own Accept in the chat UI.
         // Autopilot / reviewer / scheduler free-pass outcomes and headless confirm=true
         // are all refused here, independent of what the approval callback decided.
@@ -856,6 +857,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             ...(state.untrustedSourcesSeen.size ? { untrustedSourcesInRun: [...state.untrustedSourcesSeen] } : {}),
           }));
           approved = outcome.approved && (!humanOnly || outcome.by === 'user');
+          if (!outcome.approved && outcome.denyReason === 'timeout') denyReason = 'timeout';
           if (!approved) {
             /* denied, or a non-human approval of a human-only tool */
           } else if (outcome.approved && outcome.by === 'reviewer') {
@@ -897,7 +899,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           continue;
         }
         if (!approved) {
-          const output = formatApprovalDenied(execCall.function.name, 'user_rejected');
+          const output = formatApprovalDenied(execCall.function.name, denyReason);
           if (isAuditedWebTool(execCall.function.name)) {
             recordWebActionAudit({
               cqrRoot: state.opts.cqrRoot, sessionId: state.opts.sessionId,
@@ -905,7 +907,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             });
           }
           loopGuard.noteResult(execCall, output);
-          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (거절됨)`);
+          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (${denyReason === 'timeout' ? '승인 시간 초과' : '거절됨'})`);
           pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
           continue;
         }

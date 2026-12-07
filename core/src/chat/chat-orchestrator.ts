@@ -43,7 +43,7 @@ import {
 import { isOrgSkillMode } from '../skills/organization-skill-store.js';
 import { isUserSkillMode } from '../skills/user-skill-store.js';
 import { formatChatErrorMessage, isUpstreamConnectionDrop } from '../debug-session-log.js';
-import { createToolApprovalId, TOOL_APPROVAL_TIMEOUT_MS, waitForToolApproval } from '../agent/tool-approval.js';
+import { createToolApprovalId, TOOL_APPROVAL_TIMEOUT_MS, waitForToolApprovalOutcome } from '../agent/tool-approval.js';
 import {
   STEP_BUDGET_EXTENSION,
   STEP_BUDGET_MAX_AUTO_GRANTS,
@@ -1170,7 +1170,7 @@ export class ChatOrchestrator {
                   sseEvent(res, { type: 'status', text: `모델 판단 보류 · 사용자 승인 필요 — ${review.reason}` });
                 }
                 const approvalTimeoutMs = approvalReq.timeoutMs ?? TOOL_APPROVAL_TIMEOUT_MS;
-                const wait = waitForToolApproval(approvalReq.id, { signal, timeoutMs: approvalTimeoutMs });
+                const wait = waitForToolApprovalOutcome(approvalReq.id, { signal, timeoutMs: approvalTimeoutMs });
                 sseEvent(res, {
                   type: 'tool_approval',
                   id: approvalReq.id,
@@ -1185,7 +1185,10 @@ export class ChatOrchestrator {
                   timeout_ms: approvalTimeoutMs,
                   session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
-                return wait;
+                const waited = await wait;
+                if (waited.approved) return true;
+                // B42: an expired card is recorded as a timeout, not as a rejection.
+                return { approved: false, by: 'user', denyReason: waited.reason === 'timeout' ? 'timeout' : 'user_rejected' };
               },
               // A안: reviewer says continue/redirect → 「나 대신 승인」/Autopilot grant +50
               // automatically (max 2 per run); otherwise, or after that, the user is asked.
@@ -1222,7 +1225,7 @@ export class ChatOrchestrator {
                   return { extend: STEP_BUDGET_EXTENSION, auto: true, note: formatStepBudgetExtensionNote(review, STEP_BUDGET_EXTENSION, 'auto') };
                 }
                 const id = createToolApprovalId();
-                const wait = waitForToolApproval(id, { signal });
+                const wait = waitForToolApprovalOutcome(id, { signal });
                 const why = review.reviewer === 'unavailable' ? '검토 모델을 쓸 수 없어 직접 확인이 필요합니다' : `검토 모델 판단: ${verdictLabel} — ${review.reason}`;
                 sseEvent(res, {
                   type: 'tool_approval',
@@ -1247,11 +1250,18 @@ export class ChatOrchestrator {
                   timeout_ms: TOOL_APPROVAL_TIMEOUT_MS,
                   session_title: this.sessionStore.loadMeta(sessionId)?.title ?? '',
                 });
-                const approved = await wait;
-                if (!approved) {
-                  return { extend: 0, stopReason: byTime
-                    ? `작업 ${elapsedLabel} 경과 후 계속 진행을 승인하지 않아 멈췄습니다.`
-                    : '추가 실행 예산을 승인하지 않아 멈췄습니다.' };
+                const waited = await wait;
+                if (!waited.approved) {
+                  // B42: say whether the card was rejected or expired without an answer.
+                  const cardMinutes = Math.round(TOOL_APPROVAL_TIMEOUT_MS / 60_000);
+                  const what = byTime ? `작업 ${elapsedLabel} 경과 후 계속 진행` : '추가 실행 예산';
+                  const stopReason = waited.reason === 'timeout'
+                    ? `${what} 확인 카드에 ${cardMinutes}분 동안 응답이 없어 멈췄습니다.`
+                    : waited.reason === 'aborted'
+                      ? `${what} 확인 중에 실행이 중지되었습니다.`
+                      : `${what}을 거절해 멈췄습니다.`;
+                  sseEvent(res, { type: 'status', text: stopReason });
+                  return { extend: 0, stopReason };
                 }
                 const granted = review.reviewer === 'unavailable' || review.verdict === 'stop_ask_user'
                   ? { ...review, verdict: 'continue' as const, reason: '사용자가 직접 승인했습니다.' }
