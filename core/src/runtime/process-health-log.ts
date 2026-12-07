@@ -6,8 +6,8 @@ import path from 'node:path';
  *
  * - `crash`: uncaught exception / unhandled rejection that is about to end the process.
  *   Uses `uncaughtExceptionMonitor`, so Node's default crash semantics stay unchanged.
- * - `exit`: normal exit with code and uptime. A missing `exit` line after `start` means the
- *   process was killed from outside (Task Manager, shell kill, power loss).
+ * - `exit`: exit handler ran and recorded code and uptime. No `exit` line does not identify
+ *   the cause: ordinary shell shutdown can also terminate Node before this handler runs.
  * - `event_loop_stall`: the single JS thread was blocked long enough for the UI to look
  *   frozen. Very long gaps are labeled as possible PC sleep instead.
  *
