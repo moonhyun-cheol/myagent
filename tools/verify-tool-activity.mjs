@@ -209,7 +209,11 @@ try {
   const timeout = await runTerminalCommandAsync(temp, 'Start-Sleep -Seconds 20', { timeoutMs: 250 });
   assert.equal(timeout.ok, false); assert.equal(timeout.exit_code, null); assert.match(timeout.stderr, /timed out/);
   const blocked = await runTerminalCommandAsync(temp, 'git push');
-  assert.equal(blocked.ok, false); assert.match(blocked.stderr, /safety policy/);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.stderr, /git push requires user approval for this exact command/);
+  const forceBlocked = await runTerminalCommandAsync(temp, 'git push --force');
+  assert.equal(forceBlocked.ok, false);
+  assert.match(forceBlocked.stderr, /safety policy: git force push/);
   pass('cancel, timeout, cleanup, unchanged command policy');
 
   const failures = [];
