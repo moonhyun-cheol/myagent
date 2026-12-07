@@ -24,7 +24,7 @@ async function askToolApprovalDecision(
     /** Which conversation asked — several chats may wait for approval at once. */
     sessionTitle?: string;
     /** Debug mode: the agent asks the user to reproduce; same card, different wording. */
-    kind?: 'repro';
+    kind?: 'repro' | 'budget-steps' | 'budget-time';
     timeoutMs?: number;
   },
   signal?: AbortSignal,
@@ -53,15 +53,18 @@ async function askToolApprovalDecision(
     ? '\n\n허용 범위: 현재 작업이 끝날 때까지 해당 위치의 읽기만 허용'
     : '\n\n허용 범위: 이번 실행 1회';
   const repro = details?.kind === 'repro';
+  const budgetTitle = details?.kind === 'budget-time' ? '작업 시간 점검'
+    : details?.kind === 'budget-steps' ? '단계 예산 연장' : undefined;
   const reproMinutes = details?.timeoutMs ? Math.round(details.timeoutMs / 60_000) : 0;
   const approvalMessage = repro
     ? `${summary}\n\n재현을 마친 뒤 「재현 완료」를 눌러 주세요. 기록은 앱이 직접 읽습니다.${reproMinutes ? `\n${reproMinutes}분 안에 누르지 않으면 취소됩니다.` : ''}`
-    : `${accessLabel}\n\n${summary}${targetText}${expiryText}`;
+    : budgetTitle ? `${summary}\n\n계속하지 않으면 이번 작업을 여기서 멈춥니다.`
+      : `${accessLabel}\n\n${summary}${targetText}${expiryText}`;
   const sessionTitle = details?.sessionTitle?.trim();
   const context = sessionTitle ? `대화: ${sessionTitle}` : undefined;
   const notificationId = showUserNotification({
     kind: 'approval',
-    title: repro ? '재현이 필요합니다' : danger ? '위험 작업 승인이 필요합니다' : '승인이 필요합니다',
+    title: budgetTitle ?? (repro ? '재현이 필요합니다' : danger ? '위험 작업 승인이 필요합니다' : '승인이 필요합니다'),
     message: context ? `${context}\n${summary}` : summary,
     persistent: true,
     actionLabel: '검토하기',
@@ -70,12 +73,12 @@ async function askToolApprovalDecision(
   try {
     return await confirmDialog({
       signal,
-      title: repro ? '재현 요청' : danger ? '위험 작업 승인' : '접근 승인',
+      title: budgetTitle ?? (repro ? '재현 요청' : danger ? '위험 작업 승인' : '접근 승인'),
       message: `${danger ? '[위험] ' : ''}${approvalMessage}`,
       context,
       danger,
-      confirmLabel: repro ? '재현 완료' : '승인',
-      cancelLabel: repro ? '취소' : '거절',
+      confirmLabel: budgetTitle ? (details?.kind === 'budget-time' ? '계속 진행' : '단계 늘리기') : repro ? '재현 완료' : '승인',
+      cancelLabel: budgetTitle ? '여기서 멈추기' : repro ? '취소' : '거절',
       presentation: 'approval',
       ...sticky,
     });
@@ -2438,7 +2441,14 @@ export async function streamChat(
           : undefined;
         const expires = evt.expires === 'run' || evt.expires === 'once' ? evt.expires : undefined;
         const sessionTitle = typeof evt.session_title === 'string' ? evt.session_title : undefined;
-        const kind = evt.kind === 'repro' ? 'repro' as const : undefined;
+        let budgetKind: 'budget-time' | 'budget-steps' | undefined;
+        if (evt.tool === 'step_budget') {
+          let trigger: unknown;
+          try { trigger = JSON.parse(String(evt.args_preview ?? ''))?.trigger; } catch { /* step budget fallback */ }
+          budgetKind = trigger === 'time' ? 'budget-time' : 'budget-steps';
+          handlers.onStatus?.(budgetKind === 'budget-time' ? '작업 시간 점검 · 응답 대기 중' : '단계 예산 연장 · 응답 대기 중');
+        }
+        const kind = budgetKind ?? (evt.kind === 'repro' ? 'repro' as const : undefined);
         // Close the dialog (queued or shown) shortly before the server stops waiting,
         // so a late click can never be reported as 「승인됨」 for a request already denied.
         const timeoutMs = typeof evt.timeout_ms === 'number' && evt.timeout_ms > 0 ? evt.timeout_ms : 0;
@@ -2471,9 +2481,9 @@ export async function streamChat(
         const expired = timedOut || ack?.status === 404;
         handlers.onStatus?.(kind === 'repro'
           ? expired ? '재현 대기 시간이 지나 취소됨' : approved ? '재현 완료 · 기록 분석 중…' : '재현 취소됨'
-          : expired
-            ? '승인 대기 시간이 지나 거절됨'
-            : approved ? '승인됨 · 계속…' : '거절됨');
+          : budgetKind
+            ? expired ? '점검 응답 시간이 지났습니다' : approved ? '계속 진행합니다…' : '여기서 멈춥니다'
+            : expired ? '승인 대기 시간이 지나 거절됨' : approved ? '승인됨 · 계속…' : '거절됨');
       } else if (type === 'stopped') {
         terminalEvent = true;
         handlers.onDone?.({ model: '중지됨', usage: parseUsageEvent(evt.usage) });
