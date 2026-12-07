@@ -42,6 +42,7 @@ internal static class UpdateApplyCoordinator
         Window owner,
         UpdateService updateService,
         AvailableUpdate update,
+        Func<CancellationToken, Task<bool>> queryUpdateGate,
         CancellationToken cancellationToken)
     {
         if (owner is MainWindow mainWindow) mainWindow.RestoreFromTray();
@@ -69,6 +70,7 @@ internal static class UpdateApplyCoordinator
         using var downloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var userCanceledDownload = false;
         var updaterLaunched = false;
+        DownloadedUpdate? downloaded = null;
         UpdateProgressWindow? progressWindow = null;
         try
         {
@@ -80,10 +82,22 @@ internal static class UpdateApplyCoordinator
             };
             progressWindow.Show();
             owner.IsEnabled = false;
-            var downloaded = await updateService.DownloadAsync(
+            downloaded = await updateService.DownloadAsync(
                 update,
                 downloadCancellation.Token,
                 progressWindow);
+            if (!await queryUpdateGate(downloadCancellation.Token))
+            {
+                downloadCancellation.Token.ThrowIfCancellationRequested();
+                updateService.LogFailure("apply-deferred", new InvalidOperationException("Update gate no longer ready after download."));
+                progressWindow.AllowClose();
+                progressWindow.Close();
+                progressWindow = null;
+                owner.IsEnabled = true;
+                ShowUpdateInfo(owner, "지금은 안전하게 설치할 수 없어 업데이트를 미뤘습니다. 설치 가능한 상태가 되면 다시 안내합니다.");
+                return;
+            }
+            downloadCancellation.Token.ThrowIfCancellationRequested();
             progressWindow.SetStatus("설치를 시작하고 앱을 다시 실행합니다…");
             progressWindow.DisableCancel();
             progressWindow.AllowClose();
@@ -148,6 +162,7 @@ internal static class UpdateApplyCoordinator
                 progressWindow.AllowClose();
                 progressWindow.Close();
             }
+            if (downloaded is not null && !updaterLaunched) updateService.DiscardDownload(downloaded);
             if (owner.IsVisible) owner.IsEnabled = true;
         }
     }
@@ -414,6 +429,7 @@ internal sealed class UpdatePollingService : IDisposable
                 _owner,
                 _updateService,
                 pending,
+                QueryUpdateGateAsync,
                 CancellationToken.None);
         }
         catch (UpdatePromptDeclinedException)

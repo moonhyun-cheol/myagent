@@ -39,6 +39,7 @@ assert.match(pollingSource, /PowerModeChanged/);
 assert.match(pollingSource, /MessageBoxButton\.YesNo/);
 assert.match(pollingSource, /LaunchUpdater/);
 assert.match(pollingSource, /PrepareForUpdateExit/);
+assert.match(pollingSource, /await updateService\.DownloadAsync\([\s\S]*?if \(!await queryUpdateGate\(downloadCancellation\.Token\)\)[\s\S]*?return;[\s\S]*?PrepareForUpdateExit/);
 assert.match(
   pollingSource,
   /DisableCancel\(\)[\s\S]*AllowClose\(\)[\s\S]*PrepareForUpdateExit[\s\S]*LaunchUpdater[\s\S]*Shutdown\(0\)/,
@@ -49,7 +50,7 @@ assert.match(updateGateSource, /session_busy/);
 assert.match(updateGateSource, /workspace_busy/);
 assert.match(updateGateSource, /agent_busy/);
 assert.match(updateGateSource, /scheduler_busy/);
-assert.match(updateGateSource, /automaton_background/);
+assert.doesNotMatch(updateGateSource, /automaton_background/);
 assert.match(read('core/src/chat/chat-runs.ts'), /hasActiveChatRuns/);
 assert.match(read('core/src/chat/chat-runs.ts'), /beginActiveWork/);
 assert.match(read('core/src/system/ui-busy-state.ts'), /workspace_busy/);
