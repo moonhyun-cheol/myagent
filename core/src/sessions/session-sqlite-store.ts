@@ -400,6 +400,7 @@ export class SessionSqliteStore {
       if (messages.some((m) => m.role === 'user' && m.run_id === draft.run_id)
         && !messages.some((m) => m.role === 'assistant' && m.run_id === draft.run_id)) {
         const partial = JSON.parse(draft.body) as SessionMessage;
+        const hasSavedBody = Boolean(partial.content.trim());
         const recovered: SessionMessage = { ...partial, role: 'assistant', status: 'stopped', model_exclude: true,
           content: partial.content.trim() || '(응답 중단 — 저장된 본문 없음)',
           ...(partial.tool_activity ? { tool_activity: partial.tool_activity.map((activity) => activity.state === 'running'
@@ -407,7 +408,9 @@ export class SessionSqliteStore {
                 output: `${activity.output}\n[실행 기록 중단: 실제 작업 결과는 별도 확인이 필요합니다.]`.slice(-12_000) }
             : activity) } : {}),
           application_notice: { kind: 'failure', title: '중단된 응답 복구',
-            message: '응답이 완료되지 않아 마지막 저장 내용을 복구했습니다. 도구 작업은 자동 재실행하지 않습니다.' } };
+            message: hasSavedBody
+              ? '응답이 완료되지 않아 마지막으로 저장한 본문을 복구했습니다. 도구 작업은 자동 재실행하지 않습니다.'
+              : '저장된 내용 없음: 복구할 응답 본문이 없습니다. 도구 작업은 자동 재실행하지 않습니다.' } };
         const rec = { ...JSON.parse(row.body), messages: [...messages, recovered] } as SessionRecord;
         rec.updated_at = new Date().toISOString();
         this.saveRecord(db, rec);
