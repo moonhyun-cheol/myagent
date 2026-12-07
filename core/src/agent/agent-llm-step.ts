@@ -12,6 +12,7 @@ import {
 import { harnessCompletionExtras } from '../providers/harness-policy.js';
 import { isUpstreamConnectionDrop } from '../debug-session-log.js';
 import { AgentInfraError } from './agent-failure-plane.js';
+import { AGENT_STEP_TIMEOUT_MS } from './agent-run-types.js';
 import {
   normalizeToolCall,
   parseClientToolCalls,
@@ -41,7 +42,6 @@ export interface LlmStepAgentOptions {
   reasoningEffort?: string | null;
 }
 
-const AGENT_STEP_TIMEOUT_MS = 600_000;
 type CodeAgentOptions = LlmStepAgentOptions;
 
 export type AgentToolProtocol = 'api' | 'client';
