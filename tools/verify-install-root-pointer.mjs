@@ -6,6 +6,8 @@
  *  2) core boot writes it (createApiServer) and self-heals after deletion
  *  3) unwritable LOCALAPPDATA never blocks install/boot
  *  4) moved root -> pointer updated to the new path
+ *  5) B30: boot never takes over a pointer naming another existing install, and a
+ *     development tree (.git) only refreshes a pointer that already names itself
  * Run after `tsc -p tsconfig.json` (imports core/dist).
  */
 import assert from 'node:assert/strict';
@@ -102,6 +104,43 @@ try {
   assert.ok(logged.length === 1);
   pass('core writer swallows errors + logs');
 
+  // ---- (5) B30 boot rule ----------------------------------------------------------------
+  const ruleLocal = path.join(tmp, 'rule-local');
+  const installed = makeRoot('installed', '1.1.27');
+  const other = makeRoot('other', '1.1.29');
+  res = writeInstallRootPointer(installed, { localAppData: ruleLocal });
+  assert.equal(res.ok, true);
+  const before = readFileSync(res.path, 'utf8');
+  res = writeInstallRootPointer(other, { localAppData: ruleLocal });
+  assert.equal(res.skipped, true);
+  assert.equal(res.skipReason, 'other_install_present');
+  assert.equal(readFileSync(res.path, 'utf8'), before, 'pointer naming another install must stay byte-identical');
+  pass('boot leaves pointer naming another existing install', installed);
+  const devTree = makeRoot('dev-tree', '1.1.29');
+  writeFileSync(path.join(devTree, '.git'), 'gitdir: elsewhere\n', 'utf8');
+  res = writeInstallRootPointer(devTree, { localAppData: ruleLocal });
+  assert.equal(res.skipped, true);
+  assert.equal(res.skipReason, 'dev_tree');
+  assert.equal(readFileSync(res.path, 'utf8'), before);
+  const devLocal = path.join(tmp, 'dev-local');
+  res = writeInstallRootPointer(devTree, { localAppData: devLocal });
+  assert.equal(res.skipped, true);
+  assert.equal(existsSync(res.path), false, 'dev tree must not create a missing pointer');
+  pass('dev tree never claims a missing or foreign pointer');
+  rmSync(installed, { recursive: true, force: true });
+  res = writeInstallRootPointer(other, { localAppData: ruleLocal });
+  assert.equal(res.ok, true);
+  assert.equal(res.skipped, undefined);
+  assert.equal(readPointer(ruleLocal).install_root, other);
+  pass('stale pointer (install gone) heals to the booting root', other);
+  writeFileSync(path.join(other, 'manifest.json'), JSON.stringify({ version: '1.1.30' }), 'utf8');
+  writeFileSync(path.join(other, '.git'), 'gitdir: elsewhere\n', 'utf8');
+  res = writeInstallRootPointer(other, { localAppData: ruleLocal });
+  assert.equal(res.ok, true);
+  assert.equal(res.skipped, undefined);
+  assert.equal(readPointer(ruleLocal).manifest_version, '1.1.30');
+  pass('dev tree refreshes a pointer that already names itself');
+
   // ---- (2)(3) real core boot (createApiServer) ----------------------------------------
   const bootScript = (local) => `
     process.env.LOCALAPPDATA = ${JSON.stringify(local)};
@@ -119,15 +158,28 @@ try {
     timeout: 60_000,
   });
   const bootLocal = path.join(tmp, 'boot-local');
+  // The repo is a development tree, so boot only refreshes a pointer that already names it.
+  const bootPointer = resolveInstallRootPointerPath(bootLocal);
+  mkdirSync(path.dirname(bootPointer), { recursive: true });
+  writeFileSync(bootPointer, `${JSON.stringify({ install_root: repo, cqr_root: repo, updated_at: '2000-01-01T00:00:00Z' }, null, 2)}\n`, 'utf8');
   let b = boot(bootLocal);
   assert.match(b.stdout, /BOOT_LISTENING/, b.stderr);
   assert.equal(readPointer(bootLocal).install_root, repo);
-  pass('core boot writes pointer', readPointer(bootLocal).install_root);
+  assert.notEqual(readPointer(bootLocal).updated_at, '2000-01-01T00:00:00Z');
+  pass('core boot refreshes its own pointer', readPointer(bootLocal).install_root);
   rmSync(resolveInstallRootPointerPath(bootLocal));
   b = boot(bootLocal);
   assert.match(b.stdout, /BOOT_LISTENING/, b.stderr);
-  assert.ok(existsSync(resolveInstallRootPointerPath(bootLocal)));
-  pass('core reboot recreates deleted pointer (self-heal)');
+  assert.equal(existsSync(resolveInstallRootPointerPath(bootLocal)), false, 'dev tree boot must not create a pointer');
+  pass('dev tree boot does not create a missing pointer');
+  const foreignLocal = path.join(tmp, 'boot-foreign');
+  const realInstall = makeRoot('real-install', '1.1.27');
+  writeInstallRootPointer(realInstall, { localAppData: foreignLocal });
+  const foreignBefore = readFileSync(resolveInstallRootPointerPath(foreignLocal), 'utf8');
+  b = boot(foreignLocal);
+  assert.match(b.stdout, /BOOT_LISTENING/, b.stderr);
+  assert.equal(readFileSync(resolveInstallRootPointerPath(foreignLocal), 'utf8'), foreignBefore);
+  pass('dev tree boot leaves the real install pointer untouched (B30)');
   const bootBad = path.join(tmp, 'boot-bad');
   mkdirSync(bootBad);
   writeFileSync(path.join(bootBad, 'MYAgent'), 'blocker');
