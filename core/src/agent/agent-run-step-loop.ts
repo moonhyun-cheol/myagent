@@ -1208,7 +1208,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (
         execCall.function.name === 'edit_file'
         && typeof args.path === 'string'
-        && (output.startsWith('ERROR:') || /"ok"\s*:\s*false/.test(output))
+        && !agentToolOutputOk(output)
       ) {
         // Failed hunk must not sticky-block a later read_file on the same path.
         state.readBodiesFetchedThisRun.delete(normalizeAgentPath(args.path));
@@ -1220,7 +1220,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         !commandFailed
         && !isBodyToolSuccess(execCall.function.name, output)
         && isRecoverableToolFailure(output)
-        && !output.includes('tool_call_failed')
+        && !output.trimStart().startsWith('ERROR: tool_call_failed')
         && !toolOutputHasSyntaxBroken(execCall.function.name, output)
       ) {
         if (execCall.function.name === 'write_file' || execCall.function.name === 'apply_patch') {

@@ -5,12 +5,13 @@
 export function agentToolOutputOk(output: string): boolean {
   const text = String(output ?? '').trim();
   if (!text) return true;
-  if (text.startsWith('ERROR:') || text.includes('ERROR: tool_call_failed')) return false;
+  if (text.startsWith('ERROR:')) return false;
   if (!text.startsWith('{')) return true;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
     if (parsed.ok === false) return false;
     if (typeof parsed.exit_code === 'number' && parsed.exit_code !== 0) return false;
+    if (parsed.ok !== true && parsed.error) return false;
   } catch {
     // Non-JSON tool output is judged by the explicit error markers above.
   }
