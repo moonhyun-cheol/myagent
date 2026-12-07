@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { beginActiveWork, endActiveWork } from '../system/active-work-registry.js';
 import { withLlmUsageContext } from '../providers/llm-usage-log.js';
+import { RUN_LIMITS } from '../runtime/limits-ledger.js';
 
 export type ChatRunState = 'running' | 'cancelling' | 'stopped' | 'completed' | 'failed';
 export interface ChatRun {
@@ -20,6 +21,63 @@ export interface ChatRun {
   activeTools?: Map<number, { name: string; startedAt: number }>;
   diagnostics?: ChatRunDiagnostics;
   diagnosticStart?: number;
+  /** Whole-run clock. Recorded only (redesign step 3); no decision reads it yet. */
+  clock?: RunClock;
+}
+
+export type RunClockRetryKind = 'infra' | 'autoResume' | 'sameStep' | 'provider';
+/**
+ * One clock per ChatRun: it survives infra retries, auto-resume and same-step retries
+ * inside this run (unlike the step loop's per-attempt counters). A user 「이어서」 is a
+ * new ChatRun; what the snapshot carried in is kept separately in `carried`.
+ */
+export interface RunClock {
+  readonly startedAt: number;
+  /** startedAt + RUN_LIMITS.taskDeadlineMs. Not enforced until redesign step 5. */
+  readonly deadlineAt: number;
+  steps: number;
+  retries: Record<RunClockRetryKind, number>;
+  carried?: { steps: number; elapsed_ms: number };
+}
+
+export interface RunClockSnapshot {
+  elapsed_ms: number;
+  deadline_ms: number;
+  remaining_ms: number;
+  steps: number;
+  retries: Record<RunClockRetryKind, number>;
+  carried?: { steps: number; elapsed_ms: number };
+}
+
+export function createRunClock(now = Date.now(), deadlineMs = RUN_LIMITS.taskDeadlineMs): RunClock {
+  return { startedAt: now, deadlineAt: now + deadlineMs, steps: 0,
+    retries: { infra: 0, autoResume: 0, sameStep: 0, provider: 0 } };
+}
+
+export function noteRunClockStep(run = context.getStore()): void {
+  if (run?.clock) run.clock.steps += 1;
+}
+
+export function noteRunClockRetry(kind: RunClockRetryKind, run = context.getStore()): void {
+  if (run?.clock) run.clock.retries[kind] += 1;
+}
+
+/** First snapshot seen by this run wins; later attempts' prior counts include this run. */
+export function noteRunClockCarried(steps: number, elapsedMs: number, run = context.getStore()): void {
+  if (!run?.clock || run.clock.carried || (steps <= 0 && elapsedMs <= 0)) return;
+  run.clock.carried = { steps: Math.max(0, steps), elapsed_ms: Math.max(0, Math.round(elapsedMs)) };
+}
+
+export function runClockSnapshot(clock: RunClock, now = Date.now()): RunClockSnapshot {
+  const elapsed = Math.max(0, now - clock.startedAt);
+  return {
+    elapsed_ms: elapsed,
+    deadline_ms: clock.deadlineAt - clock.startedAt,
+    remaining_ms: clock.deadlineAt - now,
+    steps: clock.steps,
+    retries: { ...clock.retries },
+    ...(clock.carried ? { carried: { ...clock.carried } } : {}),
+  };
 }
 
 type Phase = 'attempt' | 'step' | 'model' | 'budget-review' | 'resume' | 'provider-retry' | 'tool';
@@ -79,6 +137,7 @@ function emitChatRunDiagnostics(run: ChatRun): void {
       elapsed_ms: diagnostic.elapsed(),
       cleanup: diagnostic.cleanup,
       cancelling_ms: diagnostic.cancellationAt === undefined ? undefined : diagnostic.elapsed(diagnostic.cancellationAt),
+      clock: run.clock ? runClockSnapshot(run.clock) : undefined,
       timings: diagnostic.timings,
       omitted: diagnostic.omitted || undefined,
     }));
@@ -178,7 +237,9 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   if (!validChatRunId(runId)) throw new ChatRunConflict('INVALID_RUN_ID');
   if (runs.has(key(sessionId, runId))) throw new ChatRunConflict('CHAT_RUN_ALREADY_USED');
   if (active.has(sessionId)) throw new ChatRunConflict('CHAT_RUN_BUSY');
-  const run: ChatRun = { sessionId, runId, state: 'running', controller: new AbortController(), partial: '', updatedAt: Date.now() };
+  const now = Date.now();
+  const run: ChatRun = { sessionId, runId, state: 'running', controller: new AbortController(), partial: '', updatedAt: now,
+    clock: createRunClock(now) };
   if (process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS === '1') run.diagnosticStart = performance.now();
   reserve(run);
   active.set(sessionId, run);

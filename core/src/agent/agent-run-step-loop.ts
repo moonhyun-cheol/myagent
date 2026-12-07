@@ -121,7 +121,7 @@ import {
 import type { EvidenceRecord } from './agent-evidence-types.js';
 import { summarizeResponsesPerfState } from './agent-perf-metrics.js';
 import type { AgentRunStepState } from './agent-run-step-state.js';
-import { currentChatRun } from '../chat/chat-runs.js';
+import { currentChatRun, noteRunClockCarried, noteRunClockRetry, noteRunClockStep } from '../chat/chat-runs.js';
 import { AgentInfraError } from './agent-failure-plane.js';
 import { TokenEfficiencyAdvisor } from './agent-token-efficiency.js';
 import { prepareAgentContextForRequest } from './agent-context-assembler.js';
@@ -199,6 +199,7 @@ export async function runAgentStepLoop(state: AgentRunStepState): Promise<CodeAg
 
 async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgentResult> {
   const diagnostic = currentChatRun()?.diagnostics;
+  noteRunClockCarried(state.priorSteps, state.priorElapsedMs);
   if (diagnostic && (state.priorSteps > 0 || state.priorElapsedMs > 0)) {
     diagnostic.mark('resume', { kind: 'snapshot' });
   }
@@ -404,6 +405,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (!await extendStepBudget('time')) break;
     }
     state.steps += 1;
+    noteRunClockStep();
     if (diagnostic) diagnostic.endStep = diagnostic.span('step', { step: state.steps });
     state.thoughtBuf = '';
     state.answerBuf = '';
@@ -472,6 +474,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             `${label} · 인프라 타임아웃 → Context View 재조립(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 재시도…`,
           );
           const endRetry = diagnostic?.span('model', { step: state.steps, kind: 'same-step-retry' });
+          noteRunClockRetry('sameStep');
           try {
             return await awaitWithWaitStatus(
               state.reportStatus,

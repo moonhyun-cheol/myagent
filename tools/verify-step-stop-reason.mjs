@@ -131,6 +131,12 @@ try {
   assert.equal(review?.kind, 'steps');
   assert.ok(Number.isFinite(review.elapsed_ms) && review.elapsed_ms >= 0);
   assert.equal(summaries[0].cleanup, undefined, 'unobserved persistence must not be filled with zero');
+  // 3-3 RunClock: recorded only; its step count tracks the step loop of this run.
+  const clock = summaries[0].clock;
+  assert.ok(clock, 'diagnostic carries the run clock');
+  assert.equal(clock.steps, summaries[0].timings.filter((row) => row.phase === 'step').length);
+  assert.ok(clock.steps > 0);
+  assert.ok(clock.remaining_ms <= clock.deadline_ms && clock.deadline_ms === 60 * 60 * 1000);
 } finally {
   console.info = originalInfo;
   if (oldFlag === undefined) delete process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS;

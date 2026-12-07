@@ -31,7 +31,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
-import { chatRunCanPublish, startChatRunDiagnostics } from './chat-runs.js';
+import { chatRunCanPublish, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import {
@@ -1128,8 +1128,9 @@ export class ChatOrchestrator {
               },
               onStatus: (text) => {
                 // Observe the existing provider retry notification; do not infer hidden retries.
-                if (diagnostic && /^(?:모델 요청 한도 초과|모델 서버 일시 오류\(HTTP [^)]*\)) — \d+초 뒤 같은 요청 재시도 \(\d+\/\d+\)…$/.test(text)) {
-                  diagnostic.mark('provider-retry');
+                if (/^(?:모델 요청 한도 초과|모델 서버 일시 오류\(HTTP [^)]*\)) — \d+초 뒤 같은 요청 재시도 \(\d+\/\d+\)…$/.test(text)) {
+                  noteRunClockRetry('provider');
+                  diagnostic?.mark('provider-retry');
                 }
                 sseEvent(res, { type: 'status', text });
               },
@@ -1321,6 +1322,8 @@ export class ChatOrchestrator {
               ...(autoResume > 0 ? { auto_resume: autoResume } : {}),
               kind: attempt > 1 ? 'infra-retry' : autoResume > 0 ? 'snapshot' : 'initial',
             });
+            if (attempt > 1) noteRunClockRetry('infra');
+            else if (autoResume > 0) noteRunClockRetry('autoResume');
             try {
               if (attempt > 1 || autoResume > 0) {
                 const parts = [
