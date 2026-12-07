@@ -2,8 +2,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { pythonFileRoot, resolveAutomatonPython, resolveAutomatonRoot } from './paths.js';
 import { resolveAutomatonToolTimeoutMs } from './timeouts.js';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 
-const MAX_RECONNECT_ATTEMPTS = 3;
+const MAX_RECONNECT_ATTEMPTS = TOOL_LIMITS.automatonMcpReconnectAttempts;
 
 function isMcpTimeoutError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);

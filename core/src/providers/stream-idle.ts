@@ -9,8 +9,10 @@
  * `: OPENROUTER PROCESSING` while a model is thinking). Before the first output delta the
  * window is longer, because some providers stay silent while reasoning without a summary.
  */
-export const STREAM_IDLE_TIMEOUT_MS = 120_000;
-export const STREAM_FIRST_OUTPUT_IDLE_TIMEOUT_MS = 300_000;
+import { PROVIDER_LIMITS, streamIdleTimeout } from '../runtime/limits-ledger.js';
+
+export const STREAM_IDLE_TIMEOUT_MS = PROVIDER_LIMITS.streamIdleTimeoutMs;
+export const STREAM_FIRST_OUTPUT_IDLE_TIMEOUT_MS = PROVIDER_LIMITS.streamFirstOutputIdleTimeoutMs;
 
 export class StreamIdleTimeoutError extends Error {
   readonly idleMs: number;
@@ -21,18 +23,9 @@ export class StreamIdleTimeoutError extends Error {
   }
 }
 
-function envMs(raw: string | undefined, fallback: number): number {
-  const n = Number(raw);
-  if (!raw || !Number.isFinite(n)) return fallback;
-  if (n <= 0) return 0; // 0 disables idle detection
-  return Math.min(900_000, Math.max(15_000, Math.floor(n)));
-}
-
 /** Idle window for the current read: longer until the first output delta has arrived. */
 export function resolveStreamIdleTimeoutMs(sawOutput: boolean, env: NodeJS.ProcessEnv = process.env): number {
-  return sawOutput
-    ? envMs(env.MY_AGENT_STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_MS)
-    : envMs(env.MY_AGENT_STREAM_FIRST_OUTPUT_TIMEOUT_MS, STREAM_FIRST_OUTPUT_IDLE_TIMEOUT_MS);
+  return streamIdleTimeout(sawOutput, env);
 }
 
 /** reader.read() that rejects with StreamIdleTimeoutError (and cancels the stream) after idleMs of silence. */

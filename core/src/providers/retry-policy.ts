@@ -9,12 +9,14 @@
  *   Once the in-call budget is spent the error is marked so outer layers do not multiply it.
  */
 
+import { PROVIDER_LIMITS, providerRetries, providerRetryBaseMs } from '../runtime/limits-ledger.js';
+
 export const RETRYABLE_HTTP_STATUSES: readonly number[] = [408, 429, 500, 502, 503, 504, 529];
 export const NON_RETRYABLE_HTTP_STATUSES: readonly number[] = [400, 401, 403, 404];
 
 /** Upper bound for the summed waits of one call's retries. */
-export const PROVIDER_RETRY_TOTAL_WAIT_CAP_MS = 300_000;
-const MAX_SINGLE_DELAY_MS = 300_000;
+export const PROVIDER_RETRY_TOTAL_WAIT_CAP_MS = PROVIDER_LIMITS.retryTotalWaitCapMs;
+const MAX_SINGLE_DELAY_MS = PROVIDER_LIMITS.retryMaxSingleDelayMs;
 
 const EXHAUSTED = Symbol.for('my-agent.providerRetriesExhausted');
 
@@ -81,14 +83,7 @@ export function providerRetriesExhausted(err: unknown): boolean {
 
 /** Retries per call (default 3, 0 disables, max 5). Honors the older Responses setting. */
 export function providerRetryLimit(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = String(env.MY_AGENT_PROVIDER_RETRIES ?? env.MY_AGENT_RESPONSES_RATE_LIMIT_RETRIES ?? '').trim();
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) ? Math.min(5, Math.max(0, n)) : 3;
-}
-
-function envBase(raw: string | undefined, fallback: number): number {
-  const n = Number.parseInt(String(raw ?? '').trim(), 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+  return providerRetries(env);
 }
 
 /**
@@ -101,9 +96,7 @@ export function providerRetryDelayMs(
   retryAfterMs?: number,
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  const base = status === 429
-    ? envBase(env.MY_AGENT_RESPONSES_RATE_LIMIT_BASE_MS, 30_000)
-    : envBase(env.MY_AGENT_PROVIDER_RETRY_BASE_MS, 2_000);
+  const base = providerRetryBaseMs(status, env);
   const backoff = base * 2 ** Math.max(0, attempt - 1);
   return Math.min(MAX_SINGLE_DELAY_MS, Math.max(backoff, retryAfterMs ?? 0));
 }

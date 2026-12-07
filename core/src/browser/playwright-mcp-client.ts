@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolveCqrRoot } from '../bootstrap.js';
 import { isPlaywrightAvailable } from './playwright-probe.js';
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = TOOL_LIMITS.playwrightMcpTimeoutMs;
 
 function parseToolJson(text: string): Record<string, unknown> {
   try {

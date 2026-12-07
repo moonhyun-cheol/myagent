@@ -1,4 +1,5 @@
 import type { ProviderStore } from '../providers/provider-store.js';
+import { PROVIDER_LIMITS, RUN_LIMITS } from '../runtime/limits-ledger.js';
 import type { SessionMessage } from '../sessions/types.js';
 import type { ToolApprovalOutcome, ToolApprovalRequest } from './tool-approval.js';
 import type { AgentRuntimeHooks } from './agent-hooks.js';
@@ -8,8 +9,8 @@ import type { ProviderWireApi } from '../providers/types.js';
 import type { ResponsesContinuationState } from '../sessions/types.js';
 
 /** Single logical orchestration safety cap. Provider billing/quota remains authoritative. */
-export const MAX_AGENT_STEPS = 100;
-export const AGENT_STEP_TIMEOUT_MS = 600_000;
+export const MAX_AGENT_STEPS = RUN_LIMITS.maxAgentSteps;
+export const AGENT_STEP_TIMEOUT_MS = PROVIDER_LIMITS.agentStepTimeoutMs;
 
 export interface CodeAgentCallbacks {
   onToolActivity?: (row: import('./tool-activity.js').ToolActivity) => void;

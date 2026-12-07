@@ -3,6 +3,7 @@
  * Avoids run_terminal safety wars (format= / bare git fetch).
  */
 import { existsSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { normalizeWorkspacePath, resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
@@ -21,7 +22,7 @@ function remoteRepoCloneFolderName(rawUrl: string): string {
 
 export type RemoteGitInspectAction = 'status' | 'unshallow' | 'log' | 'count' | 'ensure_full';
 
-function runGit(cwd: string, args: string[], timeoutMs = 180_000): {
+function runGit(cwd: string, args: string[], timeoutMs: number = TOOL_LIMITS.gitToolTimeoutMs): {
   ok: boolean;
   stdout: string;
   stderr: string;

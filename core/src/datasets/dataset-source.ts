@@ -10,6 +10,7 @@
  * the model.
  */
 import { readFile, stat } from 'node:fs/promises';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import {
   findDatasetDefinition,
@@ -20,9 +21,9 @@ import {
 
 export const DATASET_SNAPSHOT_SCHEMA = 'my-agent-dataset-snapshot/v1';
 export const DATASET_SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024;
-const READ_TIMEOUT_MS = 8_000;
-const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 200;
+const READ_TIMEOUT_MS = TOOL_LIMITS.datasetReadTimeoutMs;
+const DEFAULT_LIMIT = TOOL_LIMITS.datasetDefaultRowLimit;
+const MAX_LIMIT = TOOL_LIMITS.datasetMaxRowLimit;
 const MAX_FILTERS = 20;
 const MAX_TABLE_CHARS = 16_000;
 const MAX_CELL_CHARS = 120;

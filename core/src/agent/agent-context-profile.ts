@@ -6,6 +6,8 @@
  * count. Thresholds are fractions of MAX_AGENT_STEPS (per-run budget, which is
  * what actually triggers continuation — a resume gets a fresh budget).
  */
+import { budgetBandFractions, RUN_LIMITS } from '../runtime/limits-ledger.js';
+
 export type AgentBudgetBand = 'converge' | 'finalize';
 
 export interface AgentBudgetBandThresholds {
@@ -15,16 +17,9 @@ export interface AgentBudgetBandThresholds {
 
 /** Built-in defaults; env overrides tune without a code change. */
 export const DEFAULT_AGENT_BUDGET_BAND_THRESHOLDS: AgentBudgetBandThresholds = {
-  converge: 0.7,
-  finalize: 0.9,
+  converge: RUN_LIMITS.budgetConvergeFraction,
+  finalize: RUN_LIMITS.budgetFinalizeFraction,
 };
-
-function clampFraction(raw: string | undefined, fallback: number): number {
-  const n = Number.parseFloat(String(raw ?? ''));
-  // Bands are fractions of the per-run budget; reject anything outside (0,1].
-  if (!Number.isFinite(n) || n <= 0 || n > 1) return fallback;
-  return n;
-}
 
 /**
  * Resolve band thresholds from env, falling back to defaults.
@@ -35,15 +30,7 @@ function clampFraction(raw: string | undefined, fallback: number): number {
 export function resolveAgentBudgetBandThresholds(
   env: NodeJS.ProcessEnv = process.env,
 ): AgentBudgetBandThresholds {
-  const converge = clampFraction(
-    env.MY_AGENT_BUDGET_CONVERGE_FRACTION,
-    DEFAULT_AGENT_BUDGET_BAND_THRESHOLDS.converge,
-  );
-  const finalizeRaw = clampFraction(
-    env.MY_AGENT_BUDGET_FINALIZE_FRACTION,
-    DEFAULT_AGENT_BUDGET_BAND_THRESHOLDS.finalize,
-  );
-  return { converge, finalize: Math.max(converge, finalizeRaw) };
+  return budgetBandFractions(env);
 }
 
 export function resolveAgentBudgetBand(

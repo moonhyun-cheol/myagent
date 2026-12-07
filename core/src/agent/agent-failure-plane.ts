@@ -8,6 +8,7 @@
  * 3. Classification is by failure class, not by chasing Korean phrases.
  */
 import { isUpstreamConnectionDrop } from '../debug-session-log.js';
+import { toolPlaneAutoResumes, toolPlaneInfraRetries } from '../runtime/limits-ledger.js';
 import { isOwuiOrGatewayError } from './agent-run-helpers.js';
 import { providerRetriesExhausted } from '../providers/retry-policy.js';
 
@@ -202,9 +203,7 @@ export function failureModelFromError(err: unknown): string {
 
 /** Max infra retries on the same tool plane (user message already appended once). */
 export function toolPlaneInfraRetryLimit(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number.parseInt(String(env.MY_AGENT_TOOL_PLANE_INFRA_RETRIES ?? '').trim(), 10);
-  if (Number.isFinite(n)) return Math.min(5, Math.max(0, n));
-  return 2;
+  return toolPlaneInfraRetries(env);
 }
 
 /**
@@ -213,9 +212,7 @@ export function toolPlaneInfraRetryLimit(env: NodeJS.ProcessEnv = process.env): 
  * tokens or repeat side effects. Operators may opt in explicitly.
  */
 export function toolPlaneAutoResumeLimit(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number.parseInt(String(env.MY_AGENT_TOOL_PLANE_AUTO_RESUME ?? '').trim(), 10);
-  if (Number.isFinite(n)) return Math.min(4, Math.max(0, n));
-  return 0;
+  return toolPlaneAutoResumes(env);
 }
 
 /** Whether session meta has enough breadcrumbs to make auto-resume useful. */

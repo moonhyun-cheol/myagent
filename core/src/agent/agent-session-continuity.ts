@@ -3,6 +3,7 @@
  * The user's wording is never classified here: a host retry resumes automatically, and
  * otherwise the model decides via active_task resume_run / discard_run.
  */
+import { continuationResumes, RUN_LIMITS } from '../runtime/limits-ledger.js';
 import {
   appendSessionMutatedPaths,
   appendSessionReadPaths,
@@ -112,11 +113,10 @@ export function formatPendingContinuationTurnNote(
 }
 
 /** Default cap on user 「이어서」 resumes of one continuation chain (each gets a fresh step budget). */
-export const DEFAULT_MAX_CONTINUATION_RESUMES = 5;
+export const DEFAULT_MAX_CONTINUATION_RESUMES = RUN_LIMITS.maxContinuationResumes;
 
 export function maxContinuationResumes(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = Number.parseInt(String(env.MY_AGENT_MAX_CONTINUATION_RESUMES ?? ''), 10);
-  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_MAX_CONTINUATION_RESUMES;
+  return continuationResumes(env);
 }
 
 /**

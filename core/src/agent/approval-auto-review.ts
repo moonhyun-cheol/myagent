@@ -1,4 +1,5 @@
 import { chatCompletion, type ChatMessage } from '../providers/openai-compatible.js';
+import { APPROVAL_LIMITS } from '../runtime/limits-ledger.js';
 import { fetchWithUsage, withLlmUsageContext } from '../providers/llm-usage-log.js';
 import type { ProviderStore } from '../providers/provider-store.js';
 import type { ToolApprovalRequest } from './tool-approval.js';
@@ -237,7 +238,7 @@ function defaultDecide(): DecideReview {
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     request.signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), 8_000);
+    const timer = setTimeout(() => controller.abort(), APPROVAL_LIMITS.autoReviewCallTimeoutMs);
     try {
       const res = await fetchWithUsage(request.endpoint, {
         method: 'POST',
@@ -270,7 +271,7 @@ function defaultDecide(): DecideReview {
  */
 const MICROSOFT_DECISION_LATEST_RE = /^~microsoft\/microsoft-decision-latest$/i;
 const DECISION_LATEST_TTL_MS = 24 * 60 * 60 * 1000;
-const DECISION_PROBE_TIMEOUT_MS = 2_500;
+const DECISION_PROBE_TIMEOUT_MS = APPROVAL_LIMITS.decisionProbeTimeoutMs;
 const decisionLatestCache = new Map<string, { model: string; checkedAt: number; refreshing?: Promise<string> }>();
 
 export type ResolveDecisionModel = (input: { endpoint: string; apiKey: string; modelId: string; signal?: AbortSignal }) => Promise<string>;
@@ -565,7 +566,7 @@ function defaultComplete(): CompleteReview {
     const schemaFormat = { type: 'json_schema', name: 'approval_review', strict: true, schema: REVIEW_SCHEMA };
     return chatCompletion(request.baseUrl, request.apiKey, request.model, request.messages, {
       wireApi: request.wireApi ?? 'responses',
-      timeoutMs: 8_000,
+      timeoutMs: APPROVAL_LIMITS.autoReviewCallTimeoutMs,
       signal: request.signal,
       reasoningEffort: 'low',
       extraBody: request.wireApi === 'chat_completions'
@@ -580,7 +581,7 @@ function defaultComplete(): CompleteReview {
  * its own timeout, but the status line must never sit on 「판단 모델 검토 중」 indefinitely if
  * some await ignores its signal: past this point the user gets the approval card instead.
  */
-export const APPROVAL_REVIEW_TOTAL_TIMEOUT_MS = 45_000;
+export const APPROVAL_REVIEW_TOTAL_TIMEOUT_MS = APPROVAL_LIMITS.autoReviewTotalTimeoutMs;
 
 type ReviewToolApprovalInput = Parameters<typeof reviewToolApprovalUnbounded>[0] & {
   /** Tests: override APPROVAL_REVIEW_TOTAL_TIMEOUT_MS. */

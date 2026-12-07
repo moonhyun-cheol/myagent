@@ -3,6 +3,7 @@
  * Config: data/config/user-mcp-servers.json
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -236,7 +237,7 @@ export async function callUserMcpToolWithImages(
     const result = await client.callTool(
       { name: match.name, arguments: args },
       undefined,
-      { timeout: opts?.timeoutMs ?? 120_000 },
+      { timeout: opts?.timeoutMs ?? TOOL_LIMITS.userMcpToolTimeoutMs },
     );
     return normalizeUserMcpResult(result);
   } catch (error: unknown) {

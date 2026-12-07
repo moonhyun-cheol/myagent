@@ -4,6 +4,7 @@
  */
 
 import type { VerifyWitness } from './agent-claim-gates.js';
+import { silentVerifyRetries } from '../runtime/limits-ledger.js';
 
 const MUTATING_TOOLS = new Set([
   'write_file',
@@ -101,8 +102,5 @@ export function parseVerifyJson(output: string): {
 
 /** Max silent self-fix cycles per agent run (env override). */
 export function maxSilentVerifyRetries(): number {
-  const raw = process.env.MY_AGENT_VERIFY_MAX_RETRIES;
-  if (!raw) return 2;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.min(5, Math.floor(n)) : 2;
+  return silentVerifyRetries();
 }

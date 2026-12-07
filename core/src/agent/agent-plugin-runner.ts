@@ -2,6 +2,7 @@
  * Execute a local agent plugin (node or powershell) as a subprocess.
  */
 import { spawnSync } from 'node:child_process';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentPluginRecord } from './agent-plugin-store.js';
@@ -59,7 +60,7 @@ export function runAgentPlugin(
     return JSON.stringify({ ok: false, error: 'entry escapes plugin directory' }, null, 2);
   }
 
-  const timeoutMs = plugin.manifest.runner.timeout_ms ?? 60_000;
+  const timeoutMs = plugin.manifest.runner.timeout_ms ?? TOOL_LIMITS.pluginRunnerTimeoutMs;
   const payload = JSON.stringify({ arguments: args ?? {} });
   const env = {
     ...process.env,

@@ -5,6 +5,13 @@
  * Persist under data/agent-embeddings/.
  */
 import {
+  embedColdWait,
+  embedMaxChunkCount,
+  embedMaxFileCount,
+  embedPromptSyncBudget,
+  INDEX_LIMITS,
+} from '../../runtime/limits-ledger.js';
+import {
   createHash,
   createHmac,
 } from 'node:crypto';
@@ -43,8 +50,6 @@ const LOCAL_DIM = 256;
 const INDEX_VERSION = 1;
 const CLOUD_INDEX_VERSION = 1;
 /** Defaults raised for enterprise-sized repos; override via env. */
-const DEFAULT_MAX_FILES = 800;
-const DEFAULT_MAX_CHUNKS = 5_000;
 const MAX_FILE_BYTES = 180_000;
 const CHUNK_LINES = 36;
 const CHUNK_OVERLAP = 6;
@@ -54,15 +59,9 @@ const TTL_MS = 90_000;
 const CLOUD_BATCH = 32;
 const SCAN_HARD_CAP = 8_000;
 
-function parsePositiveInt(raw: string | undefined, fallback: number, min: number, max: number): number {
-  const n = Number.parseInt(String(raw ?? '').trim(), 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
 /** Max source files indexed (env `MY_AGENT_EMBED_MAX_FILES`, default 800). */
 export function embedMaxFiles(env: NodeJS.ProcessEnv = process.env): number {
-  return parsePositiveInt(env.MY_AGENT_EMBED_MAX_FILES, DEFAULT_MAX_FILES, 50, 5_000);
+  return embedMaxFileCount(env);
 }
 
 /**
@@ -79,7 +78,7 @@ export function embedPromptMinScore(env: NodeJS.ProcessEnv = process.env): numbe
 
 /** Max chunks indexed (env `MY_AGENT_EMBED_MAX_CHUNKS`, default 5000). */
 export function embedMaxChunks(env: NodeJS.ProcessEnv = process.env): number {
-  return parsePositiveInt(env.MY_AGENT_EMBED_MAX_CHUNKS, DEFAULT_MAX_CHUNKS, 100, 30_000);
+  return embedMaxChunkCount(env);
 }
 
 /**
@@ -88,7 +87,7 @@ export function embedMaxChunks(env: NodeJS.ProcessEnv = process.env): number {
  * default 500, 0 = never at run start). Same bound as the query-hint walk (B15).
  */
 export function embedPromptSyncBudgetMs(env: NodeJS.ProcessEnv = process.env): number {
-  return parsePositiveInt(env.MY_AGENT_EMBED_PROMPT_SYNC_MS, 500, 0, 5_000);
+  return embedPromptSyncBudget(env);
 }
 
 /**
@@ -98,7 +97,7 @@ export function embedPromptSyncBudgetMs(env: NodeJS.ProcessEnv = process.env): n
  * event loop, so other chats, SSE and /health keep running while it waits.
  */
 export function embedColdWaitMs(env: NodeJS.ProcessEnv = process.env): number {
-  return parsePositiveInt(env.MY_AGENT_EMBED_COLD_WAIT_MS, 120_000, 0, 600_000);
+  return embedColdWait(env);
 }
 
 /** Optional time limit for a synchronous build; `timedOut` reports an unfinished walk. */
@@ -651,7 +650,7 @@ async function embedBatchCloud(
 ): Promise<{ vectors: number[][]; engine: EmbeddingEngine; model: string }> {
   if (cloudEmbedOverride) return cloudEmbedOverride(texts);
   const result = await createEmbeddings(cfg.baseUrl, cfg.apiKey, cfg.model, texts, {
-    timeoutMs: 45_000,
+    timeoutMs: INDEX_LIMITS.cloudEmbeddingTimeoutMs,
   });
   return {
     vectors: result.vectors,

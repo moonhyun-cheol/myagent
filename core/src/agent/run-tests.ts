@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { normalizeWorkspacePath } from '../security/dev-workspace-guard.js';
@@ -38,7 +39,7 @@ function runArgv(
   workspaceRoot: string,
   file: string,
   args: string[],
-  timeoutMs = 180_000,
+  timeoutMs: number = TOOL_LIMITS.runTestsTimeoutMs,
 ): RunTerminalResult {
   const cwd = normalizeWorkspacePath(workspaceRoot);
   const exe = resolveRunner(file);

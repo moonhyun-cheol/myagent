@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { APPROVAL_LIMITS } from '../runtime/limits-ledger.js';
 import { currentChatRun } from '../chat/chat-runs.js';
 import { envFlagOn } from '../providers/harness-policy.js';
 import { pluginInstallNeedsHitl } from './agent-plugin-capability.js';
@@ -319,10 +320,10 @@ export interface ToolApprovalWaitResult {
 
 const pending = new Map<string, Pending>();
 /** Server-side approval wait; sent to the UI as timeout_ms so the dialog closes in step. */
-export const TOOL_APPROVAL_TIMEOUT_MS = 5 * 60_000;
+export const TOOL_APPROVAL_TIMEOUT_MS = APPROVAL_LIMITS.toolApprovalTimeoutMs;
 const DEFAULT_TIMEOUT_MS = TOOL_APPROVAL_TIMEOUT_MS;
 /** A manual reproduction (login, device, UI flow) takes longer than a yes/no decision. */
-export const DEBUG_REPRO_TIMEOUT_MS = 20 * 60_000;
+export const DEBUG_REPRO_TIMEOUT_MS = APPROVAL_LIMITS.debugReproTimeoutMs;
 
 /** `debug_log_read action=request_repro`: the user, not a model, must confirm the reproduction. */
 export function isDebugReproRequest(toolName: string, args: Record<string, unknown>): boolean {

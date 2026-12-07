@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { assertPathUnder } from '../security/path-guard.js';
 import { resolveDevWorkspaceRelPath } from '../security/dev-workspace-guard.js';
@@ -12,8 +13,8 @@ import {
 } from './url-guard.js';
 import { ensurePlaywrightGitignore } from '../sessions/workspace-scratch-gitignore.js';
 
-const NAVIGATION_TIMEOUT_MS = 20_000;
-const ACTION_TIMEOUT_MS = 30_000;
+const NAVIGATION_TIMEOUT_MS = TOOL_LIMITS.browserNavigationTimeoutMs;
+const ACTION_TIMEOUT_MS = TOOL_LIMITS.browserActionTimeoutMs;
 const BODY_EXCERPT_MAX = 4000;
 const TIER1_TEXT_MAX = 12_000;
 const SNAPSHOT_NODE_MAX = 160;

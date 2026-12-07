@@ -1,4 +1,5 @@
 import { chatCompletion, type ChatMessage } from '../providers/openai-compatible.js';
+import { RUN_LIMITS } from '../runtime/limits-ledger.js';
 import type { ProviderStore } from '../providers/provider-store.js';
 import { appendAgentAuditEvent } from './agent-audit-ledger.js';
 import { APPROVAL_REVIEW_PROVIDER_ID } from './approval-auto-review.js';
@@ -12,15 +13,15 @@ import type { LlmUsageCost } from './llm-usage-cost.js';
  * The host decides who grants the extra budget (「나 대신 승인」/Autopilot: automatic up to
  * STEP_BUDGET_MAX_AUTO_GRANTS times; otherwise the user is asked with an approval card).
  */
-export const STEP_BUDGET_EXTENSION = 50;
-export const STEP_BUDGET_MAX_AUTO_GRANTS = 2;
+export const STEP_BUDGET_EXTENSION = RUN_LIMITS.stepBudgetExtension;
+export const STEP_BUDGET_MAX_AUTO_GRANTS = RUN_LIMITS.stepBudgetMaxAutoGrants;
 /**
  * Wall-time checkpoints: every 30 minutes of one run the same review runs even below the
  * step cap, so slow steps cannot keep a run going for hours unseen.
  */
-export const STEP_BUDGET_TIME_CHECK_INTERVAL_MS = 30 * 60_000;
+export const STEP_BUDGET_TIME_CHECK_INTERVAL_MS = RUN_LIMITS.stepBudgetTimeCheckIntervalMs;
 /** From this run age on, nothing is granted automatically; the user is asked. */
-export const STEP_BUDGET_AUTO_GRANT_MAX_ELAPSED_MS = 60 * 60_000;
+export const STEP_BUDGET_AUTO_GRANT_MAX_ELAPSED_MS = RUN_LIMITS.stepBudgetAutoGrantMaxElapsedMs;
 
 export type StepBudgetTrigger = 'steps' | 'time';
 
@@ -276,7 +277,7 @@ export type StepBudgetComplete = (request: {
 function defaultComplete(): StepBudgetComplete {
   return async (request) => chatCompletion(request.baseUrl, request.apiKey, request.model, request.messages, {
     wireApi: request.wireApi,
-    timeoutMs: 90_000,
+    timeoutMs: RUN_LIMITS.stepBudgetReviewTimeoutMs,
     signal: request.signal,
     reasoningEffort: 'medium',
     extraBody: request.wireApi === 'chat_completions'

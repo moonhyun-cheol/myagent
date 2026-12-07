@@ -38,10 +38,16 @@ const workspaceReasoningSource = readFileSync(
   'utf8',
 );
 
+// Step 3-2: the value lives in the limits ledger; agent-run-types only re-exports it.
 assert.match(
   runTypesSource,
-  /export const MAX_AGENT_STEPS = 100;/,
-  'MAX_AGENT_STEPS must be the declared orchestration-step ceiling',
+  /export const MAX_AGENT_STEPS = RUN_LIMITS\.maxAgentSteps;/,
+  'MAX_AGENT_STEPS must re-export the limits-ledger orchestration-step ceiling',
+);
+assert.match(
+  readFileSync(new URL('../core/src/runtime/limits-ledger.ts', import.meta.url), 'utf8'),
+  /^\s*maxAgentSteps: 100,$/m,
+  'limits ledger must declare the 100-step orchestration ceiling',
 );
 for (const source of [runTypesSource, runLoopSource, stepLoopSource]) {
   assert.doesNotMatch(

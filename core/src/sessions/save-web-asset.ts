@@ -3,12 +3,13 @@
  * Session-temp GC owns this folder — not the user workspace.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { assertWritablePath } from '../security/path-guard.js';
 import { assertAllowedBrowserUrl, assertBrowserUrlResolvesAllowed } from '../browser/url-guard.js';
 
 export const WEB_ASSET_MAX_BYTES = 20 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = TOOL_LIMITS.webAssetFetchTimeoutMs;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 

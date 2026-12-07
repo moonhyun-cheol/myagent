@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../providers/openai-compatible.js';
+import { consecutiveToolFailures, toolLoopMaxRepeat } from '../runtime/limits-ledger.js';
 import { chatContentToText } from '../providers/openai-compatible.js';
 import type { AgentToolCall } from './tools.js';
 import { normalizeToolCall } from './tools.js';
@@ -40,10 +41,7 @@ export interface ToolLoopGuard {
 }
 
 function parseMaxRepeat(): number {
-  const raw = process.env.MY_AGENT_TOOL_LOOP_MAX_REPEAT;
-  if (!raw) return 3;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 3;
+  return toolLoopMaxRepeat();
 }
 
 function hashString(value: string): string {
@@ -404,9 +402,7 @@ export function formatSoftExplorationLoopCorrection(
 
 /** Run-wide consecutive tool-failure budget before aborting the run. */
 export function maxConsecutiveToolFailures(): number {
-  const raw = process.env.MY_AGENT_TOOL_MAX_CONSECUTIVE_FAILURES;
-  const n = raw ? Number(raw) : 6;
-  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 6;
+  return consecutiveToolFailures();
 }
 
 /** User-facing stop message when tools fail `count` times in a row. */

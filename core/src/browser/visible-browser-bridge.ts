@@ -1,7 +1,8 @@
 import net from 'node:net';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { randomUUID } from 'node:crypto';
 
-const REQUEST_TIMEOUT_MS = 20_000;
+const REQUEST_TIMEOUT_MS = TOOL_LIMITS.visibleBrowserRequestTimeoutMs;
 const LOCK_LEASE_MS = 45_000;
 /** Tab id used when a caller does not target a specific tab (single-tab compatibility). */
 export const DEFAULT_VISIBLE_TAB = 'main';

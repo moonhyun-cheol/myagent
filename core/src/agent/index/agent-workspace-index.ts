@@ -3,6 +3,7 @@
  * Hybrid retrieval: repo-map labels + FTS/rg hits + symbol-window bodies.
  */
 import { readdirSync, statSync } from 'node:fs';
+import { TOOL_LIMITS } from '../../runtime/limits-ledger.js';
 import path from 'node:path';
 import { focusTokensFromMessage, buildRepoMapContext, requestSearchSeeds } from './repo-map.js';
 import { buildSymbolChunkContext } from './agent-symbol-chunks.js';
@@ -87,7 +88,7 @@ export function findFilesByNameHint(workspaceRoot: string, hint: string, max = 8
 }
 
 /** Total walk time all automatic query hints may spend filling a partial index (B15). */
-export const QUERY_HINT_WALK_BUDGET_MS = 500;
+export const QUERY_HINT_WALK_BUDGET_MS = TOOL_LIMITS.queryHintWalkBudgetMs;
 
 /** Pre-run workspace search for the user message (no tool call required). */
 export function buildQuerySearchContext(

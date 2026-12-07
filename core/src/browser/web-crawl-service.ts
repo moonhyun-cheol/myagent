@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { importPlaywright, isPlaywrightAvailable } from '../browser/playwright-probe.js';
 import {
@@ -85,7 +86,7 @@ async function crawlWithPlaywright(opts: {
       try {
         // Every request (redirect targets included) re-checked, not just the start URL.
         await installBrowserRequestGuard(page, guard, () => undefined);
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: TOOL_LIMITS.webCrawlPageTimeoutMs });
         if (browserUrlBlockReason(page.url(), guard)) continue;
         const title = await page.title();
         const bodyText = String(

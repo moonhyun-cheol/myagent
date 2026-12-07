@@ -1,4 +1,5 @@
 import { fetchWithUsage } from './llm-usage-log.js';
+import { PROVIDER_LIMITS } from '../runtime/limits-ledger.js';
 import { fetchWithDeadline } from './request-deadline.js';
 import { fetchWithProviderRetry, providerHttpErrorFor } from './retry-policy.js';
 import { logLlmWireRequest, logLlmWireResponse } from './llm-wire-log.js';
@@ -743,7 +744,7 @@ export async function testNativeToolConnection(
           },
         },
       ],
-      { wireApi, stream: false, toolChoice: 'required', timeoutMs: 30_000 },
+      { wireApi, stream: false, toolChoice: 'required', timeoutMs: PROVIDER_LIMITS.nativeToolProbeTimeoutMs },
     );
     const call = result.tool_calls.find((row) => row.function.name === 'cqr_native_tool_probe');
     if (!call) return { ok: false, note: 'Native tools probe returned no function_call.' };
@@ -866,7 +867,7 @@ function remoteModelListUrls(baseUrl: string): string[] {
 async function fetchModelsDetailedFromUrl(url: string, apiKey: string): Promise<RemoteModelInfo[]> {
   const res = await fetchWithRetry(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(PROVIDER_LIMITS.modelListFetchTimeoutMs),
   });
   const contentType = res.headers.get('content-type') ?? '';
   const text = await res.text();

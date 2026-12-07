@@ -3,6 +3,7 @@
  * else a lightweight in-memory token index (FTS-like) with substring fallback.
  */
 import { spawnSync } from 'node:child_process';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
@@ -12,7 +13,7 @@ const MAX_READ_BYTES = 200_000;
 /** Token index stops after this many indexed lines; past it the index is partial (B15). */
 const INDEX_MAX_ENTRIES = 20_000;
 /** Wall-clock cap for one fallback traversal (no ripgrep); past it results are partial (B16). */
-export const SEARCH_WALK_TIME_LIMIT_MS = 8_000;
+export const SEARCH_WALK_TIME_LIMIT_MS = TOOL_LIMITS.searchWalkTimeLimitMs;
 const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
@@ -80,7 +81,7 @@ function hasRipgrep(): boolean {
     const r = spawnSync('rg', ['--version'], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 3_000,
+      timeout: TOOL_LIMITS.ripgrepProbeTimeoutMs,
     });
     return r.status === 0;
   } catch {
@@ -135,7 +136,7 @@ function searchWithRipgrep(
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,
-    timeout: 30_000,
+    timeout: TOOL_LIMITS.ripgrepSearchTimeoutMs,
   });
   // rg exits 1 when no matches
   if (r.error || (r.status !== 0 && r.status !== 1)) return null;

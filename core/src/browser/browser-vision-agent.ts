@@ -1,4 +1,5 @@
 import { readFileSync, mkdirSync } from 'node:fs';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import type { ProviderStore } from '../providers/provider-store.js';
 import { chatCompletionVision } from '../providers/vision-chat.js';
@@ -8,7 +9,7 @@ import { PlaywrightSession } from './playwright-session.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import { formatToolSelfCorrection } from '../agent/tool-self-correction.js';
 
-const MAX_STEPS = 6;
+const MAX_STEPS = TOOL_LIMITS.browserVisionMaxSteps;
 export const BROWSER_VISION_TIER1_ACTIONS = [
   'navigate',
   'snapshot',
@@ -207,7 +208,7 @@ export async function runBrowserVisionAgent(opts: {
             },
           ],
           {
-            timeoutMs: 120_000,
+            timeoutMs: TOOL_LIMITS.browserVisionCallTimeoutMs,
             wireApi: resolved.wireApi,
           },
         );

@@ -3,6 +3,7 @@
  * Env-only; no secrets. Defaults: provider-managed reasoning effort, history 40, code OWUI native tools.
  */
 
+import { owuiProbeTimeout, softStepLatencyWarn } from '../runtime/limits-ledger.js';
 import {
   clampReasoningEffortToSupported,
   defaultExplicitReasoningEffort,
@@ -151,7 +152,7 @@ export function loadHarnessPolicy(env: NodeJS.ProcessEnv = process.env): Harness
     historyCompressChars: parsePositiveInt(env.MY_AGENT_HISTORY_COMPRESS_CHARS, 24_000, 500, 200_000),
     autopilot: envFlagOn(env.MY_AGENT_AUTOPILOT, false),
     owuiProtocol: resolveOwuiProtocolMode(env),
-    owuiProbeTimeoutMs: parsePositiveInt(env.MY_AGENT_OWUI_PROBE_TIMEOUT_MS, 25_000, 8_000, 180_000),
+    owuiProbeTimeoutMs: owuiProbeTimeout(env),
     toolResultMaxChars: parsePositiveInt(env.MY_AGENT_TOOL_RESULT_MAX_CHARS, 48_000, 8_000, 120_000),
   };
 }
@@ -222,7 +223,7 @@ export function softRpmLimit(env: NodeJS.ProcessEnv = process.env): number | nul
 
 /** Soft wall-ms warn threshold for a single agent/chat step (default 120s). */
 export function softStepLatencyWarnMs(env: NodeJS.ProcessEnv = process.env): number {
-  return parsePositiveInt(env.MY_AGENT_SOFT_STEP_LATENCY_MS, 120_000, 5_000, 600_000);
+  return softStepLatencyWarn(env);
 }
 
 /**

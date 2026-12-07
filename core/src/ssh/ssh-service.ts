@@ -11,6 +11,7 @@
  *   they need no 「이 지문 신뢰」; a different host key is refused like any trusted server.
  */
 import { createHash } from 'node:crypto';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import type { Client, ClientChannel, ConnectConfig } from 'ssh2';
@@ -40,10 +41,10 @@ export class SshError extends Error {
   }
 }
 
-export const SSH_DEFAULT_TIMEOUT_MS = 30_000;
-export const SSH_MAX_TIMEOUT_MS = 600_000;
+export const SSH_DEFAULT_TIMEOUT_MS = TOOL_LIMITS.sshDefaultTimeoutMs;
+export const SSH_MAX_TIMEOUT_MS = TOOL_LIMITS.sshMaxTimeoutMs;
 export const SSH_MAX_OUTPUT_BYTES = 64 * 1024;
-const CONNECT_TIMEOUT_MS = 15_000;
+const CONNECT_TIMEOUT_MS = TOOL_LIMITS.sshConnectTimeoutMs;
 
 export type SshKeyState = 'ready' | 'locked' | 'missing' | 'invalid' | 'unknown';
 
@@ -645,7 +646,7 @@ export async function execSshCommand(cqrRoot: string, req: SshExecRequest): Prom
         req.signal?.removeEventListener('abort', onAbort);
         client.off('error', disconnected).off('close', disconnected).off('end', disconnected);
         if (connections.get(server.id) === connection) {
-          if (state === 'ok') connection.idle = setTimeout(() => closeConnection(server.id), 60_000).unref();
+          if (state === 'ok') connection.idle = setTimeout(() => closeConnection(server.id), TOOL_LIMITS.sshIdleConnectionMs).unref();
           else closeConnection(server.id);
         }
         resolve({

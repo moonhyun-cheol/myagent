@@ -124,7 +124,7 @@ assert.match(tNote, /지시: 원인부터 읽어라/);
 
 // Wiring: step loop asks the host at the cap; orchestrator implements A안 with an approval card.
 const stepLoop = readFileSync(new URL('../core/src/agent/agent-run-step-loop.ts', import.meta.url), 'utf8');
-assert.match(stepLoop, /while \(state\.steps < stepLimit \|\| await extendStepBudget\(\)\)/);
+assert.match(stepLoop, /(?:while \(|if \(!\()state\.steps < stepLimit \|\| await extendStepBudget\(\)\)/);
 assert.match(stepLoop, /resolveAgentBudgetBand\(state\.steps, stepLimit\)/);
 assert.match(stepLoop, /lastModelOutput: \(state\.lastModelOutput \|\| state\.answerBuf\)\.trim\(\),\s*resources,/);
 assert.match(stepLoop, /buildStepBudgetResources\(\s*calculateLlmUsageCost\(state\.llmUsage/);

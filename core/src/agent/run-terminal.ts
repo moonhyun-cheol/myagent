@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { assertDevWorkspaceRootReadable, normalizeWorkspacePath, resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
@@ -49,7 +50,7 @@ export function killProcessTree(child: ChildProcess | null | undefined): void {
   const pid = child.pid;
   if (pid && process.platform === 'win32') {
     try {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: TOOL_LIMITS.processKillTimeoutMs });
       return;
     } catch {
       /* fall through to direct kill */
@@ -125,7 +126,7 @@ export function listActiveTerminalJobs(): ActiveTerminalJobInfo[] {
   });
 }
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = TOOL_LIMITS.runTerminalTimeoutMs;
 const MAX_OUTPUT_BYTES = 100_000;
 
 // Fixed risk tiers live in terminal-risk-policy.ts (shared with the approval step).
@@ -368,7 +369,7 @@ export function runTerminalCommandAsync(
       stopTimer = setTimeout(() => {
         terminationUnconfirmed = true;
         finish(null, 'ERROR: termination unconfirmed; execution may still be running. Do not retry or start conflicting work.');
-      }, 5000);
+      }, TOOL_LIMITS.processKillTimeoutMs);
       // Kill the full child process tree, not just the powershell shell owner.
       if (process.platform === 'win32' && child.pid) {
         const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
@@ -542,7 +543,7 @@ function runGitCommand(
     cwd,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: opts?.timeoutMs ?? 30_000,
+    timeout: opts?.timeoutMs ?? TOOL_LIMITS.terminalHelperTimeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
   });
   const stdoutRaw = proc.stdout ?? '';
@@ -570,7 +571,7 @@ export function gitInit(workspaceRoot: string, confirm = false): string {
     cwd,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: 30_000,
+    timeout: TOOL_LIMITS.terminalHelperTimeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
   });
   const exitCode = proc.status ?? 1;
@@ -700,7 +701,7 @@ export function gitFetch(
   args.push(remote);
   if (opts.prune === true) args.push('--prune');
   if (opts.unshallow === true) args.push('--tags');
-  const result = runGitCommand(gitRoot, args, { timeoutMs: 180_000 });
+  const result = runGitCommand(gitRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
   if (!result.ok) {
     return JSON.stringify(
       {
@@ -989,7 +990,7 @@ export function gitPull(
     return e instanceof Error ? e.message : String(e);
   }
 
-  const result = runGitCommand(workspaceRoot, args, { timeoutMs: 180_000 });
+  const result = runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
   const headAfter = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
   if (!result.ok) {
     return JSON.stringify(
@@ -1726,7 +1727,7 @@ export function gitPush(
   if (args.some((a) => /force/i.test(a))) {
     return JSON.stringify({ ok: false, error: 'force push is blocked' }, null, 2);
   }
-  const result = runGitCommand(workspaceRoot, args, { timeoutMs: 180_000 });
+  const result = runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
   if (!result.ok) {
     return JSON.stringify(
       {

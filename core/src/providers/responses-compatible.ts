@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { PROVIDER_LIMITS } from '../runtime/limits-ledger.js';
 import { currentLlmUsageSessionId, fetchWithUsage } from './llm-usage-log.js';
 import { fetchWithDeadline } from './request-deadline.js';
 import {
@@ -127,7 +128,7 @@ class ResponsesFailedError extends Error {
 }
 
 const RATE_LIMIT_FIELD_RE = /"(?:category|reason|code|type)":"rate_limit/i;
-const MAX_RATE_LIMIT_DELAY_MS = 300_000;
+const MAX_RATE_LIMIT_DELAY_MS = PROVIDER_LIMITS.responsesMaxRateLimitDelayMs;
 
 /** Rate-limit failures that arrived before any model output (safe to resend the same request). */
 export function isRetryableResponsesRateLimit(err: unknown): boolean {
