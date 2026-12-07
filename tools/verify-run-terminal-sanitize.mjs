@@ -61,4 +61,32 @@ const emptyDir = mod.tryShortcutExistingRemoteClone(
 assert.equal(emptyDir, null, 'empty dest must not soft-ok');
 rmSync(tmp, { recursive: true, force: true });
 
+// B29: app-instance variables never reach terminal children (unit + real spawn).
+const envMod = await import(pathToFileURL(path.join(root, 'core/dist/security/terminal-env.js')).href);
+const built = envMod.buildTerminalEnv({
+  PATH: 'p', MY_AGENT_ROOT: 'C:\\live', CQR_API_PORT: '8787', MY_AGENT_ORGANIZATION_MODULE_ROOT: 'C:\\live\\modules',
+  CQR_PIPELINE_PYTHON: 'py', MY_AGENT_UPDATE_CHECK: '0', OPENROUTER_API_KEY: 'sk-x',
+});
+assert.equal(built.MY_AGENT_ROOT, undefined);
+assert.equal(built.CQR_API_PORT, undefined);
+assert.equal(built.MY_AGENT_ORGANIZATION_MODULE_ROOT, undefined);
+assert.equal(built.OPENROUTER_API_KEY, undefined);
+assert.equal(built.CQR_PIPELINE_PYTHON, 'py', 'other app settings stay');
+assert.equal(built.MY_AGENT_UPDATE_CHECK, '0');
+assert.equal(built.PATH, 'p');
+const allowed = envMod.buildTerminalEnv({ MY_AGENT_ROOT: 'C:\\x', MY_AGENT_TERMINAL_ENV_ALLOW: 'my_agent_root' });
+assert.equal(allowed.MY_AGENT_ROOT, 'C:\\x', 'explicit allow list still passes a name through');
+const savedRoot = process.env.MY_AGENT_ROOT;
+const savedPort = process.env.CQR_API_PORT;
+process.env.MY_AGENT_ROOT = 'C:\\live-install-probe';
+process.env.CQR_API_PORT = '65001';
+try {
+  const r = mod.runTerminalCommand(root, 'Write-Output ("ROOT=[" + $env:MY_AGENT_ROOT + "] PORT=[" + $env:CQR_API_PORT + "]")');
+  assert.ok(r.ok, r.stderr);
+  assert.match(r.stdout, /ROOT=\[\] PORT=\[\]/, 'terminal child must not see app root/port');
+} finally {
+  if (savedRoot === undefined) delete process.env.MY_AGENT_ROOT; else process.env.MY_AGENT_ROOT = savedRoot;
+  if (savedPort === undefined) delete process.env.CQR_API_PORT; else process.env.CQR_API_PORT = savedPort;
+}
+
 console.log('verify-run-terminal-sanitize: ok');
