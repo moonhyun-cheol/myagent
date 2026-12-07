@@ -4,6 +4,7 @@
  * Usage: node tools/verify-publish-bundle.mjs [--app-dir PATH]
  */
 import { checkDeployParity } from './deploy-parity.mjs';
+import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -90,6 +91,11 @@ function findForbiddenLauncherPaths(dir, base = '') {
     const rel = base ? `${base}/${name}` : name;
     const full = path.join(dir, name);
     const norm = rel.replace(/\\/g, '/');
+    if (isInstallZipDevelopmentPath(norm)) {
+      console.error(`  FAIL developer-only path must not ship: ${norm}`);
+      failed++;
+      continue;
+    }
     if (forbiddenLauncherMarkers.some((m) => norm.includes(m))) hits.push(norm);
     if (statSync(full).isDirectory()) hits.push(...findForbiddenLauncherPaths(full, rel));
   }
@@ -260,7 +266,8 @@ if (zipPath) {
         }
       }
       for (const rel of entries) {
-        if (/^app\/(tools\/lab|\.playwright|\.my-agent|docs|rulebook|Log History)(\/|$)|\.(?:log|jsonl)$/i.test(rel)) {
+        if (isInstallZipDevelopmentPath(rel.replace(/^app\//i, ''))
+          || /^app\/(tools\/lab|\.playwright|\.my-agent|docs|rulebook|Log History)(\/|$)|\.(?:log|jsonl)$/i.test(rel)) {
           console.error(`  FAIL final ZIP contains developer-only files: ${rel}`);
           failed++;
           break;

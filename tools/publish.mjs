@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readPeImports, VC_RUNTIME_DLLS } from './pe-imports.mjs';
+import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nodeModeArg = process.argv.find((a) => a.startsWith('--node-mode='));
@@ -247,6 +248,7 @@ function shouldCopyData(norm) {
 
 function shouldCopy(rel) {
   const norm = rel.replace(/\\/g, '/');
+  if (isInstallZipDevelopmentPath(norm)) return false;
   if (/\.(?:log|jsonl)$/i.test(norm)) return false;
   if (norm === 'install.bat') return false;
   if (norm === 'WorkKitLauncher.exe' || norm === 'launcher-manifest.json' || norm === 'channels/launcher-stable.json') return false;
