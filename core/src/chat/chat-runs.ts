@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { performance } from 'node:perf_hooks';
 import { beginActiveWork, endActiveWork } from '../system/active-work-registry.js';
 import { withLlmUsageContext } from '../providers/llm-usage-log.js';
 
@@ -17,6 +18,71 @@ export interface ChatRun {
   cancelRequestedAt?: number;
   /** Tools currently executing inside this run (parallel calls allowed). */
   activeTools?: Map<number, { name: string; startedAt: number }>;
+  diagnostics?: ChatRunDiagnostics;
+  diagnosticStart?: number;
+}
+
+type Phase = 'attempt' | 'step' | 'model' | 'budget-review' | 'resume' | 'provider-retry' | 'tool';
+type Timing = { phase: Phase; at_ms: number; elapsed_ms?: number; step?: number; attempt?: number;
+  auto_resume?: number; kind?: 'initial' | 'infra-retry' | 'same-step-retry' | 'snapshot' | 'model-directed' | 'time' | 'steps' };
+
+/** Bounded, payload-free observations; never used to make a runtime decision. */
+class ChatRunDiagnostics {
+  readonly timings: Timing[] = [];
+  omitted = 0;
+  cleanup?: { elapsed_ms: number; outcome: 'returned' | 'threw' };
+  cancellationAt?: number;
+  outcome?: 'answer' | 'continuation' | 'agent-failure' | 'refused' | 'stopped';
+  endStep?: () => void;
+
+  constructor(readonly started: number) {}
+
+  elapsed(since = this.started): number { return Math.round((performance.now() - since) * 1000) / 1000; }
+
+  mark(phase: Phase, fields?: Omit<Timing, 'phase' | 'at_ms' | 'elapsed_ms'>): Timing | undefined {
+    if (this.timings.length >= 512) { this.omitted++; return; }
+    const row = { phase, at_ms: this.elapsed(), ...fields };
+    this.timings.push(row);
+    return row;
+  }
+
+  span(phase: Phase, fields?: Parameters<ChatRunDiagnostics['mark']>[1]): (() => void) | undefined {
+    const start = performance.now();
+    const row = this.mark(phase, fields);
+    return row && (() => { row.elapsed_ms ??= this.elapsed(start); });
+  }
+
+  closeStep(): void {
+    this.endStep?.();
+    this.endStep = undefined;
+  }
+}
+
+/** Only the streaming Workspace Agent opts into this run's pre-enabled observation. */
+export function startChatRunDiagnostics(run = context.getStore()): ChatRunDiagnostics | undefined {
+  if (!run || run.diagnosticStart === undefined || !chatRunCanPublish(run)) return;
+  return run.diagnostics ??= new ChatRunDiagnostics(run.diagnosticStart);
+}
+
+function emitChatRunDiagnostics(run: ChatRun): void {
+  const diagnostic = run.diagnostics;
+  // The registry retains terminal IDs indefinitely. Drop the samples and disarm before logging.
+  delete run.diagnosticStart;
+  delete run.diagnostics;
+  if (!diagnostic) return;
+  diagnostic.closeStep();
+  try {
+    console.info('[chat-run-diagnostic] ' + JSON.stringify({
+      runId: run.runId,
+      state: run.state,
+      outcome: diagnostic.outcome,
+      elapsed_ms: diagnostic.elapsed(),
+      cleanup: diagnostic.cleanup,
+      cancelling_ms: diagnostic.cancellationAt === undefined ? undefined : diagnostic.elapsed(diagnostic.cancellationAt),
+      timings: diagnostic.timings,
+      omitted: diagnostic.omitted || undefined,
+    }));
+  } catch { /* diagnostic output cannot change the result of a turn */ }
 }
 
 export interface ChatRunStopDetail {
@@ -30,7 +96,8 @@ export function trackChatRunTool(name: string, run = context.getStore()): () => 
   if (!run) return () => {};
   const id = ++toolSeq;
   (run.activeTools ??= new Map()).set(id, { name, startedAt: Date.now() });
-  return () => { run.activeTools?.delete(id); };
+  const end = run.diagnostics?.span('tool');
+  return () => { run.activeTools?.delete(id); end?.(); };
 }
 
 /** Read-only progress for a stop request: what is still running and for how long. */
@@ -112,6 +179,7 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   if (runs.has(key(sessionId, runId))) throw new ChatRunConflict('CHAT_RUN_ALREADY_USED');
   if (active.has(sessionId)) throw new ChatRunConflict('CHAT_RUN_BUSY');
   const run: ChatRun = { sessionId, runId, state: 'running', controller: new AbortController(), partial: '', updatedAt: Date.now() };
+  if (process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS === '1') run.diagnosticStart = performance.now();
   reserve(run);
   active.set(sessionId, run);
   beginActiveWork(workKey(sessionId), `chat run ${runId}`);
@@ -131,6 +199,7 @@ export function cancelChatRun(sessionId: string, runId: string): ChatRunState {
     run.state = 'cancelling';
     run.updatedAt = Date.now();
     run.cancelRequestedAt = run.updatedAt;
+    if (run.diagnostics) run.diagnostics.cancellationAt = performance.now();
     run.controller.abort();
   }
   return run.state;
@@ -160,11 +229,15 @@ export async function executeChatRun<T>(
     signal?.removeEventListener('abort', abort);
     // Keep admission locked until execution AND stopped-record persistence finish.
     // This callback is deliberately outside the cancelled async context.
+    const cleanupStart = run.diagnostics && (run.finalizePersistence || run.controller.signal.aborted)
+      ? performance.now() : undefined;
+    let cleanupThrew = false;
     try {
       try {
         if (run.controller.signal.aborted) onStopped(run);
       } finally { run.finalizePersistence?.(); }
     } catch (error) {
+      cleanupThrew = true;
       failed = true;
       throw error;
     } finally {
@@ -179,6 +252,10 @@ export async function executeChatRun<T>(
         active.delete(run.sessionId);
         endActiveWork(workKey(run.sessionId));
       }
+      if (run.diagnostics && cleanupStart !== undefined) {
+        run.diagnostics.cleanup = { elapsed_ms: run.diagnostics.elapsed(cleanupStart), outcome: cleanupThrew ? 'threw' : 'returned' };
+      }
+      emitChatRunDiagnostics(run);
     }
   }
 }

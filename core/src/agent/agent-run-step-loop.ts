@@ -121,6 +121,7 @@ import {
 import type { EvidenceRecord } from './agent-evidence-types.js';
 import { summarizeResponsesPerfState } from './agent-perf-metrics.js';
 import type { AgentRunStepState } from './agent-run-step-state.js';
+import { currentChatRun } from '../chat/chat-runs.js';
 import { AgentInfraError } from './agent-failure-plane.js';
 import { TokenEfficiencyAdvisor } from './agent-token-efficiency.js';
 import { prepareAgentContextForRequest } from './agent-context-assembler.js';
@@ -197,6 +198,10 @@ export async function runAgentStepLoop(state: AgentRunStepState): Promise<CodeAg
 }
 
 async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgentResult> {
+  const diagnostic = currentChatRun()?.diagnostics;
+  if (diagnostic && (state.priorSteps > 0 || state.priorElapsedMs > 0)) {
+    diagnostic.mark('resume', { kind: 'snapshot' });
+  }
   const efficiencyAdvisor = new TokenEfficiencyAdvisor();
   let toolFailuresSinceSnapshot = 0;
   // Run ends when tools fail this many times in a row (successes reset it).
@@ -344,6 +349,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       calculateLlmUsageCost(state.llmUsage, state.modelId, process.env, state.opts.providerId),
       state.steps,
     );
+    const endReview = diagnostic?.span('budget-review', { step: state.steps, kind: trigger });
     try {
       const grant = await handler({
         facts: {
@@ -383,16 +389,22 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       throwIfAborted(state.opts.signal);
       budgetStopReason = `추가 예산 검토 실패: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
       return false;
+    } finally {
+      endReview?.();
     }
   };
 
-  while (state.steps < stepLimit || await extendStepBudget()) {
+  // Close the previous step before budget review. Return/throw closes the last
+  // step at the streaming attempt boundary, including early exits.
+  for (;; diagnostic?.closeStep()) {
+    if (!(state.steps < stepLimit || await extendStepBudget())) break;
     throwIfAborted(state.opts.signal);
     if (state.opts.onStepBudgetExhausted && state.steps > 0 && runElapsedMs() >= nextTimeCheckMs) {
       while (nextTimeCheckMs <= runElapsedMs()) nextTimeCheckMs += STEP_BUDGET_TIME_CHECK_INTERVAL_MS;
       if (!await extendStepBudget('time')) break;
     }
     state.steps += 1;
+    if (diagnostic) diagnostic.endStep = diagnostic.span('step', { step: state.steps });
     state.thoughtBuf = '';
     state.answerBuf = '';
     const metaBeforeModel = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
@@ -435,10 +447,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     const waitForModel = async <T,>(label: string, work: () => Promise<T>): Promise<T> => {
       const t0 = Date.now();
       const responsesBefore = summarizeResponsesPerfState(state.opts.responsesState);
+      const endModel = diagnostic?.span('model', { step: state.steps });
       try {
         try {
           return await awaitWithWaitStatus(state.reportStatus, label, work, state.opts.signal);
         } catch (e: unknown) {
+          endModel?.();
           // Same-step infra retry after shrinking payload — avoids dumping 504 to the user
           // when OWUI choked on a fat tool transcript mid-loop.
           if (!isOwuiOrGatewayError(e) || state.opts.signal?.aborted) throw e;
@@ -457,14 +471,18 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           state.reportStatus(
             `${label} · 인프라 타임아웃 → Context View 재조립(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 재시도…`,
           );
-          return await awaitWithWaitStatus(
-            state.reportStatus,
-            `${label} · infra-retry`,
-            work,
-            state.opts.signal,
-          );
+          const endRetry = diagnostic?.span('model', { step: state.steps, kind: 'same-step-retry' });
+          try {
+            return await awaitWithWaitStatus(
+              state.reportStatus,
+              `${label} · infra-retry`,
+              work,
+              state.opts.signal,
+            );
+          } finally { endRetry?.(); }
         }
       } finally {
+        endModel?.();
         const durationMs = Date.now() - t0;
         state.llmRoundTrips += 1;
         state.llmCompletionMs += durationMs;
@@ -649,6 +667,17 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       ...state.toolCtx,
       activityGroupId: `model-tool-batch:${toolCalls[0]?.id ?? state.steps}`,
     };
+    const decideContinuation = batchToolCtx.onContinuationDecision;
+    if (diagnostic && decideContinuation) {
+      batchToolCtx.onContinuationDecision = (action) => {
+        const pending = state.pendingContinuation;
+        const result = decideContinuation(action);
+        if (action === 'resume' && pending && !state.pendingContinuation) {
+          diagnostic.mark('resume', { step: state.steps, kind: 'model-directed' });
+        }
+        return result;
+      };
+    }
     if (state.toolProtocol === 'api' && toolCalls.length) {
       clearClientToolProtocol(state.protocolCacheKey);
     }

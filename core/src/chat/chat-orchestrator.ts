@@ -31,7 +31,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
-import { chatRunCanPublish } from './chat-runs.js';
+import { chatRunCanPublish, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import {
@@ -1039,6 +1039,7 @@ export class ChatOrchestrator {
     )) {
       const agentRouting = preserveWorkspaceAgentRouting(routing);
       let userAppended = false;
+      const diagnostic = startChatRunDiagnostics();
       // Model actually running this turn — kept so failure/stop replies say which model failed.
       let runModel: string | undefined;
       try {
@@ -1125,7 +1126,13 @@ export class ChatOrchestrator {
                 if (!clean.length) return;
                 sseEvent(res, { type: 'workspace_mutate', paths: clean });
               },
-              onStatus: (text) => sseEvent(res, { type: 'status', text }),
+              onStatus: (text) => {
+                // Observe the existing provider retry notification; do not infer hidden retries.
+                if (diagnostic && /^(?:모델 요청 한도 초과|모델 서버 일시 오류\(HTTP [^)]*\)) — \d+초 뒤 같은 요청 재시도 \(\d+\/\d+\)…$/.test(text)) {
+                  diagnostic.mark('provider-retry');
+                }
+                sseEvent(res, { type: 'status', text });
+              },
               onToolComplete: (event) => sseEvent(res, { type: 'tool_complete', ...event }),
               onExecutionPolicy: (policy) => sseEvent(res, { type: 'execution_policy', ...policy }),
               // Final-only UX: do not stream partial answer tokens for code agent.
@@ -1309,6 +1316,11 @@ export class ChatOrchestrator {
         // Outer loop: infra retries, then silent auto-resume (no user 「이어서」 click).
         while (true) {
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const endAttempt = diagnostic?.span('attempt', {
+              attempt,
+              ...(autoResume > 0 ? { auto_resume: autoResume } : {}),
+              kind: attempt > 1 ? 'infra-retry' : autoResume > 0 ? 'snapshot' : 'initial',
+            });
             try {
               if (attempt > 1 || autoResume > 0) {
                 const parts = [
@@ -1329,6 +1341,9 @@ export class ChatOrchestrator {
               if (isAbortError(e) || signal?.aborted) break;
               if (attempt < maxAttempts && shouldRetryInfraRun(e)) continue;
               break;
+            } finally {
+              diagnostic?.closeStep();
+              endAttempt?.();
             }
           }
           if (!lastErr && full) break;
@@ -1347,6 +1362,7 @@ export class ChatOrchestrator {
         }
 
         if (isAbortError(lastErr) || signal?.aborted) {
+          if (diagnostic) diagnostic.outcome = 'stopped';
           const stoppedUsage = toMessageUsage(
             full
               ? sumAgentUsage(carriedUsage, loadAgentRunMeta(this.cqrRoot, sessionId).lastPerf?.usage)
@@ -1368,6 +1384,7 @@ export class ChatOrchestrator {
         if (lastErr || !full) {
           const err = lastErr ?? new Error('코드 에이전트 실패');
           if (isNoWorkspaceBoundError(err)) {
+            if (diagnostic) diagnostic.outcome = 'refused';
             const content = userAppended
               ? appendAssistantReply(this.sessionStore, sessionId, {
                   content: TOOL_PLANE_NO_WORKSPACE_REFUSAL,
@@ -1384,6 +1401,7 @@ export class ChatOrchestrator {
             });
             return;
           }
+          if (diagnostic) diagnostic.outcome = 'agent-failure';
           const msg = formatChatErrorMessage(err);
           this.autoReportError({
             subject: `MY Agent 오류 [${agentRouting.mode}]`,
@@ -1443,6 +1461,7 @@ export class ChatOrchestrator {
         const agentUsage = toMessageUsage(sumAgentUsage(carriedUsage, lastUsage));
         if (agentUsage) this.sessionStore.setLastAssistantUsage(sessionId, agentUsage);
         const applicationNotice = (full as { applicationNotice?: import('../sessions/types.js').ApplicationNotice }).applicationNotice;
+        if (diagnostic) diagnostic.outcome = applicationNotice?.kind === 'continuation' ? 'continuation' : 'answer';
         sseEvent(res, {
           type: 'done',
           model: full.model,
@@ -1460,6 +1479,7 @@ export class ChatOrchestrator {
       } catch (e: unknown) {
         const thrownUsage = toMessageUsage(agentUsageFromError(e));
         if (isAbortError(e) || signal?.aborted) {
+          if (diagnostic) diagnostic.outcome = 'stopped';
           if (userAppended) {
             this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
               formattedError: '(중지됨)',
@@ -1473,6 +1493,7 @@ export class ChatOrchestrator {
           return;
         }
         if (isNoWorkspaceBoundError(e)) {
+          if (diagnostic) diagnostic.outcome = 'refused';
           const content = userAppended
             ? appendAssistantReply(this.sessionStore, sessionId, {
                 content: TOOL_PLANE_NO_WORKSPACE_REFUSAL,
@@ -1489,6 +1510,7 @@ export class ChatOrchestrator {
           });
           return;
         }
+        if (diagnostic) diagnostic.outcome = 'agent-failure';
         const msg = formatChatErrorMessage(e);
         this.autoReportError({
           subject: `MY Agent 오류 [${agentRouting.mode}]`,
