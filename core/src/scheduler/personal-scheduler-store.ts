@@ -322,12 +322,10 @@ export class PersonalSchedulerStore {
     return { ok: true, run: reconcileRunStatus(clone(run)) };
   }
 
-  completeRun(id: string, resultText: string, outcome: SchedulerRun['outcome'] = 'success'): void {
+  completeRun(id: string, resultText: string, status: 'succeeded' | 'cancelled', outcome: 'success' | 'warning'): void {
     const run = this.runs.runs.find((candidate) => candidate.id === id);
     if (!run) return;
-    // 답변 내용이 실패/차단으로 판정되면 실행 상태도 실패로 기록한다.
-    // success/warning은 실행 자체가 정상 종료된 것이므로 succeeded를 유지한다.
-    run.status = outcome === 'failed' || outcome === 'blocked' ? 'failed' : 'succeeded';
+    run.status = status;
     run.outcome = outcome;
     run.result_text = resultText;
     run.error = null;

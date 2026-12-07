@@ -241,7 +241,16 @@ export async function createApiServer(port: number) {
             browser_url: response.browserHandoff.url,
           }] : []),
         ];
-        return { content: response.content, attachments: feedAttachments };
+        // Scheduler outcomes are based on the trusted runtime result, not answer wording.
+        const notice = response.applicationNotice;
+        if (notice?.kind === 'failure' || response.model === 'filter/inlet' || response.model === 'policy/no-workspace') {
+          throw new Error(response.content || notice?.message || '예약 실행에 실패했습니다.');
+        }
+        return {
+          status: notice?.kind === 'continuation' ? 'cancelled' : 'succeeded',
+          content: response.content,
+          attachments: feedAttachments,
+        };
       } catch (error) {
         runError = error instanceof Error ? error.message : String(error);
         throw error;

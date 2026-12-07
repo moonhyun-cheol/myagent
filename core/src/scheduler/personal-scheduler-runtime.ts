@@ -113,7 +113,7 @@ export class PersonalSchedulerRuntime {
     this.executing += 1;
     try {
       const result = await this.executor(task, run);
-      this.service.completeRun(run.id, task, result.content, result.attachments);
+      this.service.completeRun(run.id, task, result.content, result.attachments, result.status);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.service.failRun(run.id, task, message);
