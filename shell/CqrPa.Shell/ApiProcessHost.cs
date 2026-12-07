@@ -27,6 +27,7 @@ public sealed class ApiProcessHost : IDisposable
     private const int ActivationServerDefaultPort = 10201;
 
     private Process? _process;
+    private ApiProcessJob? _processJob;
     private readonly string _root;
     private readonly string _expectedVersion;
     private bool _startedByShell;
@@ -68,6 +69,7 @@ public sealed class ApiProcessHost : IDisposable
             return false;
         }
 
+        CleanupPreviousOwnedNode();
         var decision = ResolveOwnedPort(script);
         Port = decision.Port;
         PersistRuntimePort(Port);
@@ -110,6 +112,12 @@ public sealed class ApiProcessHost : IDisposable
         try
         {
             _process = Process.Start(psi);
+            if (_process is not null)
+            {
+                // Bind before waiting for health or exposing the process to other shell code.
+                _processJob = ApiProcessJob.TryAttach(_process);
+                RecordOwnedNode(_process);
+            }
         }
         catch (Exception ex)
         {
@@ -209,6 +217,8 @@ public sealed class ApiProcessHost : IDisposable
             var old = _process;
             _process = null;
             _startedByShell = false;
+            _processJob?.Dispose();
+            _processJob = null;
             try { old?.Dispose(); } catch { /* ignore */ }
             lock (_stderrGate)
             {
@@ -519,6 +529,43 @@ public sealed class ApiProcessHost : IDisposable
         }
     }
 
+    private sealed record OwnedNode(int Pid, long StartedUtcTicks);
+
+    private string OwnedNodePath => Path.Combine(_root, "data", "runtime", "shell-owned-node.json");
+
+    private void RecordOwnedNode(Process process)
+    {
+        try
+        {
+            var temporaryPath = OwnedNodePath + ".tmp";
+            var record = new OwnedNode(process.Id, process.StartTime.ToUniversalTime().Ticks);
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(record));
+            File.Move(temporaryPath, OwnedNodePath, overwrite: true);
+        }
+        catch (Exception ex) { ShellStartupLog.WriteException("api: cannot record owned node", ex); }
+    }
+
+    private void CleanupPreviousOwnedNode()
+    {
+        if (!File.Exists(OwnedNodePath)) return;
+        try
+        {
+            var record = JsonSerializer.Deserialize<OwnedNode>(File.ReadAllText(OwnedNodePath));
+            if (record is null || record.Pid <= 0) return;
+            using var previous = Process.GetProcessById(record.Pid);
+            var expected = Path.Combine(_root, "runtime", "node", "node.exe");
+            // Do not kill by process name, port or PID alone; PID can be reused.
+            if (previous.HasExited
+                || previous.StartTime.ToUniversalTime().Ticks != record.StartedUtcTicks
+                || !string.Equals(previous.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase)) return;
+            previous.Kill(entireProcessTree: true);
+            previous.WaitForExit(5_000);
+            ShellStartupLog.Write($"api: cleaned previous shell-owned node pid={record.Pid}");
+        }
+        catch (ArgumentException) { /* previous node already exited */ }
+        catch (Exception ex) { ShellStartupLog.WriteException("api: previous node cleanup failed", ex); }
+    }
+
     private void PersistRuntimePort(int port)
     {
         try
@@ -759,6 +806,8 @@ public sealed class ApiProcessHost : IDisposable
             {
                 try { _process.Kill(entireProcessTree: true); } catch { /* ignore */ }
             }
+            _processJob?.Dispose();
+            _processJob = null;
             _process?.Dispose();
         }
         lock (_stderrGate)
