@@ -302,6 +302,17 @@ export function ChatPane() {
         ? [statusText]
         : [];
   }, [chat, statusText]);
+  // Core status while the first question waits for a new workspace index
+  // (EMBED_COLD_BUILD_STATUS in core/src/agent/index/agent-embedding-index.ts).
+  const indexBuilding = busy && (progressSteps.at(-1) ?? '').startsWith('프로젝트 준비 중');
+  const [indexBuildSecs, setIndexBuildSecs] = useState(0);
+  useEffect(() => {
+    setIndexBuildSecs(0);
+    if (!indexBuilding) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => setIndexBuildSecs(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [indexBuilding]);
   const contextBudget = useWorkspaceStore((s) => s.contextBudget);
   const sendAiMessage = useWorkspaceStore((s) => s.sendAiMessage);
   const buildFromPlan = useWorkspaceStore((s) => s.buildFromPlan);
@@ -2227,6 +2238,27 @@ export function ChatPane() {
           ) : null}
         </div>
       </div>
+
+      {indexBuilding ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="index-build-notice"
+          className="pointer-events-none fixed left-1/2 top-16 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-accent/30 bg-panel px-4 py-3 shadow-lg"
+        >
+          <div className="flex items-start gap-3">
+            <CircleNotch size={18} className="mt-0.5 shrink-0 animate-spin text-accent" />
+            <div className="min-w-0 text-sm">
+              <p className="font-medium text-text">
+                프로젝트 준비 중{indexBuildSecs > 0 ? ` · ${indexBuildSecs}초` : '…'}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                이 폴더에서 처음 질문할 때만 한 번 진행합니다. 관련 파일을 찾아 답변에 반영하기 위한 준비이며, 다른 대화는 그대로 사용할 수 있습니다.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <ContextMenuPortal menu={menu} onClose={close} />
 

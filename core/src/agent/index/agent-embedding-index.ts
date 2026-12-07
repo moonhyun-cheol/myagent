@@ -91,6 +91,16 @@ export function embedPromptSyncBudgetMs(env: NodeJS.ProcessEnv = process.env): n
   return parsePositiveInt(env.MY_AGENT_EMBED_PROMPT_SYNC_MS, 500, 0, 5_000);
 }
 
+/**
+ * Longest time the first question in a workspace with no index at all (nothing in memory,
+ * nothing saved) waits for the sliced build before answering without a hint (env
+ * `MY_AGENT_EMBED_COLD_WAIT_MS`, default 120000, 0 = never wait). The build yields to the
+ * event loop, so other chats, SSE and /health keep running while it waits.
+ */
+export function embedColdWaitMs(env: NodeJS.ProcessEnv = process.env): number {
+  return parsePositiveInt(env.MY_AGENT_EMBED_COLD_WAIT_MS, 120_000, 0, 600_000);
+}
+
 /** Optional time limit for a synchronous build; `timedOut` reports an unfinished walk. */
 type BuildDeadline = { at: number; timedOut: boolean };
 
@@ -938,7 +948,8 @@ export function buildEmbeddingSearchContext(
   }
 }
 
-const backgroundEmbeddingBuilds = new Set<string>();
+/** In-flight sliced builds per workspace; the cold-start wait awaits the same promise. */
+const backgroundEmbeddingBuilds = new Map<string, Promise<void>>();
 /** Bumped by invalidateEmbeddingIndex so a background build that raced an edit stays dirty. */
 const embeddingInvalidations = new Map<string, number>();
 /** Longest synchronous slice of a background build before yielding to the event loop. */
@@ -1014,29 +1025,87 @@ async function rebuildLocalIncrementalInSlices(
 }
 
 /** Build/refresh the local index after the current turn's synchronous work (B23). */
-function scheduleEmbeddingIndexBuild(workspaceRoot: string, cqrRoot?: string): void {
+function scheduleEmbeddingIndexBuild(workspaceRoot: string, cqrRoot?: string): Promise<void> {
   const key = workspaceKey(workspaceRoot);
-  if (backgroundEmbeddingBuilds.has(key)) return;
-  backgroundEmbeddingBuilds.add(key);
+  const running = backgroundEmbeddingBuilds.get(key);
+  if (running) return running;
   const generation = embeddingInvalidations.get(key) ?? 0;
-  setImmediate(() => {
-    void (async () => {
-      try {
-        const startedAt = Date.now();
-        const index = await rebuildLocalIncrementalInSlices(workspaceRoot, memCache.get(key)?.index ?? null);
-        // An edit during the build keeps the entry dirty so the next hint refreshes again.
-        const raced = (embeddingInvalidations.get(key) ?? 0) !== generation;
-        memCache.set(key, { builtAt: startedAt, index, dirty: raced });
-        if (cqrRoot) {
-          try { saveIndexToDisk(cqrRoot, index, 'local'); } catch { /* ignore */ }
-        }
-      } catch {
-        /* a failed background build only means no hint next time */
-      } finally {
-        backgroundEmbeddingBuilds.delete(key);
+  const job = (async () => {
+    // Start after the current turn's synchronous work (same as the former setImmediate).
+    await yieldToEventLoop();
+    try {
+      const startedAt = Date.now();
+      const index = await rebuildLocalIncrementalInSlices(workspaceRoot, memCache.get(key)?.index ?? null);
+      // An edit during the build keeps the entry dirty so the next hint refreshes again.
+      const raced = (embeddingInvalidations.get(key) ?? 0) !== generation;
+      memCache.set(key, { builtAt: startedAt, index, dirty: raced });
+      if (cqrRoot) {
+        try { saveIndexToDisk(cqrRoot, index, 'local'); } catch { /* ignore */ }
       }
-    })();
-  });
+    } catch {
+      /* a failed background build only means no hint next time */
+    } finally {
+      backgroundEmbeddingBuilds.delete(key);
+    }
+  })();
+  backgroundEmbeddingBuilds.set(key, job);
+  return job;
+}
+
+/** UI status line while the first question waits for a new workspace index (ChatPane notice). */
+export const EMBED_COLD_BUILD_STATUS = '프로젝트 준비 중…';
+
+export type ColdEmbeddingWaitResult = {
+  /** 'built' = finished in time; 'timeout' / 'aborted' = the build keeps running in the background. */
+  outcome: 'built' | 'timeout' | 'aborted';
+  elapsedMs: number;
+  chunks: number;
+};
+
+/**
+ * First question in a workspace with no index at all: wait (without blocking the event loop)
+ * for the sliced build so the prompt gets embedding hints, instead of answering the first
+ * question without them. Returns null — no wait, nothing reported — when embeddings are off,
+ * waiting is disabled, or a memory/saved index already exists (that path keeps the short
+ * synchronous budget). `onWaitStart` fires only when a wait actually begins.
+ */
+export async function prepareColdEmbeddingIndex(
+  workspaceRoot: string,
+  opts: { cqrRoot?: string; signal?: AbortSignal; onWaitStart?: () => void } = {},
+): Promise<ColdEmbeddingWaitResult | null> {
+  if (!embeddingsEnabled()) return null;
+  const waitMs = embedColdWaitMs();
+  if (waitMs <= 0 || opts.signal?.aborted) return null;
+  const key = workspaceKey(workspaceRoot);
+  if (memCache.has(key)) return null;
+  if (opts.cqrRoot) {
+    const saved = loadIndexFromDisk(opts.cqrRoot, workspaceRoot, 'local');
+    if (saved) {
+      // Same as promptReadyEmbeddingIndex: served as-is, refreshed within the sync budget.
+      memCache.set(key, { builtAt: 0, index: saved, dirty: true });
+      return null;
+    }
+  }
+  opts.onWaitStart?.();
+  const startedAt = Date.now();
+  const job = scheduleEmbeddingIndexBuild(workspaceRoot, opts.cqrRoot).then(() => 'built' as const);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const outcome = await Promise.race([
+    job,
+    new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), waitMs); }),
+    new Promise<'aborted'>((resolve) => {
+      onAbort = () => resolve('aborted');
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+  return {
+    outcome,
+    elapsedMs: Date.now() - startedAt,
+    chunks: memCache.get(key)?.index.chunks.length ?? 0,
+  };
 }
 
 /**
@@ -1069,7 +1138,7 @@ function promptReadyEmbeddingIndex(workspaceRoot: string, cqrRoot?: string): Emb
     }
     return built;
   }
-  scheduleEmbeddingIndexBuild(workspaceRoot, cqrRoot);
+  void scheduleEmbeddingIndexBuild(workspaceRoot, cqrRoot);
   // A partial build is never cached; it only stands in when nothing was saved yet.
   return index ?? (built.chunks.length ? built : null);
 }

@@ -18,6 +18,8 @@ export {
   searchEmbeddingIndexAsync,
   invalidateEmbeddingIndex,
   buildEmbeddingSearchContext,
+  prepareColdEmbeddingIndex,
+  EMBED_COLD_BUILD_STATUS,
 } from './agent-embedding-index.js';
 
 export {

@@ -177,6 +177,7 @@ import {
   trimSnippet,
   workspaceSnapshot,
 } from './agent-run-helpers.js';
+import { EMBED_COLD_BUILD_STATUS, prepareColdEmbeddingIndex } from './index/public.js';
 
 /** Bookkeeping calls are not work evidence for a no-file-change active_task completion. */
 const TASK_BOOKKEEPING_TOOLS = new Set([
@@ -520,6 +521,28 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     publishedAnyThought = true;
     opts.onThought?.(prefix + delta);
   };
+
+  // First question in a never-indexed folder: wait (event loop stays free) for the index so
+  // the prompt gets embedding hints; the UI shows a notice while EMBED_COLD_BUILD_STATUS is current.
+  if (fileAccess !== 'none') {
+    try {
+      const cold = await prepareColdEmbeddingIndex(opts.workspaceRoot, {
+        cqrRoot: opts.cqrRoot,
+        signal: opts.signal,
+        onWaitStart: () => reportStatus(EMBED_COLD_BUILD_STATUS),
+      });
+      if (cold) {
+        const secs = Math.max(1, Math.round(cold.elapsedMs / 1000));
+        reportStatus(cold.outcome === 'built'
+          ? `프로젝트 준비 완료 · ${secs}초`
+          : cold.outcome === 'timeout'
+            ? `프로젝트 준비 시간 초과 · ${secs}초 (백그라운드에서 계속 진행합니다)`
+            : '프로젝트 준비 취소');
+      }
+    } catch {
+      /* no index only means no embedding hint this turn */
+    }
+  }
 
   let messages = buildAgentMessages(
     opts,
