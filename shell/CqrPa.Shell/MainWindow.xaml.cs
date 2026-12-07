@@ -127,7 +127,12 @@ public partial class MainWindow : Window
 
     private void OnWorkspaceNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (IsWorkspaceUri(e.Uri)) return;
+        if (IsWorkspaceUri(e.Uri))
+        {
+            _workspaceNavigationId = e.NavigationId;
+            _workspaceRetryGeneration++;
+            return;
+        }
         if (IsProviderAuthNoiseUri(e.Uri))
         {
             e.Cancel = true;
@@ -602,15 +607,21 @@ public partial class MainWindow : Window
 
     private void OnWorkspaceNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (sender != WebView.CoreWebView2 || e.NavigationId != _workspaceNavigationId) return;
         if (e.IsSuccess)
         {
+            _workspaceNavigationRetries = 0;
+            _workspaceRetryGeneration++;
             _startupProblemShown = false;
             StartupOverlay.Visibility = Visibility.Collapsed;
             WebViewElement.Visibility = Visibility.Visible;
             return;
         }
-        // A navigation superseded by another (reload, retry) is not a failure.
         if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+        var interrupted = e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted;
+        // Reload may report abort before its replacement navigation starts. Give the
+        // replacement a chance; a new navigation invalidates the scheduled retry.
+        if (ScheduleWorkspaceNavigationRetry() && interrupted) return;
         ShellStartupLog.Write($"workspace: navigation failed status={e.WebErrorStatus}");
         if (_api.NeedsRestart)
         {

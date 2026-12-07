@@ -22,6 +22,27 @@ public partial class MainWindow
     private bool _workspaceNeedsRecreate;
     private bool _startupProblemShown;
     private ShellProblemAction? _startupFix;
+    private const int WorkspaceNavigationRetryLimit = 3;
+    private int _workspaceNavigationRetries;
+    private int _workspaceRetryGeneration;
+    private ulong _workspaceNavigationId;
+
+    private bool ScheduleWorkspaceNavigationRetry()
+    {
+        if (_workspaceNavigationRetries >= WorkspaceNavigationRetryLimit) return false;
+        var generation = ++_workspaceRetryGeneration;
+        _ = RetryWorkspaceNavigationAfterDelayAsync(generation);
+        return true;
+    }
+
+    private async Task RetryWorkspaceNavigationAfterDelayAsync(int generation)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1 << _workspaceNavigationRetries));
+        if (generation != _workspaceRetryGeneration || !IsLoaded || Dispatcher.HasShutdownStarted) return;
+        _workspaceNavigationRetries++;
+        ShellStartupLog.Write($"workspace: navigation retry {_workspaceNavigationRetries}/{WorkspaceNavigationRetryLimit}");
+        await LoadWorkspaceAsync();
+    }
 
     /// <summary>Shows a plain-language problem on the startup overlay instead of a blank page.</summary>
     private void ShowStartupProblem(string title, string cause, string advice, ShellProblemAction? fix = null)
@@ -203,6 +224,8 @@ public partial class MainWindow
 
     private async Task RetryWorkspaceAsync()
     {
+        _workspaceRetryGeneration++;
+        _workspaceNavigationRetries = 0;
         _webViewRecoveries.Clear();
         if (_workspaceNeedsRecreate)
         {
