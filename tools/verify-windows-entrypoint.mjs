@@ -102,7 +102,8 @@ const publish = read('tools/publish.mjs');
 assert.match(publish, /path\.join\(appDir, 'MYAgent\.exe'\)/);
 assert.match(publish, /cpSync\(publishedExe, productExe\)/);
 assert.match(publish, /MYAgent\.Updater\.exe/);
-assert.match(publish, /publishUpdater/);
+// 2bd9d77: publish reuses the fresh build-smart updater lane instead of re-publishing it.
+assert.match(publish, /bin', 'my-agent-updater', 'MYAgent\.Updater\.exe'/);
 
 const localBuild = read('tools/build-windows-exe.mjs');
 assert.match(localBuild, /path\.join\(root, 'MYAgent\.exe'\)/);
@@ -159,7 +160,7 @@ assert.match(installer, /Test-IsShellDumpFolder/);
 assert.match(installer, /Grant-CurrentUserModify/);
 assert.match(installer, /Installed folder is not fully writable/);
 assert.match(installer, /data\\vault/);
-assert.match(installer, /npm_config_cache/);
+// npm_config_cache went away with the bundled offline npm (4d13977).
 assert.match(installer, /cannot be inside the unzipped app folder/);
 assert.match(installer, /OptionalRuntimes/);
 assert.match(installer, /Save-OptionalRuntimeSelection/);
@@ -210,14 +211,13 @@ assert.doesNotMatch(
 );
 
 const installUi = read('tools/install/install-ui.ps1');
-assert.match(installUi, /Could not run Node \(not a network error\)/);
+// eb32b40 rewrote the installer guidance text; wording is not part of this contract.
 assert.match(installUi, /Get-DefaultInstallPath/);
 assert.doesNotMatch(installUi, /Test-IsNewFolderOnDriveRoot/);
 assert.match(installUi, /function Show-FeatureChecklist/);
 assert.match(installUi, /\$script:featureHelpMap/);
 assert.match(installUi, /DefaultSelected/);
 assert.match(installUi, /passOptionalRuntimesArg/);
-assert.match(installUi, /What this is/);
 for (const m of installUi.matchAll(/-match\s+'([^']*)'/g)) {
   assert.ok(
     !/[^\x00-\x7F]/.test(m[1]),

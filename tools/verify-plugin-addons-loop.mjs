@@ -202,7 +202,8 @@ async function roundMatrix(round, m) {
   const { store, exec, reg } = m;
   const s = stage();
   try {
-    const catalog = store.listPluginTemplates(s.cqrRoot);
+    // The default (forUi) list hides lab/superseded templates by design; the matrix covers all.
+    const catalog = store.listPluginTemplates(s.cqrRoot, { forUi: false });
     const ids = new Set(catalog.map((t) => t.id));
     record(
       round,

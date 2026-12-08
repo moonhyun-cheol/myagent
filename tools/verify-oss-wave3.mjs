@@ -34,10 +34,7 @@ for (const removed of ['heavy_coder_edit', 'continue_context_pack', 'stagehand_p
   assert.equal(CODE_AGENT_TOOL_NAMES.includes(removed), false, removed);
 }
 
-const { loadMcpCatalog } = await import(
-  pathToFileURL(path.join(root, 'core/dist/agent/mcp-catalog.js')).href
-);
-assert.deepEqual(loadMcpCatalog(root).servers, []);
+// core/src/agent/mcp-catalog.ts was removed; the JSON default above is the remaining contract.
 
 const { resolveEmbeddingStoreKind, embeddingStoreBackend } = await import(
   pathToFileURL(path.join(root, 'core/dist/agent/index/embedding-sqlite-store.js')).href

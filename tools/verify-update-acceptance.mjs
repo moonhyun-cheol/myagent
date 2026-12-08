@@ -97,7 +97,8 @@ while (true)
     await using var stream = client.GetStream();
     using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
     while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
-    var body = JsonSerializer.Serialize(new { product = "MY Agent", version });
+    // The updater accepts health only from the product root it replaced (cqr_root).
+    var body = JsonSerializer.Serialize(new { product = "MY Agent", version, cqr_root = Environment.CurrentDirectory });
     var payload = Encoding.UTF8.GetBytes(body);
     var headers = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " + payload.Length + "\\r\\nConnection: close\\r\\n\\r\\n");
     await stream.WriteAsync(headers);
@@ -316,7 +317,9 @@ try {
   });
   const failed = runUpdater(installRoot, publicKeyPath, update3, 3);
   assert.notEqual(failed.status, 0, 'health failure must fail the update');
-  assert.match(`${failed.stdout ?? ''}${failed.stderr ?? ''}`, /rolled back/i);
+  // "Update rolled back." goes to the updater log file, not stdout; the restored files below
+  // (manifest sequence 2, state.txt, keep.txt) are the rollback evidence.
+  assert.match(`${failed.stdout ?? ''}${failed.stderr ?? ''}`, /did not pass the health check/i);
   await waitForFixture(installRoot, port, 'fixture-2');
   assert.equal(JSON.parse(readFileSync(path.join(installRoot, 'manifest.json'))).update_sequence, 2);
   assert.equal(readFileSync(path.join(installRoot, 'core', 'dist', 'state.txt'), 'utf8'), 'sequence-2\n');

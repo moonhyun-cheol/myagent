@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,7 +41,10 @@ let browser;
 try {
   await server.listen();
   const port = server.httpServer.address().port;
-  browser = await chromium.launch({ headless: true });
+  // Same browser resolution as verify-ui-ux-browser: Playwright's own Chromium is not installed on
+  // every dev PC, while Edge always is on Windows.
+  const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find((p) => p && existsSync(p));
+  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

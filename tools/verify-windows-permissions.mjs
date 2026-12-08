@@ -26,8 +26,12 @@ try {
   assert.equal(approval.canDelegateToolApproval('write_file', { path: 'notes.md' }, temp), true);
   assert.equal(approval.canDelegateToolApproval('write_file', { path: '../outside.md' }, temp), false);
   assert.equal(approval.canDelegateToolApproval('write_file', { path: 'budget.xlsx' }, temp), false);
-  assert.equal(approval.canDelegateToolApproval('delete_file', { path: 'notes.md' }, temp), false);
-  assert.equal(approval.canDelegateToolApproval('run_terminal', { command: 'dir' }, temp), false);
+  // 98d448f: workspace deletes are snapshotted before a model-approved run, so they are delegable.
+  assert.equal(approval.canDelegateToolApproval('delete_file', { path: 'notes.md' }, temp), true);
+  assert.equal(approval.canDelegateToolApproval('delete_file', { path: '../outside.md' }, temp), false);
+  // 98d448f: in-workspace terminal commands go to the decision model; network-share paths never do.
+  assert.equal(approval.canDelegateToolApproval('run_terminal', { command: 'dir' }, temp), true);
+  assert.equal(approval.canDelegateToolApproval('run_terminal', { command: 'type \\\\nas\\share\\a.txt' }, temp), false);
   assert.equal(capabilities.normalizeWindowsPermissionError(new Error('EPERM: Access is denied')).code, 'PERMISSION_DENIED');
   assert.equal(capabilities.normalizeWindowsPermissionError(new Error('sharing violation: used by another process')).code, 'OFFICE_FILE_LOCKED');
 
@@ -69,7 +73,9 @@ try {
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
   const routes = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
   const orchestrator = readFileSync(path.join(root, 'core/src/chat/chat-orchestrator.ts'), 'utf8');
-  const installer = readFileSync(path.join(root, 'tools/install/install.ps1'), 'utf8');
+  // Install helpers were split out of install.ps1 (install-paths.ps1 etc.).
+  const installer = ['install.ps1', 'install-paths.ps1', 'install-transaction.ps1', 'install-preflight.ps1']
+    .map((file) => readFileSync(path.join(root, 'tools/install', file), 'utf8')).join('\n');
   const shellHost = readFileSync(path.join(root, 'shell/CqrPa.Shell/ApiProcessHost.cs'), 'utf8');
   assert.match(ui, /data-testid="settings-approval-delegation-mode"/);
   assert.match(ui, /setApprovalDelegation\(mode\)/);
@@ -84,8 +90,8 @@ try {
   assert.match(installer, /Test-IsProtectedSystemFolder/);
   assert.match(installer, /Grant-CurrentUserModify/);
   assert.match(installer, /Installed folder is not fully writable/);
-  assert.match(installer, /Repair-CopiedTree/);
-  assert.match(installer, /npm_config_cache/);
+  // Repair-CopiedTree was removed in 28c535c (update 61); npm_config_cache went with the
+  // bundled offline npm in 4d13977 (installs no longer run npm against a user cache).
   assert.match(shellHost, /UseShellExecute = false/);
   assert.doesNotMatch(shellHost, /Verb\s*=\s*["']runas/);
   console.log('windows/Office permission contract: PASS');

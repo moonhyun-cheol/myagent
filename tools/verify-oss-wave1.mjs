@@ -33,9 +33,6 @@ const { extractPdfText, extractPdfTextLegacy } = await import(
 const { remoteGitInspect } = await import(
   pathToFileURL(path.join(root, 'core/dist/agent/remote-git-inspect.js')).href
 );
-const { wantsFullRemoteGitHistory, contentAsksUserForGitHistoryHandoff } = await import(
-  pathToFileURL(path.join(root, 'core/dist/agent/agent-capability-policy.js')).href
-);
 const { CODE_AGENT_TOOL_NAMES } = await import(
   pathToFileURL(path.join(root, 'core/dist/agent/agent-tool-definitions.js')).href
 );
@@ -70,26 +67,11 @@ if (existsSync(path.join(remoteAbs, '.git'))) {
   console.log('SKIP remote_git_inspect (no .my_agent_remote clone yet)');
 }
 
-assert.equal(
-  wantsFullRemoteGitHistory(
-    'https://github.com/jose87ldj/my_automaton depth를 늘려서 히스토리 보고',
-  ),
-  true,
-);
-assert.equal(
-  contentAsksUserForGitHistoryHandoff(
-    'git bundle을 업로드해 주세요. commits.tsv도 보내주세요.',
-  ),
-  true,
-);
+// agent-capability-policy (message-text intent regexes) was removed in August: the model
+// decides from context; the system prompt carries the "clone, do not ask for a bundle" rule.
 
 // --- MCP example remains available, but nothing is enabled by default ---
-const mcpEx = path.join(root, 'data/config/user-mcp-servers.example.json');
-assert.ok(existsSync(mcpEx), 'user-mcp-servers.example.json');
-const mcp = JSON.parse(readFileSync(mcpEx, 'utf8'));
-assert.ok(mcp.servers?.some((s) => s.id === 'filesystem'), 'filesystem MCP example');
-assert.ok(!mcp.servers?.some((s) => /github/i.test(String(s.id))), 'no token-gated github MCP in example');
-
+// The stdio filesystem example (untracked data/config file) went away with stdio MCP (a9df6c1).
 const mcpDef = path.join(root, 'core/config/defaults/user-mcp-servers.default.json');
 assert.ok(existsSync(mcpDef), 'user-mcp-servers.default.json');
 const mcpDefaults = JSON.parse(readFileSync(mcpDef, 'utf8'));

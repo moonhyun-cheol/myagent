@@ -15,6 +15,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Never scanned: build output, dependencies, user data, publish staging. */
 const SKIP_RELS = new Set([
+  // Scratch: other tests' temp folders and the try worktree (a second full checkout).
+  '.tmp',
   '.git',
   '.cursor',
   'node_modules',
@@ -71,7 +73,12 @@ function walk(dir) {
     const full = path.join(dir, name);
     const rel = toRel(full);
     if (SKIP_RELS.has(name) || SKIP_RELS.has(rel)) continue;
-    const st = statSync(full);
+    let st;
+    try {
+      st = statSync(full);
+    } catch {
+      continue; // broken link or a file removed while walking
+    }
     if (st.isDirectory()) walk(full);
     else if (SCANNABLE_RE.test(name)) scanFile(full);
   }

@@ -88,6 +88,8 @@ const { resolveAutopilotEnabled } = await import(
 );
 assert.equal(resolveAutopilotEnabled({}, true, '설명해줘', { codeSession: true }), true);
 assert.equal(resolveAutopilotEnabled({}, false, '코드 수정해줘', { codeSession: true }), false);
-assert.equal(resolveAutopilotEnabled({}, null, '코드 수정해줘', { codeSession: true }), true);
+// No user choice ("auto" stores null): autopilot follows the MY_AGENT_AUTOPILOT opt-in, default off.
+assert.equal(resolveAutopilotEnabled({}, null, '코드 수정해줘', { codeSession: true }), false);
+assert.equal(resolveAutopilotEnabled({ MY_AGENT_AUTOPILOT: '1' }, null, '코드 수정해줘', { codeSession: true }), true);
 
 console.log('built-in agent runtime: PASS');

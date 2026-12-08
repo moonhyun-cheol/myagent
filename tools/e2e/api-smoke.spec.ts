@@ -48,8 +48,9 @@ test.describe('MY Agent API smoke', () => {
     const data = await res.json();
     expect(Array.isArray(data.plugins)).toBeTruthy();
     expect(Array.isArray(data.templates)).toBeTruthy();
-    const blob = JSON.stringify(data.templates);
-    expect(blob).toMatch(/git_history_tree|demo_echo|vcs_tree/);
+    // The UI catalog hides superseded and lab-only templates by design; what remains is product surface.
+    expect(data.templates.length).toBeGreaterThan(0);
+    for (const tpl of data.templates) expect(tpl.surface).toBe('product');
   });
 
   test('user MCP servers REST responds', async ({ request }) => {

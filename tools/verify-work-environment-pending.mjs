@@ -10,17 +10,13 @@ import { evaluateUpdateGate } from '../core/dist/system/update-gate.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
-const shellPolling = readFileSync(path.join(root, 'shell/CqrPa.Shell/WorkEnvironmentUpdatePollingService.cs'), 'utf8');
+// The shell poller (WorkEnvironmentUpdatePollingService.cs) was removed in 663d2fb (update 58);
+// the core route and evaluator remain and are checked here.
 const shellApp = readFileSync(path.join(root, 'shell/CqrPa.Shell/App.xaml.cs'), 'utf8');
 
 assert.match(dispatch, /\/system\/work-environment\/pending/);
 assert.match(dispatch, /evaluateWorkEnvironmentPending/);
-assert.match(shellPolling, /\/system\/work-environment\/pending/);
-assert.match(shellPolling, /\/system\/update-gate/);
-assert.match(shellPolling, /MessageBoxButton\.YesNo/);
-assert.equal(shellPolling.includes('--companion-update'), false);
-assert.equal(shellPolling.includes('WorkKitLauncher.exe'), false);
-assert.match(shellApp, /WorkEnvironmentUpdatePollingService/);
+assert.equal(shellApp.includes('WorkEnvironmentUpdatePollingService'), false);
 
 const gateBusy = evaluateUpdateGate({
   license: { getStatus: () => ({ mode: 'full' }) },

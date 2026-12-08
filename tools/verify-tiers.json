@@ -1,0 +1,53 @@
+{
+  "schema": "my-agent-verify-tiers/v1",
+  "note": "Every tools/verify-*.mjs is a test unless listed in helpers. fast = all tests except slow and full_only; release = all tests except full_only; full = all tests. New tests join fast automatically; list them in slow when they take 10s or more. Run: node tools/verify-tier.mjs --tier=fast|release|full",
+  "helpers": {
+    "verify-lock.mjs": "lock helper imported by verify runners",
+    "verify-vault-backup.mjs": "vault backup helper imported by verify runners",
+    "verify-structure-commit-scope.mjs": "commit-scope check that needs staged changes (npm run verify:structure-commit)"
+  },
+  "full_only": {
+    "verify-e2e.mjs": "talks to a running MY Agent on 127.0.0.1:10200 (the live app), so results depend on that app's version",
+    "verify-plugin-loop-audit.mjs": "84s audit that re-runs verify-plugin-e2e and verify-agent-plugins"
+  },
+  "slow": [
+    "verify-tool-activity-ui.mjs",
+    "verify-install-zip-isolated.mjs",
+    "verify-release-critical-ui-journeys.mjs",
+    "verify-plugin-addons-loop.mjs",
+    "verify-step-stop-reason.mjs",
+    "verify-responses-vault.mjs",
+    "verify-install-allowlist.mjs",
+    "verify-installer-runtime-layout.mjs",
+    "verify-updater.mjs",
+    "verify-stream-idle.mjs",
+    "verify-prompt-cleanup.mjs",
+    "verify-session-durability.mjs",
+    "verify-agent-grounding.mjs",
+    "verify-ssh-service.mjs",
+    "verify-built-in-agent-runtime.mjs",
+    "verify-oss-wave1.mjs",
+    "verify-oss-wave2.mjs",
+    "verify-oss-wave3.mjs",
+    "verify-ssh-host.mjs",
+    "verify-installer-safety.mjs",
+    "verify-attachments.mjs",
+    "verify-llm-usage.mjs",
+    "verify-documents.mjs",
+    "verify-workspace-lock.mjs",
+    "verify-models.mjs",
+    "verify-shell-update.mjs",
+    "verify-phase4.mjs",
+    "verify-phase6.mjs",
+    "verify-phase7.mjs",
+    "verify-phase9.mjs",
+    "verify-phase10.mjs",
+    "verify-providers.mjs",
+    "verify-request-deadline.mjs",
+    "verify-playwright.mjs",
+    "verify-plugin-e2e.mjs",
+    "verify-ui-ux-browser.mjs",
+    "verify-update-acceptance.mjs",
+    "verify-no-nas-paths.mjs"
+  ]
+}

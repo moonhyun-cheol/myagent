@@ -27,6 +27,9 @@ const { ProviderStore } = await import(pathToFileURL(path.join(root, 'core', 'di
 const { MemoryMasterKeyStore } = await import(pathToFileURL(path.join(root, 'core', 'dist', 'providers', 'os-secret-store.js')));
 const { SessionStore } = await import(pathToFileURL(path.join(root, 'core', 'dist', 'sessions', 'session-store.js')));
 
+// 7797961: request-deadline creates Node's undici dispatcher with a `data:,` fetch on first
+// use. Create it before mocking so the mock sees only provider requests.
+await (await fetch('data:,')).arrayBuffer();
 const originalFetch = globalThis.fetch;
 const calls = [];
 globalThis.fetch = async (url, init = {}) => {

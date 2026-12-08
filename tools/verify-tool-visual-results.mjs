@@ -221,5 +221,10 @@ try {
   bridge?.stop();
   if (server) await new Promise(resolve => server.close(resolve));
   if (oldUsage === undefined) delete process.env.MY_AGENT_LLM_USAGE_LOG_DIR; else process.env.MY_AGENT_LLM_USAGE_LOG_DIR = oldUsage;
-  rmSync(tmp, { recursive: true, force: true });
+  // Windows can hold a handle on the browser profile for a moment after close (EPERM).
+  try {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`verify-tool-visual-results: temp cleanup skipped (${error.code ?? error.message}): ${tmp}`);
+  }
 }

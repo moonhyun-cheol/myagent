@@ -68,7 +68,7 @@ try {
       assert.ok(chatFixture, 'unexpected chat stream');
       const events = chatFixture === 'disconnect'
         ? [{ type:'token', text:'연결 전 받은 본문' }]
-        : [{ type:'status', text:'Exit Gate OPEN: legacy banner fixture' }, { type:'tool_approval', id:'budget-test', tool:'step_budget', summary:'추가 작업을 진행할까요?', args_preview:JSON.stringify({ trigger:chatFixture }) }, { type:'done' }];
+        : [{ type:'status', text:'Exit Gate OPEN: legacy banner fixture' }, { type:'tool_approval', id:'budget-test', tool:'step_budget', summary:'추가 작업을 진행할까요?', budget_trigger:chatFixture, args_preview:JSON.stringify({ trigger:chatFixture }) }, { type:'done' }];
       return route.fulfill({ status:200, contentType:'text/event-stream', body: events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join('') });
     }
     else if (u.pathname === '/chat/cancel') body = {runId:JSON.parse(request.postData()).runId,state:chatCancelCanFinish?'stopped':'stopping'};

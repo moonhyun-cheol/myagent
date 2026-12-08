@@ -121,7 +121,8 @@ try {
     const before = finished().length;
     await assert.rejects(chat.chatCompletion(base, key, 'model', input));
     const calls = finished().slice(before);
-    assert.equal(calls.length, 3); assert.deepEqual(calls.map(row => row.attempt), [1, 2, 3]); assert.equal(new Set(calls.map(row => row.call_id)).size, 3);
+    // 9430aee shared retry table: 3 retries by default = 4 attempts (first try + 3).
+    assert.equal(calls.length, 4); assert.deepEqual(calls.map(row => row.attempt), [1, 2, 3, 4]); assert.equal(new Set(calls.map(row => row.call_id)).size, 4);
   });
   await test('402 retains request limits and safe nested reason; bytes and single finish preserved', async () => {
     reply.status = 402;
@@ -153,7 +154,8 @@ try {
     await assert.rejects(responses.responsesCompletion(base, key, 'model', input), error => {
       assert.match(error.message, /RESPONSES_HTTP_402/);
       assert.match(error.message, /request_cost_exceeds_balance/);
-      assert.ok(!error.message.includes(key)); assert.ok(!error.message.includes('PRIVATE_ERROR_SENTINEL'));
+      // db9f631 (B49): the redacted provider description (<=300 chars) is shown; secrets never are.
+      assert.ok(!error.message.includes(key)); assert.match(error.message, / message="This request requires more credits/);
       return true;
     });
     assert.equal(received.length, before + 1);

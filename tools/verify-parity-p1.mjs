@@ -170,7 +170,8 @@ try {
 
   saveUserMcpConfig(scratch, {
     version: 1,
-    servers: [{ id: 'demo', command: 'npx', args: ['-y', 'noop'], enabled: false }],
+    // a9df6c1: user MCP servers are remote (url) only; stdio command entries are dropped.
+    servers: [{ id: 'demo', url: 'https://mcp.example.test/mcp', enabled: false }],
   });
   const cfg1 = loadUserMcpConfig(scratch);
   check('mcp config round-trip', cfg1.servers.length === 1 && cfg1.servers[0].id === 'demo');

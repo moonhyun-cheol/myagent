@@ -13,7 +13,8 @@ assert.match(skillsUi, /data-testid="skill-zip-browse-button"/);
 assert.match(skillsUi, /filePicker\.result/);
 assert.match(skillsUi, /data-testid={`installed-skill-\$\{skill.id\}`}/);
 assert.match(skillsUi, /existingId/);
-assert.match(skillsUi, /scrollIntoView/);
+// 8e78505: install result is shown beside the button and the existing row is highlighted (no scroll).
+assert.match(skillsUi, /setHighlightId\(existingId\)/);
 assert.match(shell, /case "filePicker\.open"/);
 assert.match(shell, /OpenFileDialog/);
 assert.match(shell, /PostWebMessageAsJson\(payload\)/);

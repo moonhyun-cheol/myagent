@@ -9,7 +9,10 @@ const main = read('ui/workspace/src/components/MainWorkspaceContainer.tsx');
 assert.doesNotMatch(main, /extractTodoItems|cleanTodoLabel|sourceTurn|checklistItems/);
 assert.match(main, /useSessionTodos\(activeSessionId, busy\)/);
 const dispatch = read('core/src/routes/dispatch.ts');
-const route = dispatch.slice(dispatch.indexOf('      const sessionTodoMatch'), dispatch.indexOf('      const sessionModelMatch'));
+// Only the todo route: the match line plus its GET block (other routes now sit between them).
+const matchLine = dispatch.slice(dispatch.indexOf('      const sessionTodoMatch'), dispatch.indexOf('\n', dispatch.indexOf('      const sessionTodoMatch')));
+const blockStart = dispatch.indexOf('      if (sessionTodoMatch && method === \'GET\')');
+const route = `${matchLine}\n${dispatch.slice(blockStart, dispatch.indexOf('\n      }\n', blockStart) + 8)}`;
 const runRoute = new Function(
   'url',
   'method',
@@ -25,8 +28,10 @@ const temp = mkdtempSync(path.join(os.tmpdir(), 'todo-view-'));
 try {
   const todos = ['pending', 'doing', 'done', 'blocked'].map((status, i) => ({ id: String(i), text: 'task ' + i, status, evidenceRefs: [] }));
   setSessionTodoLedger(temp, 'a', { version: 1, todos, retainEvidence: [], workingNotes: [], updatedAt: new Date().toISOString() });
-  const call = id => runRoute(new URL('http://test/sessions/' + id + '/todos'), 'GET', { load: sid => ['a', 'b'].includes(sid) }, loadAgentRunMeta, temp, { setHeader() {} }, (_, status, body) => ({ status, body }), decodeURIComponent);
-  assert.deepEqual(call('a').body.todos, todos);
+  const call = id => runRoute(new URL('http://test/sessions/' + id + '/todos'), 'GET', { exists: sid => ['a', 'b'].includes(sid) }, loadAgentRunMeta, temp, { setHeader() {} }, (_, status, body) => ({ status, body }), decodeURIComponent);
+  // The ledger stamps model authorship on stored items.
+  assert.deepEqual(call('a').body.todos.map(({ authoredBy, ...item }) => item), todos);
+  assert.ok(call('a').body.todos.every(item => item.authoredBy === 'model'));
   assert.deepEqual(call('b').body.todos, []);
   assert.equal(call('missing').status, 404);
   assert.equal(call('a').body.workingNotes, undefined);

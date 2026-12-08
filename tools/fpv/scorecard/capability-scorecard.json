@@ -26,7 +26,7 @@
       "priority": "P0",
       "evidence": {
         "journeys": ["J_market_process"],
-        "verifies": ["verify:market-fidelity", "verify:skills"],
+        "verifies": ["verify:market-pipeline", "verify:skills"],
         "fpvNodes": ["market.pipeline"],
         "fixtures": ["market.seed_queries", "market.brand_root"]
       },
@@ -45,7 +45,7 @@
       },
       "evidence": {
         "journeys": ["J_market_process"],
-        "verifies": ["verify:market-fidelity"],
+        "verifies": ["verify:market-pipeline"],
         "fpvNodes": ["market.pipeline", "market.concept"]
       },
       "hardFailIf": [],
@@ -73,7 +73,7 @@
       "priority": "P1",
       "evidence": {
         "journeys": ["J_repo_inspect"],
-        "verifies": ["verify:capability-policy", "verify:turn-decision"],
+        "verifies": ["verify:capability-policy"],
         "fpvNodes": ["plane.knowledge"],
         "lab": ["lab:pattern-chain:offline"]
       },
@@ -90,9 +90,7 @@
         "journeys": ["J_mutate_verify"],
         "verifies": [
           "verify:coding-iq",
-          "verify:turn-decision",
-          "verify:post-mutate-syntax",
-          "verify:agent-outcome-gate"
+          "verify:post-mutate-syntax"
         ],
         "fpvNodes": ["plane.coding", "agent.code"]
       },
@@ -106,7 +104,7 @@
       "baseline": 94,
       "priority": "P0",
       "evidence": {
-        "verifies": ["verify:agent-outcome-gate", "verify:failure-plane"],
+        "verifies": ["verify:failure-plane"],
         "fpvNodes": ["agent.code"]
       },
       "hardFailIf": ["verify_red"],
@@ -120,7 +118,7 @@
       "priority": "P0",
       "evidence": {
         "journeys": ["J_context_recall"],
-        "verifies": ["verify:agent-outcome-gate", "verify:history-compress"],
+        "verifies": ["verify:history-compress"],
         "fpvNodes": ["memory.context_compress"]
       },
       "hardFailIf": ["verify_red"],
@@ -266,19 +264,6 @@
       "improveIds": ["IMP-IMG-01"]
     },
     {
-      "id": "license.gate",
-      "label": "라이선스·기능 게이트",
-      "domain": "license",
-      "baseline": 90,
-      "priority": "P1",
-      "evidence": {
-        "verifies": ["verify:license"],
-        "httpHealth": true
-      },
-      "hardFailIf": [],
-      "improveIds": ["IMP-LIC-01"]
-    },
-    {
       "id": "deploy.parity",
       "label": "배포·델타·NAS 경로",
       "domain": "deploy",
@@ -369,7 +354,7 @@
       "priority": "P3",
       "evidence": {
         "pathChecks": ["core/src/support/error-report-service.ts"],
-        "verifies": ["verify:error-report-dry"]
+        "verifies": ["verify:local-error-log"]
       },
       "hardFailIf": [],
       "improveIds": ["IMP-SUP-01"]

@@ -68,7 +68,7 @@ try {
   const modelModal = readFileSync(path.join(root, 'ui/workspace/src/components/ModelManagementModal.tsx'), 'utf8');
 
   // Both workspace-tree nodes and ordinary projects expose a context-menu action.
-  assert.ok((projectsTree.match(/<ChatTeardropText size=\{13\} \/>새 대화/g) ?? []).length >= 2);
+  assert.ok((projectsTree.match(/icon=\{<ChatTeardropText size=\{13\} \/>\}[^\n]*>새 대화/g) ?? []).length >= 2);
   // update 66: the clicked node is the location; the core derives the workspace folder from it.
   assert.match(projectsTree, /await startNewChat\(id\);/);
 

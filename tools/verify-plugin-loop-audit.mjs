@@ -226,7 +226,8 @@ async function checkRisks(m) {
   set(
     'R3.cap_order_prompt_rule',
     'P0',
-    srcHas('core/src/agent/agent-run-helpers.ts', /LOCAL PLUGINS \(capability plan/)
+    // Template-first order moved from the system prompt into tool descriptions (7e51816/80d34c7).
+    srcHas('core/src/agent/agent-tool-definitions.ts', /Pass template_id \(shipped blueprint/)
       && typeof cap.resolveCapabilityPlan === 'undefined',
     'builtin → template → freeform stated in system prompt; no NL plan in runtime',
   );

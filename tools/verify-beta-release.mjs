@@ -11,8 +11,9 @@ const manifest = JSON.parse(read('manifest.json'));
 const pkg = JSON.parse(read('package.json'));
 const lock = JSON.parse(read('package-lock.json'));
 
-assert.equal(manifest.update_channel, 'beta');
-assert.match(manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/);
+// The product ships on the stable channel with plain x.y.z versions (beta channel retired).
+assert.equal(manifest.update_channel, 'stable');
+assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
 assert.ok(Number.isSafeInteger(manifest.update_sequence) && manifest.update_sequence > 0);
 assert.equal(pkg.version, manifest.version);
 assert.equal(lock.version, manifest.version);

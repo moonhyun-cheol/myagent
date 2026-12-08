@@ -23,15 +23,16 @@ assert.match(
   'background work must not acquire or drive a visible browser tab',
 );
 
-const [apiServer, workspaceAgent, shell, feed, bridge] = await Promise.all([
-  read('core/src/api-server.ts'),
+const [schedulerExecutor, workspaceAgent, shell, feed, bridge] = await Promise.all([
+  // Scheduler chat execution moved out of api-server.ts in e1ff5b9 (run-manager stage 6).
+  read('core/src/scheduler/scheduler-chat-executor.ts'),
   read('core/src/chat/modes/workspace-agent.ts'),
   read('shell/CqrPa.Shell/MainWindow.xaml.cs'),
   read('ui/workspace/src/components/AutomationFeedModal.tsx'),
   read('ui/workspace/src/lib/inAppBrowserBridge.ts'),
 ]);
 
-assert.match(apiServer, /execution_context:\s*'background'/, 'scheduler must mark executions as background');
+assert.match(schedulerExecutor, /execution_context:\s*'background'/, 'scheduler must mark executions as background');
 assert.match(workspaceAgent, /playwrightHeadless:\s*browserRouting === 'background' \? true/, 'background browser must be headless');
 assert.match(shell, /inAppBrowser\.tab\.promote/, 'shell must expose explicit promotion');
 assert.match(feed, /탭으로 보기/, 'automation feed must expose the promotion action');

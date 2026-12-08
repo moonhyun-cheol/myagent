@@ -57,6 +57,17 @@ function assertCleanSource() {
   if (status.stdout.trim()) fail('release requires a clean working tree');
 }
 
+function warnWithoutReleaseTierReport() {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout?.trim();
+  let report = null;
+  try {
+    report = JSON.parse(readFileSync(path.join(root, 'data', 'logs', 'verify-tier-release.json'), 'utf8'));
+  } catch { /* no report yet */ }
+  if (!report || report.failed !== 0 || report.revision !== head) {
+    console.warn('release-preflight: no passing release-tier report for HEAD; run `npm run verify:release` (or pass --run-tests)');
+  }
+}
+
 function assertFresh(status) {
   const stale = RELEASE_BUILD_LANES.filter((lane) => status[lane].stale);
   if (stale.length) {
@@ -85,6 +96,12 @@ try {
   runNode('tools/verify-developer-patch-notes.mjs');
   // Release payload allowlist: runtime references, forbidden paths, final gates.
   runNode('tools/verify-install-allowlist.mjs');
+  // Test tiers (tools/verify-tiers.json): the tier file must list only existing tests.
+  // The release tier (~17 min) runs here only with --run-tests, because publish scripts and
+  // sandboxed publish tests call this preflight too; otherwise the last report is checked.
+  runNode('tools/verify-tier.mjs', ['--check']);
+  if (args.has('--run-tests')) runNode('tools/verify-tier.mjs', ['--tier=release']);
+  else warnWithoutReleaseTierReport();
   const criticalUiJourneys = readJson(criticalUiJourneyManifest).journeys;
   const developerPatchNotes = readJson('ui/workspace/src/data/developer-patch-notes.json').notes;
 

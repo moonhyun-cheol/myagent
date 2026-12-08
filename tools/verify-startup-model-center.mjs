@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildModelPicker, selectRecentRemoteModelIds } from '../core/dist/models/model-picker.js';
+import { buildModelPicker, invalidateRemoteModelCache, selectRecentRemoteModelIds } from '../core/dist/models/model-picker.js';
 import {
   describeRemoteModels,
 } from '../core/dist/providers/remote-model-curate.js';
@@ -131,10 +131,19 @@ for (const marker of ['선택된 MY 모델', 'OpenAI 호환', 'Anthropic 호환'
 assert.doesNotMatch(modal, /MiniMax/, 'vendor-specific personal cards must not leak into model manager');
 assert.doesNotMatch(modal, /ManagerExtras|User MCP|로컬 LLM|로컬 이미지/, 'non-model runtime settings must not leak into model manager');
 
+// 7797961: request-deadline creates Node's undici dispatcher with a `data:,` fetch on first
+// use. Create it before mocking so fetchCount counts only provider probes.
+await (await fetch('data:,')).arrayBuffer();
 let fetchCount = 0;
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async () => {
+const fetchUrls = [];
+// Held until released: a picker that awaited a /models probe would never resolve.
+let fetchGateOpen = false;
+const heldFetches = [];
+globalThis.fetch = async (url) => {
   fetchCount += 1;
+  fetchUrls.push(String(url));
+  if (!fetchGateOpen) await new Promise((resolve) => heldFetches.push(resolve));
   return new Response(JSON.stringify({ data: [{ id: 'remote-test-model' }] }), {
     headers: { 'content-type': 'application/json' },
   });
@@ -171,8 +180,19 @@ const providerStore = {
 const registry = { load: () => ({ default_llm_id: null, models: [] }) };
 
 try {
-  const cold = await buildModelPicker(registry, {}, providerStore);
-  assert.equal(fetchCount, 0, 'cold picker must not probe company /models');
+  let coldTimer;
+  const cold = await Promise.race([
+    buildModelPicker(registry, {}, providerStore),
+    new Promise((_, reject) => {
+      coldTimer = setTimeout(() => reject(new Error('cold picker waited for company /models')), 3_000);
+    }),
+  ]).finally(() => clearTimeout(coldTimer));
+  // The one-time price/context warm-up (warmModelPricingIfMissing) is a background listing:
+  // allowed to start, never awaited, and announced to the UI as pricing_warming.
+  assert.ok(fetchCount <= 1, `cold picker must not run foreground /models probes: ${fetchUrls.join(', ')}`);
+  if (fetchCount === 1) assert.equal(cold.pricing_warming, true, 'background warm-up must be reported');
+  fetchGateOpen = true;
+  heldFetches.splice(0).forEach((release) => release());
   assert.equal(
     cold.options.some((item) => item.provider_id === 'custom' && item.value.includes('company-default')),
     false,
@@ -218,8 +238,11 @@ try {
     'workspace picker company options must exactly match the selected MY Models list',
   );
 
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  invalidateRemoteModelCache();
+  const beforeRefresh = fetchCount;
   await buildModelPicker(registry, {}, providerStore, { refreshRemote: true });
-  assert.ok(fetchCount > 0, 'explicit refresh must probe remote models');
+  assert.ok(fetchCount > beforeRefresh, 'explicit refresh must probe remote models');
 } finally {
   globalThis.fetch = originalFetch;
 }

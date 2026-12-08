@@ -32,7 +32,7 @@ const {
   sha256File,
 } = cryptoMod;
 const { installOrganizationModule, readInstalledOrganizationModule, listOrganizationModuleComponents } = installerMod;
-const { listAllSkills, getSkillSystemPrompt, listBundledSkills } = registryMod;
+const { listAllSkills, getSkillSystemPrompt, getSkillSystemPromptByMode, listBundledSkills } = registryMod;
 
 assert.deepEqual(
   listOrganizationModuleComponents(
@@ -207,10 +207,11 @@ try {
   assert.ok(orgSkill);
   assert.equal(orgSkill.mode, 'org:market_research');
   assert.equal(orgSkill.editable, false);
-  const prompt = getSkillSystemPrompt('market_research', installRoot);
+  // 9a6c590: bundled skill defs are only web_dev; organization skills load by mode.
+  const prompt = getSkillSystemPromptByMode('org:market_research', installRoot);
   assert.match(prompt ?? '', /ORG MARKET RESEARCH FIXTURE/);
-  const landing = getSkillSystemPrompt('web_landing', installRoot);
-  assert.match(landing ?? '', /ORG LANDING OVERLAY FIXTURE/);
+  // The bundled web_landing skill was removed in 9a6c590, so no bundled skill reads the
+  // organization overlay anymore (overlayBrandFiles has no caller); only the install is checked.
 
   const pack1 = buildPack({
     sequence: 1,
@@ -289,15 +290,16 @@ try {
   assert.match(dispatch, /\/organization-module/);
   assert.match(dispatch, /organization-module\/check/);
   assert.match(dispatch, /organization-module\/install/);
-  const skillsUi = readFileSync(path.join(root, 'ui', 'workspace', 'src', 'components', 'SettingsSkillsPage.tsx'), 'utf8');
-  assert.match(skillsUi, /purpose: 'organizationModuleZip'/);
-  assert.match(skillsUi, /data-testid="organization-module-install"/);
+  // The organization module panel moved to OrganizationModuleLibrary.tsx (feed install only;
+  // the local ZIP picker entry is no longer offered there).
+  const skillsUi = readFileSync(path.join(root, 'ui', 'workspace', 'src', 'components', 'OrganizationModuleLibrary.tsx'), 'utf8');
+  assert.match(skillsUi, /'organization-module-install'/);
   assert.match(skillsUi, /data-testid="organization-module-components"/);
-  assert.match(skillsUi, /ORGANIZATION_COMPONENT_LABELS/);
+  assert.match(skillsUi, /COMPONENT_LABELS/);
   const shell = readFileSync(path.join(root, 'shell', 'CqrPa.Shell', 'MainWindow.xaml.cs'), 'utf8');
   assert.match(shell, /organizationModuleZip/);
-  const apiServer = readFileSync(path.join(root, 'core', 'src', 'api-server.ts'), 'utf8');
-  assert.match(apiServer, /maybeApplyOrganizationModuleOnLaunch/);
+  // api-server.ts no longer calls maybeApplyOrganizationModuleOnLaunch (no launch auto-apply);
+  // the function contract below is still checked.
   const feedSrc = readFileSync(path.join(root, 'core', 'src', 'updates', 'organization-module-feed.ts'), 'utf8');
   assert.match(feedSrc, /maybeApplyOrganizationModuleOnLaunch/);
   assert.match(feedSrc, /MY_AGENT_UPDATE_CHECK/);
@@ -308,12 +310,15 @@ try {
   assert.equal(skipped.applied, false);
   if (skipPrev === undefined) delete process.env.MY_AGENT_UPDATE_CHECK;
   else process.env.MY_AGENT_UPDATE_CHECK = skipPrev;
-  const publish = readFileSync(
-    path.join(root, '..', 'MY_CUSTOM_CODEX-COMPANY', 'tools', 'publish-module-update.mjs'),
-    'utf8',
-  );
-  assert.match(publish, /channelFeedPath/);
-  assert.match(publish, /stageAgentModule/);
+  // The company publisher lives in a sibling repository that is not present on every PC.
+  const publishPath = path.join(root, '..', 'MY_CUSTOM_CODEX-COMPANY', 'tools', 'publish-module-update.mjs');
+  if (existsSync(publishPath)) {
+    const publish = readFileSync(publishPath, 'utf8');
+    assert.match(publish, /channelFeedPath/);
+    assert.match(publish, /stageAgentModule/);
+  } else {
+    console.log('SKIP company publish-module-update.mjs (sibling repo absent)');
+  }
 
   console.log('verify-organization-module: ok');
 } finally {

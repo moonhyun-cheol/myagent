@@ -367,9 +367,12 @@ async function main() {
         blob = src;
       }
     }
+    // 7e51816/80d34c7 removed the LOCAL PLUGINS system-prompt block; the template-first rule now
+    // lives in the plugin_scaffold/plugin_install tool descriptions.
+    const toolDefs = readFileSync(join(productRoot, 'core', 'src', 'agent', 'agent-tool-definitions.ts'), 'utf8');
     record(
       'prompt.local_plugins_guidance',
-      /LOCAL PLUGINS|plugin_install confirm|template_id=git_history_tree/i.test(blob),
+      /prefer_template_id/.test(toolDefs) && /Pass template_id \(shipped blueprint/.test(toolDefs),
     );
 
     // Tool choice is the model's: no runtime NL plugin intent / capability plan.
