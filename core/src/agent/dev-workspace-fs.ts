@@ -20,6 +20,7 @@ import {
 import {
   invalidateWorkspaceSearchCache,
   searchWorkspaceFilesWithStatus,
+  searchWorkspaceFilesWithStatusAsync,
   type SearchStatus,
 } from './workspace-search.js';
 
@@ -392,6 +393,23 @@ export function searchWorkspaceFiles(
     maxHits: MAX_SEARCH_HITS,
     regex: opts?.regex === true,
     fillFromWalk: true,
+  });
+}
+
+/** Async search for the search_files tool (step 4); same results, does not block the service. */
+export function searchWorkspaceFilesAsync(
+  workspaceRoot: string,
+  query: string,
+  relDir = '.',
+  _guard: WorkspaceGuardOptions = {},
+  opts?: { regex?: boolean; signal?: AbortSignal },
+): Promise<{ hits: { path: string; line: number; text: string; score?: number }[]; status: SearchStatus }> {
+  return searchWorkspaceFilesWithStatusAsync(workspaceRoot, query, {
+    path: relDir,
+    maxHits: MAX_SEARCH_HITS,
+    regex: opts?.regex === true,
+    fillFromWalk: true,
+    signal: opts?.signal,
   });
 }
 

@@ -83,81 +83,81 @@ try {
   git(dir, ['branch', '-M', 'main']);
 
   // --- status / show / blame ---
-  const st = gitStatus(dir);
+  const st = await gitStatus(dir);
   if (!st.includes('main')) fail(`status: ${st}`);
   console.log('OK git_status');
 
-  const show = gitShow(dir, { ref: 'HEAD', stat_only: true });
+  const show = await gitShow(dir, { ref: 'HEAD', stat_only: true });
   if (!/c1|a\.txt|files? changed/i.test(show) && !show.includes('a.txt')) {
     // stat may say "1 file changed"
     if (!show.trim()) fail(`show empty: ${show}`);
   }
   console.log('OK git_show');
 
-  const blame = gitBlame(dir, 'a.txt');
+  const blame = await gitBlame(dir, 'a.txt');
   if (!blame.includes('one') && !/^\^?\w+/.test(blame)) fail(`blame: ${blame.slice(0, 200)}`);
   console.log('OK git_blame');
 
   // --- dirty diff + stage + commit ---
   writeFileSync(join(dir, 'a.txt'), 'two\n', 'utf8');
-  const dirty = gitDiff(dir);
+  const dirty = await gitDiff(dir);
   if (!dirty.includes('two')) fail(`dirty diff: ${dirty}`);
   console.log('OK git_diff working tree');
 
-  const stage = JSON.parse(gitStage(dir, { paths: ['a.txt'] }));
+  const stage = JSON.parse(await gitStage(dir, { paths: ['a.txt'] }));
   if (!stage.ok) fail(`stage: ${JSON.stringify(stage)}`);
   console.log('OK git_stage');
 
-  const commitNo = JSON.parse(gitCommit(dir, 'c2', { confirm: false }));
+  const commitNo = JSON.parse(await gitCommit(dir, 'c2', { confirm: false }));
   if (commitNo.ok !== false) fail('commit without confirm');
-  const commit = JSON.parse(gitCommit(dir, 'c2', { confirm: true }));
+  const commit = JSON.parse(await gitCommit(dir, 'c2', { confirm: true }));
   if (!commit.ok) fail(`commit: ${JSON.stringify(commit)}`);
   console.log('OK git_commit');
 
   // --- branch create + switch ---
-  const brList = JSON.parse(gitBranch(dir, { action: 'list' }));
+  const brList = JSON.parse(await gitBranch(dir, { action: 'list' }));
   if (!brList.ok || !String(brList.branches).includes('main')) fail(`branch list: ${JSON.stringify(brList)}`);
-  const brCreate = JSON.parse(gitBranch(dir, { action: 'create', name: 'feat-x', confirm: true }));
+  const brCreate = JSON.parse(await gitBranch(dir, { action: 'create', name: 'feat-x', confirm: true }));
   if (!brCreate.ok) fail(`branch create: ${JSON.stringify(brCreate)}`);
-  const sw = JSON.parse(gitSwitch(dir, { branch: 'feat-x', confirm: true }));
+  const sw = JSON.parse(await gitSwitch(dir, { branch: 'feat-x', confirm: true }));
   if (!sw.ok) fail(`switch: ${JSON.stringify(sw)}`);
   console.log('OK git_branch + git_switch');
 
   // --- stash ---
   writeFileSync(join(dir, 'a.txt'), 'three\n', 'utf8');
-  const stashPush = JSON.parse(gitStash(dir, { action: 'push', message: 'wip' }));
+  const stashPush = JSON.parse(await gitStash(dir, { action: 'push', message: 'wip' }));
   if (!stashPush.ok) fail(`stash push: ${JSON.stringify(stashPush)}`);
-  const stashList = JSON.parse(gitStash(dir, { action: 'list' }));
+  const stashList = JSON.parse(await gitStash(dir, { action: 'list' }));
   if (!String(stashList.stashes).includes('wip') && stashList.stashes === '(empty)') {
     fail(`stash list empty: ${JSON.stringify(stashList)}`);
   }
-  const stashPopNo = JSON.parse(gitStash(dir, { action: 'pop', confirm: false }));
+  const stashPopNo = JSON.parse(await gitStash(dir, { action: 'pop', confirm: false }));
   if (stashPopNo.ok !== false) fail('stash pop without confirm');
-  const stashPop = JSON.parse(gitStash(dir, { action: 'pop', confirm: true, index: 0 }));
+  const stashPop = JSON.parse(await gitStash(dir, { action: 'pop', confirm: true, index: 0 }));
   if (!stashPop.ok) fail(`stash pop: ${JSON.stringify(stashPop)}`);
   console.log('OK git_stash');
 
   // --- restore worktree (discard) ---
   writeFileSync(join(dir, 'a.txt'), 'discard-me\n', 'utf8');
   const restNo = JSON.parse(
-    gitRestore(dir, { paths: ['a.txt'], mode: 'worktree', confirm: false }),
+    await gitRestore(dir, { paths: ['a.txt'], mode: 'worktree', confirm: false }),
   );
   if (restNo.ok !== false) fail('restore without confirm');
   const rest = JSON.parse(
-    gitRestore(dir, { paths: ['a.txt'], mode: 'worktree', confirm: true }),
+    await gitRestore(dir, { paths: ['a.txt'], mode: 'worktree', confirm: true }),
   );
   if (!rest.ok) fail(`restore: ${JSON.stringify(rest)}`);
   if (readFileSync(join(dir, 'a.txt'), 'utf8').includes('discard-me')) fail('restore did not discard');
   console.log('OK git_restore');
 
   // --- sync preview (no remote) ---
-  const preview = JSON.parse(gitSyncPreview(dir, { fetch: false }));
+  const preview = JSON.parse(await gitSyncPreview(dir, { fetch: false }));
   if (!preview.ok || !preview.branch) fail(`sync_preview: ${JSON.stringify(preview)}`);
   console.log('OK git_sync_preview');
 
   // --- pull/push require confirm ---
-  if (JSON.parse(gitPull(dir, { confirm: false })).ok !== false) fail('pull confirm');
-  if (JSON.parse(gitPush(dir, { confirm: false })).ok !== false) fail('push confirm');
+  if (JSON.parse(await gitPull(dir, { confirm: false })).ok !== false) fail('pull confirm');
+  if (JSON.parse(await gitPush(dir, { confirm: false })).ok !== false) fail('push confirm');
   console.log('OK git_pull/git_push confirm gates');
 
   // --- terminal git: hard-to-undo needs exact-command approval, force push never runs ---
@@ -197,7 +197,7 @@ try {
   console.log('OK cqr_remote inspect git shell');
 
   // fetch without remote soft-fails
-  const fetchOut = JSON.parse(gitFetch(dir, {}));
+  const fetchOut = JSON.parse(await gitFetch(dir, {}));
   console.log(fetchOut.ok ? 'OK git_fetch' : 'OK git_fetch reports missing remote');
 
   console.log('verify-git-tools: OK');

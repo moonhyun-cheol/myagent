@@ -4,7 +4,7 @@
 import {
   editWorkspaceFile,
   listWorkspaceDirectory,
-  searchWorkspaceFiles,
+  searchWorkspaceFilesAsync,
   writeWorkspaceFile,
 } from './dev-workspace-fs.js';
 import { formatEmptyRetrievalHint, formatToolSelfCorrection } from './tool-self-correction.js';
@@ -34,8 +34,8 @@ import {
 } from './run-terminal.js';
 import { remoteGitInspect } from './remote-git-inspect.js';
 import { markDebugLog, readDebugLog } from './agent-debug-ingest.js';
-import { runAstGrepSidecar, runRepomixSidecar } from '../sidecars/cli-search-sidecars.js';
-import { runMarkitdownSidecar } from '../sidecars/markitdown-sidecar.js';
+import { runAstGrepSidecarAsync, runRepomixSidecarAsync } from '../sidecars/cli-search-sidecars.js';
+import { runMarkitdownSidecarAsync } from '../sidecars/markitdown-sidecar.js';
 import path from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import {
@@ -47,7 +47,7 @@ import {
   scaffoldAgentPlugin,
   setAgentPluginEnabled,
 } from './agent-plugin-store.js';
-import { runAgentPlugin } from './agent-plugin-runner.js';
+import { runAgentPluginAsync } from './agent-plugin-runner.js';
 import { callUserMcpToolWithImages } from './user-mcp.js';
 import { readToolImage, toolImageFromBase64 } from './tool-image.js';
 import { resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
@@ -80,7 +80,7 @@ import {
   validateConversationImage,
 } from './conversation-image-catalog.js';
 import { isOfficeBinaryPath, normalizeWindowsPermissionError } from '../security/workspace-capabilities.js';
-import { appendPostMutateSyntaxCheck } from './agent-post-mutate-syntax.js';
+import { appendPostMutateSyntaxCheckAsync } from './agent-post-mutate-syntax.js';
 import {
   loadAgentRunMeta,
   setSessionActiveTask,
@@ -109,7 +109,8 @@ import { createToolActivity } from './tool-activity.js';
 import { registerToolExecution } from './tool-execution-cancel.js';
 import { randomUUID } from 'node:crypto';
 import { getPersonalSchedulerRuntime } from '../scheduler/runtime-registry.js';
-import { assertChatRunWritable, trackChatRunTool } from '../chat/chat-runs.js';
+import { assertChatRunWritable, currentChatRun, trackChatRunTool } from '../chat/chat-runs.js';
+import { runWithToolSignal, settleOnAbort } from './tool-process.js';
 import { throwIfAborted } from '../chat/abort.js';
 import type { SchedulerTaskInput } from '../scheduler/types.js';
 import { getUserMemoryStore, UserMemoryStoreError } from '../memory/user-memory-store.js';
@@ -128,12 +129,45 @@ function availableToolNames(cqrRoot?: string): string[] {
   }
 }
 
+/**
+ * Step 4: tools whose helper processes must run to completion even when the chat is stopped
+ * (file writes, git state changes, fetches that update refs). Read tools stop immediately.
+ */
+const WAIT_ON_STOP_TOOLS = new Set([
+  'write_file', 'edit_file', 'apply_patch', 'delete_file', 'rename_file',
+  'git_init', 'git_pull', 'git_commit', 'git_branch', 'git_switch', 'git_stage', 'git_restore',
+  'git_stash', 'git_push', 'git_fetch', 'git_sync_preview', 'remote_git_inspect',
+  'workspace_checkpoint', 'workspace_rollback',
+]);
+
+/**
+ * Step 4-4: read / external tools whose work cannot always be stopped from the inside
+ * (remote MCP servers, browser sessions). When the chat is stopped they return "stopped"
+ * immediately instead of waiting; the detached call may still finish on its own, which the
+ * result reports as `termination_unconfirmed`. File / git writers are never in this set.
+ */
+function returnsImmediatelyOnStop(name: string): boolean {
+  return !WAIT_ON_STOP_TOOLS.has(name) && (name.startsWith('mcp_') || name.startsWith('browser_'));
+}
+
+function stoppedBeforeToolFinished(name: string): string {
+  return JSON.stringify({
+    ok: false,
+    cancelled: true,
+    reason: 'chat_stopped',
+    termination_unconfirmed: true,
+    tool: name,
+    guidance: 'The chat was stopped before this tool finished. It may still complete in the background; '
+      + 'do not assume it ran or did not run. Check its effect before repeating it.',
+  });
+}
+
 function appendPostMutateGates(
   workspaceRoot: string,
   paths: string[],
   output: string,
-): string {
-  return appendPostMutateSyntaxCheck(workspaceRoot, paths, output);
+): Promise<string> {
+  return appendPostMutateSyntaxCheckAsync(workspaceRoot, paths, output);
 }
 
 /** Optional multi-tab id for visible-browser tools; undefined targets the active/default tab. */
@@ -301,9 +335,24 @@ export async function executeAgentTool(
       })()
     : null;
   try {
-    const result = await executeAgentToolInner(workspaceRoot, normalized, guard, {
+    // Step 4: helpers that spawn processes (git, rg, sidecars, plugins) read this signal.
+    // Tools that change files or git state are never killed halfway; they finish.
+    const helperSignal = WAIT_ON_STOP_TOOLS.has(normalized.function.name) ? undefined : signal;
+    const work = runWithToolSignal(helperSignal, () => executeAgentToolInner(workspaceRoot, normalized, guard, {
       ...ctx, signal, onOutput: (stream, chunk) => activity.output(stream, chunk),
-    });
+    }), currentChatRun()?.clock?.deadlineAt);
+    const settled = returnsImmediatelyOnStop(normalized.function.name)
+      ? await settleOnAbort(work, signal)
+      : { value: await work };
+    if (settled.abandoned) {
+      const output = stoppedBeforeToolFinished(normalized.function.name);
+      if (webAudit) {
+        recordWebActionAudit({ ...webAudit, output, durationMs: Date.now() - webAudit.startedAt });
+      }
+      activity.finish(output, true);
+      return { label: normalized.function.name, output };
+    }
+    const result = settled.value;
     if (webAudit) {
       recordWebActionAudit({ ...webAudit, output: result.output, durationMs: Date.now() - webAudit.startedAt });
     }
@@ -697,7 +746,7 @@ async function executeAgentToolInner(
         invalidateWorkspaceReadCache(ctx?.cqrRoot, workspaceRoot, rel);
         return {
           label: `write ${rel}`,
-          output: appendPostMutateGates(
+          output: await appendPostMutateGates(
             workspaceRoot,
             [rel],
             `Wrote ${rel} (${content.length} chars)`,
@@ -719,7 +768,7 @@ async function executeAgentToolInner(
           invalidateWorkspaceReadCache(ctx?.cqrRoot, workspaceRoot, rel);
           return {
             label: `write ${rel}`,
-            output: appendPostMutateGates(
+            output: await appendPostMutateGates(
               workspaceRoot,
               [rel],
               `Wrote ${rel} (${content.length} chars)`,
@@ -739,7 +788,7 @@ async function executeAgentToolInner(
         return {
           label: `edit ${rel}`,
           output: result.ok
-            ? appendPostMutateGates(workspaceRoot, [rel], body)
+            ? await appendPostMutateGates(workspaceRoot, [rel], body)
             : `ERROR: edit_file_failed path=${rel}\n${body}`,
         };
       }
@@ -770,7 +819,7 @@ async function executeAgentToolInner(
           .map((a) => a.path);
         return {
           label: 'apply_patch',
-          output: appendPostMutateGates(workspaceRoot, paths, body),
+          output: await appendPostMutateGates(workspaceRoot, paths, body),
         };
       }
       case 'delete_file': {
@@ -791,10 +840,15 @@ async function executeAgentToolInner(
         const query = String(args.query ?? '');
         const rel = typeof args.path === 'string' ? args.path : '.';
         const regex = args.regex === true;
-        let found: ReturnType<typeof searchWorkspaceFiles>;
+        let found: Awaited<ReturnType<typeof searchWorkspaceFilesAsync>>;
         try {
-          found = searchWorkspaceFiles(workspaceRoot, query, rel, guard, { regex });
+          found = await searchWorkspaceFilesAsync(workspaceRoot, query, rel, guard, { regex, signal: ctx?.signal });
         } catch (error) {
+          if ((error as { code?: unknown })?.code === 'SEARCH_ABORTED') {
+            return { label: `search "${query}"`, output: JSON.stringify({
+              ok: false, cancelled: true, error: 'SEARCH_CANCELLED', message: 'Search was stopped before it finished.',
+            }) };
+          }
           if ((error as { code?: unknown })?.code !== 'INVALID_REGEX') throw error;
           return { label: `search "${query}"`, output: JSON.stringify({
             ok: false, error: 'INVALID_REGEX', message: (error as Error).message,
@@ -1014,24 +1068,24 @@ async function executeAgentToolInner(
         return { label: `rollback ${checkpointId}`, output };
       }
       case 'git_status': {
-        const output = gitStatus(workspaceRoot);
+        const output = await gitStatus(workspaceRoot);
         return { label: 'git status', output };
       }
       case 'git_init': {
-        const output = gitInit(workspaceRoot, args.confirm === true);
+        const output = await gitInit(workspaceRoot, args.confirm === true);
         return { label: 'git init', output };
       }
       case 'git_sync_preview': {
         const fetch = args.fetch === false ? false : true;
         const remote = typeof args.remote === 'string' ? args.remote : undefined;
-        const output = gitSyncPreview(workspaceRoot, { fetch, remote });
+        const output = await gitSyncPreview(workspaceRoot, { fetch, remote });
         return { label: 'git sync preview', output };
       }
       case 'git_diff': {
         const rel = typeof args.path === 'string' ? args.path : undefined;
         const staged = args.staged === true;
         const range = typeof args.range === 'string' ? args.range : undefined;
-        const output = gitDiff(workspaceRoot, rel, staged, range);
+        const output = await gitDiff(workspaceRoot, rel, staged, range);
         return {
           label: range ? `git diff ${range}` : rel ? `git diff ${rel}` : 'git diff',
           output,
@@ -1040,7 +1094,7 @@ async function executeAgentToolInner(
       case 'git_log': {
         const range = typeof args.range === 'string' ? args.range : undefined;
         const max = typeof args.max === 'number' ? args.max : undefined;
-        const output = gitLog(workspaceRoot, { range, max });
+        const output = await gitLog(workspaceRoot, { range, max });
         return { label: range ? `git log ${range}` : 'git log', output };
       }
       case 'debug_log_read': {
@@ -1084,7 +1138,7 @@ async function executeAgentToolInner(
         const repo = typeof args.repo === 'string' ? args.repo : undefined;
         const url = typeof args.url === 'string' ? args.url : undefined;
         const max = typeof args.max === 'number' ? args.max : undefined;
-        const output = remoteGitInspect(workspaceRoot, {
+        const output = await remoteGitInspect(workspaceRoot, {
           action: action as 'ensure_full' | 'unshallow' | 'log' | 'count' | 'status' | undefined,
           repo,
           url,
@@ -1094,7 +1148,7 @@ async function executeAgentToolInner(
       }
       case 'repomix_pack': {
         const extra = Array.isArray(args.args) ? args.args.map(String) : undefined;
-        const result = runRepomixSidecar({ workspaceRoot, args: extra });
+        const result = await runRepomixSidecarAsync({ workspaceRoot, args: extra });
         return { label: 'repomix_pack', output: JSON.stringify(result, null, 2) };
       }
       case 'ast_grep_search': {
@@ -1106,7 +1160,7 @@ async function executeAgentToolInner(
           };
         }
         const lang = typeof args.lang === 'string' ? args.lang : undefined;
-        const result = runAstGrepSidecar({ workspaceRoot, pattern, lang });
+        const result = await runAstGrepSidecarAsync({ workspaceRoot, pattern, lang });
         return { label: 'ast_grep_search', output: JSON.stringify(result, null, 2) };
       }
       case 'markitdown_convert': {
@@ -1124,7 +1178,7 @@ async function executeAgentToolInner(
             output: JSON.stringify({ ok: false, error: 'FILE_NOT_FOUND', path: abs }),
           };
         }
-        const result = runMarkitdownSidecar({ filePath: abs, cqrRoot: ctx?.cqrRoot,
+        const result = await runMarkitdownSidecarAsync({ filePath: abs, cqrRoot: ctx?.cqrRoot,
           startChar: typeof args.start_char === 'number' ? args.start_char : undefined,
           maxChars: typeof args.max_chars === 'number' ? args.max_chars : undefined });
         return { label: 'markitdown_convert', output: JSON.stringify(result, null, 2) };
@@ -1135,7 +1189,7 @@ async function executeAgentToolInner(
         const first_parent = args.first_parent === true;
         const pathArg = typeof args.path === 'string' ? args.path : undefined;
         const range = typeof args.range === 'string' ? args.range : undefined;
-        const output = gitHistoryTree(workspaceRoot, {
+        const output = await gitHistoryTree(workspaceRoot, {
           max,
           all,
           first_parent,
@@ -1148,13 +1202,13 @@ async function executeAgentToolInner(
         const ref = typeof args.ref === 'string' ? args.ref : undefined;
         const pathArg = typeof args.path === 'string' ? args.path : undefined;
         const stat_only = args.stat_only === true;
-        const output = gitShow(workspaceRoot, { ref, path: pathArg, stat_only });
+        const output = await gitShow(workspaceRoot, { ref, path: pathArg, stat_only });
         return { label: `git show ${ref ?? 'HEAD'}`, output };
       }
       case 'git_blame': {
         const pathArg = String(args.path ?? '');
         const max = typeof args.max === 'number' ? args.max : undefined;
-        const output = gitBlame(workspaceRoot, pathArg, { max });
+        const output = await gitBlame(workspaceRoot, pathArg, { max });
         return { label: `git blame ${pathArg}`, output };
       }
       case 'git_branch': {
@@ -1162,7 +1216,7 @@ async function executeAgentToolInner(
         const name = typeof args.name === 'string' ? args.name : undefined;
         const all = args.all === true;
         const confirm = args.confirm === true;
-        const output = gitBranch(workspaceRoot, { action, name, all, confirm });
+        const output = await gitBranch(workspaceRoot, { action, name, all, confirm });
         return { label: action === 'create' ? 'git branch create' : 'git branch', output };
       }
       case 'git_switch': {
@@ -1170,14 +1224,14 @@ async function executeAgentToolInner(
         const confirm = args.confirm === true;
         const create = args.create === true;
         const force_dirty = args.force_dirty === true;
-        const output = gitSwitch(workspaceRoot, { branch, confirm, create, force_dirty });
+        const output = await gitSwitch(workspaceRoot, { branch, confirm, create, force_dirty });
         return { label: `git switch ${branch}`, output };
       }
       case 'git_stage': {
         const paths = Array.isArray(args.paths) ? args.paths.map((p) => String(p)) : undefined;
         const all_tracked = args.all_tracked === true;
         const unstage = args.unstage === true;
-        const output = gitStage(workspaceRoot, { paths, all_tracked, unstage });
+        const output = await gitStage(workspaceRoot, { paths, all_tracked, unstage });
         return { label: unstage ? 'git unstage' : 'git stage', output };
       }
       case 'git_restore': {
@@ -1187,7 +1241,7 @@ async function executeAgentToolInner(
             ? args.mode
             : 'worktree';
         const confirm = args.confirm === true;
-        const output = gitRestore(workspaceRoot, { paths, mode, confirm });
+        const output = await gitRestore(workspaceRoot, { paths, mode, confirm });
         return { label: 'git restore', output };
       }
       case 'git_stash': {
@@ -1198,7 +1252,7 @@ async function executeAgentToolInner(
         const message = typeof args.message === 'string' ? args.message : undefined;
         const confirm = args.confirm === true;
         const index = typeof args.index === 'number' ? args.index : undefined;
-        const output = gitStash(workspaceRoot, { action, message, confirm, index });
+        const output = await gitStash(workspaceRoot, { action, message, confirm, index });
         return { label: `git stash ${action}`, output };
       }
       case 'git_fetch': {
@@ -1206,14 +1260,14 @@ async function executeAgentToolInner(
         const prune = args.prune === true;
         const unshallow = args.unshallow === true;
         const repo = typeof args.repo === 'string' ? args.repo : undefined;
-        const output = gitFetch(workspaceRoot, { remote, prune, unshallow, repo });
+        const output = await gitFetch(workspaceRoot, { remote, prune, unshallow, repo });
         return { label: unshallow ? 'git fetch --unshallow' : 'git fetch', output };
       }
       case 'git_pull': {
         const confirm = args.confirm === true;
         const remote = typeof args.remote === 'string' ? args.remote : undefined;
         const branch = typeof args.branch === 'string' ? args.branch : undefined;
-        const output = gitPull(workspaceRoot, { confirm, remote, branch });
+        const output = await gitPull(workspaceRoot, { confirm, remote, branch });
         return { label: 'git pull', output };
       }
       case 'git_push': {
@@ -1221,7 +1275,7 @@ async function executeAgentToolInner(
         const remote = typeof args.remote === 'string' ? args.remote : undefined;
         const branch = typeof args.branch === 'string' ? args.branch : undefined;
         const set_upstream = args.set_upstream === true;
-        const output = gitPush(workspaceRoot, { confirm, remote, branch, set_upstream });
+        const output = await gitPush(workspaceRoot, { confirm, remote, branch, set_upstream });
         return { label: 'git push', output };
       }
       case 'git_commit': {
@@ -1230,7 +1284,7 @@ async function executeAgentToolInner(
         const paths = Array.isArray(args.paths)
           ? args.paths.map((p) => String(p))
           : undefined;
-        const output = gitCommit(workspaceRoot, message, { confirm, paths });
+        const output = await gitCommit(workspaceRoot, message, { confirm, paths });
         return { label: 'git commit', output };
       }
       case 'plugin_list': {
@@ -1753,6 +1807,7 @@ async function executeAgentToolInner(
             ctx.cqrRoot,
             name,
             args as Record<string, unknown>,
+            { signal: ctx.signal },
           );
           return { label: name, ...result };
         }
@@ -1760,12 +1815,13 @@ async function executeAgentToolInner(
           const rec = getAgentPluginByToolName(ctx.cqrRoot, name);
           if (rec) {
             const confirm = args.confirm === true;
-            const output = runAgentPlugin(
+            // Read / network plugins stop with the run; write plugins always finish (step 4).
+            const output = await runAgentPluginAsync(
               ctx.cqrRoot,
               workspaceRoot,
               rec,
               args as Record<string, unknown>,
-              { confirm },
+              { confirm, ...(rec.manifest.risk === 'write' ? { signal: null } : {}) },
             );
             return { label: name, output };
           }

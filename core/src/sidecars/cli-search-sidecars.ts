@@ -5,32 +5,64 @@
 import { spawnSync } from 'node:child_process';
 import type { SidecarResult } from './types.js';
 import { resolveBundledAstGrepBinary, resolveBundledRepomixBinary } from './oss-paths.js';
+import { spawnToolProcess } from '../agent/tool-process.js';
+
+type SidecarProc = { status: number | null; stdout: string; stderr: string };
+
+function repomixMissing(): SidecarResult {
+  return {
+    ok: false,
+    engine: 'repomix',
+    summaryKo:
+      'repomix가 없습니다. install/START(oss-sidecars) 또는 `npm i -g repomix` 후 재시도하세요.',
+    artifacts: [],
+    mutations: [],
+    evidence: [],
+    error: 'REPOMIX_NOT_FOUND',
+  };
+}
+
+const REPOMIX_TIMEOUT_MS = 120_000;
+const REPOMIX_MAX_BUFFER = 16 * 1024 * 1024;
+
+function repomixArgs(args?: string[]): string[] {
+  return args?.length ? args : ['--stdout'];
+}
 
 export function runRepomixSidecar(opts: {
   workspaceRoot: string;
   args?: string[];
 }): SidecarResult {
   const bin = resolveBundledRepomixBinary();
-  if (!bin) {
-    return {
-      ok: false,
-      engine: 'repomix',
-      summaryKo:
-        'repomix가 없습니다. install/START(oss-sidecars) 또는 `npm i -g repomix` 후 재시도하세요.',
-      artifacts: [],
-      mutations: [],
-      evidence: [],
-      error: 'REPOMIX_NOT_FOUND',
-    };
-  }
-  const r = spawnSync(bin, opts.args?.length ? opts.args : ['--stdout'], {
+  if (!bin) return repomixMissing();
+  const r = spawnSync(bin, repomixArgs(opts.args), {
     cwd: opts.workspaceRoot,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: 120_000,
-    maxBuffer: 16 * 1024 * 1024,
+    timeout: REPOMIX_TIMEOUT_MS,
+    maxBuffer: REPOMIX_MAX_BUFFER,
     shell: process.platform === 'win32' && bin.endsWith('.cmd'),
   });
+  return repomixResult(r);
+}
+
+/** Async repomix for the repomix_pack tool (step 4). */
+export async function runRepomixSidecarAsync(opts: {
+  workspaceRoot: string;
+  args?: string[];
+}): Promise<SidecarResult> {
+  const bin = resolveBundledRepomixBinary();
+  if (!bin) return repomixMissing();
+  const r = await spawnToolProcess(bin, repomixArgs(opts.args), {
+    cwd: opts.workspaceRoot,
+    timeoutMs: REPOMIX_TIMEOUT_MS,
+    maxBuffer: REPOMIX_MAX_BUFFER,
+    shell: process.platform === 'win32' && bin.endsWith('.cmd'),
+  });
+  return repomixResult(r);
+}
+
+function repomixResult(r: SidecarProc): SidecarResult {
   const out = String(r.stdout || '');
   return {
     ok: r.status === 0,
@@ -47,33 +79,62 @@ export function runRepomixSidecar(opts: {
   };
 }
 
+function astGrepMissing(): SidecarResult {
+  return {
+    ok: false,
+    engine: 'ast-grep',
+    summaryKo:
+      'ast-grep(sg)가 없습니다. install/START가 runtime/oss-sidecars/bin에 설치합니다.',
+    artifacts: [],
+    mutations: [],
+    evidence: [],
+    error: 'AST_GREP_NOT_FOUND',
+  };
+}
+
+const AST_GREP_TIMEOUT_MS = 60_000;
+const AST_GREP_MAX_BUFFER = 8 * 1024 * 1024;
+
+function astGrepArgs(pattern: string, lang?: string): string[] {
+  const args = ['run', '--pattern', pattern];
+  if (lang) args.push('--lang', lang);
+  return args;
+}
+
 export function runAstGrepSidecar(opts: {
   workspaceRoot: string;
   pattern: string;
   lang?: string;
 }): SidecarResult {
   const bin = resolveBundledAstGrepBinary();
-  if (!bin) {
-    return {
-      ok: false,
-      engine: 'ast-grep',
-      summaryKo:
-        'ast-grep(sg)가 없습니다. install/START가 runtime/oss-sidecars/bin에 설치합니다.',
-      artifacts: [],
-      mutations: [],
-      evidence: [],
-      error: 'AST_GREP_NOT_FOUND',
-    };
-  }
-  const args = ['run', '--pattern', opts.pattern];
-  if (opts.lang) args.push('--lang', opts.lang);
-  const r = spawnSync(bin, args, {
+  if (!bin) return astGrepMissing();
+  const r = spawnSync(bin, astGrepArgs(opts.pattern, opts.lang), {
     cwd: opts.workspaceRoot,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: 60_000,
-    maxBuffer: 8 * 1024 * 1024,
+    timeout: AST_GREP_TIMEOUT_MS,
+    maxBuffer: AST_GREP_MAX_BUFFER,
   });
+  return astGrepResult(r);
+}
+
+/** Async ast-grep for the ast_grep_search tool (step 4). */
+export async function runAstGrepSidecarAsync(opts: {
+  workspaceRoot: string;
+  pattern: string;
+  lang?: string;
+}): Promise<SidecarResult> {
+  const bin = resolveBundledAstGrepBinary();
+  if (!bin) return astGrepMissing();
+  const r = await spawnToolProcess(bin, astGrepArgs(opts.pattern, opts.lang), {
+    cwd: opts.workspaceRoot,
+    timeoutMs: AST_GREP_TIMEOUT_MS,
+    maxBuffer: AST_GREP_MAX_BUFFER,
+  });
+  return astGrepResult(r);
+}
+
+function astGrepResult(r: SidecarProc): SidecarResult {
   const out = String(r.stdout || '');
   return {
     ok: r.status === 0,

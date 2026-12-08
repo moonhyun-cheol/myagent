@@ -8,6 +8,9 @@ import { externalTerminalPaths } from './terminal-path-policy.js';
 import { classifyTerminalCommand } from './terminal-risk-policy.js';
 import { commandFailureKind } from './agent-tool-result.js';
 import { HeadTailCapture, limitHeadTail } from './output-head-tail.js';
+import { currentToolSignal, killProcessTree, spawnToolProcess } from './tool-process.js';
+
+export { killProcessTree };
 
 export interface RunTerminalResult {
   ok: boolean;
@@ -37,38 +40,7 @@ const activeJobs = new Map<
   }
 >();
 
-/**
- * Kill a spawned child AND its descendant process tree.
- * `child.kill()` only signals the direct child (e.g. powershell.exe); the real
- * work (npm/node/vite/tsc/git/python) runs as grandchildren that survive as
- * orphans. On Windows we use `taskkill /T /F`; on POSIX we signal the process
- * group (requires the child to be spawned detached). Always falls back to
- * `child.kill()`.
- */
-export function killProcessTree(child: ChildProcess | null | undefined): void {
-  if (!child) return;
-  const pid = child.pid;
-  if (pid && process.platform === 'win32') {
-    try {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: TOOL_LIMITS.processKillTimeoutMs });
-      return;
-    } catch {
-      /* fall through to direct kill */
-    }
-  } else if (pid && process.platform !== 'win32') {
-    try {
-      process.kill(-pid, 'SIGKILL');
-      return;
-    } catch {
-      /* fall through to direct kill */
-    }
-  }
-  try {
-    child.kill();
-  } catch {
-    /* ignore */
-  }
-}
+// killProcessTree moved to tool-process.ts (step 4) and is re-exported above.
 
 export function cancelTerminalJob(jobId: string): boolean {
   const row = activeJobs.get(jobId);
@@ -532,19 +504,26 @@ function assertSafeGitRange(range: string): string {
   return t;
 }
 
-function runGitCommand(
+/**
+ * Run one git helper process asynchronously (step 4): the service keeps answering while git
+ * runs, and the current tool's stop signal kills the git process tree.
+ */
+async function runGitCommand(
   workspaceRoot: string,
   args: string[],
   opts?: { timeoutMs?: number },
-): RunTerminalResult {
+): Promise<RunTerminalResult> {
   assertGitRepo(workspaceRoot);
   const cwd = normalizeWorkspacePath(workspaceRoot);
-  const proc = spawnSync('git', args, {
+  // A git process that can be stopped must not take optional locks (e.g. the index refresh in
+  // `git status`): a killed process would leave `.git/index.lock` behind. Mutating git tools
+  // run without a stop signal (they finish), so their behavior is unchanged.
+  const stoppable = Boolean(currentToolSignal());
+  const proc = await spawnToolProcess('git', args, {
     cwd,
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: opts?.timeoutMs ?? TOOL_LIMITS.terminalHelperTimeoutMs,
+    timeoutMs: opts?.timeoutMs ?? TOOL_LIMITS.terminalHelperTimeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
+    ...(stoppable ? { env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } } : {}),
   });
   const stdoutRaw = proc.stdout ?? '';
   const stderrRaw = proc.stderr ?? '';
@@ -558,20 +537,19 @@ function runGitCommand(
     truncated,
     command: `git ${args.join(' ')}`,
     cwd,
+    ...(proc.aborted ? { cancelled: true } : {}),
   };
 }
 
 /** Initialize the selected workspace as a Git repository. Never touches a parent repo. */
-export function gitInit(workspaceRoot: string, confirm = false): string {
+export async function gitInit(workspaceRoot: string, confirm = false): Promise<string> {
   if (!confirm) {
     return JSON.stringify({ ok: false, error: 'git_init requires confirm=true' }, null, 2);
   }
   const cwd = normalizeWorkspacePath(workspaceRoot);
-  const proc = spawnSync('git', ['init'], {
+  const proc = await spawnToolProcess('git', ['init'], {
     cwd,
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: TOOL_LIMITS.terminalHelperTimeoutMs,
+    timeoutMs: TOOL_LIMITS.terminalHelperTimeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
   });
   const exitCode = proc.status ?? 1;
@@ -587,19 +565,19 @@ export function gitInit(workspaceRoot: string, confirm = false): string {
   );
 }
 
-export function gitStatus(workspaceRoot: string): string {
+export async function gitStatus(workspaceRoot: string): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
     return e instanceof Error ? e.message : String(e);
   }
-  const branch = runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const status = runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
-  const head = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
-  const upstream = runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', '@{upstream}']);
+  const branch = await runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const status = await runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
+  const head = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const upstream = await runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', '@{upstream}']);
   let aheadBehind: string | null = null;
   if (upstream.ok && upstream.stdout.trim()) {
-    const ab = runGitCommand(workspaceRoot, [
+    const ab = await runGitCommand(workspaceRoot, [
       'rev-list',
       '--left-right',
       '--count',
@@ -626,12 +604,12 @@ export function gitStatus(workspaceRoot: string): string {
   );
 }
 
-export function gitDiff(
+export async function gitDiff(
   workspaceRoot: string,
   relPath?: string,
   staged = false,
   range?: string,
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
     if (relPath?.trim()) {
@@ -654,7 +632,7 @@ export function gitDiff(
     args.push('--staged');
   }
   if (relPath?.trim()) args.push('--', relPath.trim());
-  const result = runGitCommand(workspaceRoot, args);
+  const result = await runGitCommand(workspaceRoot, args);
   if (!result.ok && result.stderr.trim()) {
     return `ERROR: ${result.stderr.trim()}`;
   }
@@ -665,10 +643,10 @@ export function gitDiff(
  * Update remote-tracking refs only (no merge/reset). Preferred before "compare with remote".
  * Optional `repo` = workspace-relative `.my_agent_remote/<owner>__<repo>` for public inspect deepen.
  */
-export function gitFetch(
+export async function gitFetch(
   workspaceRoot: string,
   opts: { remote?: string; prune?: boolean; unshallow?: boolean; repo?: string } = {},
-): string {
+): Promise<string> {
   let gitRoot = workspaceRoot;
   try {
     if (opts.repo?.trim()) {
@@ -701,7 +679,7 @@ export function gitFetch(
   args.push(remote);
   if (opts.prune === true) args.push('--prune');
   if (opts.unshallow === true) args.push('--tags');
-  const result = runGitCommand(gitRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
+  const result = await runGitCommand(gitRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
   if (!result.ok) {
     return JSON.stringify(
       {
@@ -715,7 +693,7 @@ export function gitFetch(
       2,
     );
   }
-  const status = gitStatus(gitRoot);
+  const status = await gitStatus(gitRoot);
   return JSON.stringify(
     {
       ok: true,
@@ -740,10 +718,10 @@ export function gitFetch(
 }
 
 /** Short log between refs (read-only). */
-export function gitLog(
+export async function gitLog(
   workspaceRoot: string,
   opts: { range?: string; max?: number } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -758,7 +736,7 @@ export function gitLog(
       return e instanceof Error ? e.message : String(e);
     }
   }
-  const result = runGitCommand(workspaceRoot, args);
+  const result = await runGitCommand(workspaceRoot, args);
   if (!result.ok && result.stderr.trim()) {
     return `ERROR: ${result.stderr.trim()}`;
   }
@@ -781,7 +759,7 @@ function parseDecorations(deco: string): string[] {
  * Git history tree for human + agent display.
  * Structured commits (parents for DAG) + ASCII --graph for branch topology.
  */
-export function gitHistoryTree(
+export async function gitHistoryTree(
   workspaceRoot: string,
   opts: {
     max?: number;
@@ -790,7 +768,7 @@ export function gitHistoryTree(
     path?: string;
     range?: string;
   } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
     if (opts.path?.trim()) {
@@ -801,8 +779,8 @@ export function gitHistoryTree(
   }
 
   const max = Math.min(Math.max(Number(opts.max) || 30, 1), 80);
-  const branch = runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const head = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const branch = await runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const head = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
 
   // Machine line: record separator RS (0x1e) between fields — unlikely in subject when we control format
   const SEP = '\x1e';
@@ -834,7 +812,7 @@ export function gitHistoryTree(
     logArgs.push('--', opts.path.trim().replace(/\\/g, '/'));
   }
 
-  const parsed = runGitCommand(workspaceRoot, logArgs);
+  const parsed = await runGitCommand(workspaceRoot, logArgs);
   if (!parsed.ok && parsed.stderr.trim()) {
     return JSON.stringify(
       { ok: false, error: parsed.stderr.trim() || 'git log failed' },
@@ -897,7 +875,7 @@ export function gitHistoryTree(
   if (opts.path?.trim()) {
     graphArgs.push('--', opts.path.trim().replace(/\\/g, '/'));
   }
-  const graph = runGitCommand(workspaceRoot, graphArgs);
+  const graph = await runGitCommand(workspaceRoot, graphArgs);
   let graphAscii = (graph.stdout || '').trim();
   // Cap graph text for LLM context
   const graphLines = graphAscii.split(/\r?\n/);
@@ -948,10 +926,10 @@ export function gitHistoryTree(
 /**
  * Fast-forward pull only. Requires confirm=true. Prefer fetch+diff when user asks to compare first.
  */
-export function gitPull(
+export async function gitPull(
   workspaceRoot: string,
   opts: { confirm?: boolean; remote?: string; branch?: string } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -969,8 +947,8 @@ export function gitPull(
     );
   }
 
-  const headBefore = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
-  const dirty = runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
+  const headBefore = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const dirty = await runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
   const args = ['pull', '--ff-only'];
   try {
     if (opts.remote?.trim()) {
@@ -990,8 +968,8 @@ export function gitPull(
     return e instanceof Error ? e.message : String(e);
   }
 
-  const result = runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
-  const headAfter = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const result = await runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
+  const headAfter = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
   if (!result.ok) {
     return JSON.stringify(
       {
@@ -1009,12 +987,12 @@ export function gitPull(
     );
   }
 
-  const changed = runGitCommand(workspaceRoot, [
+  const changed = await runGitCommand(workspaceRoot, [
     'log',
     '--oneline',
     `${headBefore.stdout.trim()}..${headAfter.stdout.trim()}`,
   ]);
-  const rangeDiff = runGitCommand(workspaceRoot, [
+  const rangeDiff = await runGitCommand(workspaceRoot, [
     'diff',
     '--stat',
     `${headBefore.stdout.trim()}..${headAfter.stdout.trim()}`,
@@ -1041,11 +1019,11 @@ export function gitPull(
  * - paths empty → `git add -u` (tracked changes only; safer than -A)
  * - paths set → add those relative paths only
  */
-export function gitCommit(
+export async function gitCommit(
   workspaceRoot: string,
   message: string,
   opts: { confirm?: boolean; paths?: string[] } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1091,7 +1069,7 @@ export function gitCommit(
   }
 
   const addArgs = paths.length ? ['add', '--', ...paths] : ['add', '-u'];
-  const add = runGitCommand(workspaceRoot, addArgs);
+  const add = await runGitCommand(workspaceRoot, addArgs);
   if (!add.ok) {
     return JSON.stringify(
       {
@@ -1104,7 +1082,7 @@ export function gitCommit(
     );
   }
 
-  const staged = runGitCommand(workspaceRoot, ['diff', '--staged', '--name-only']);
+  const staged = await runGitCommand(workspaceRoot, ['diff', '--staged', '--name-only']);
   if (!staged.stdout.trim()) {
     return JSON.stringify(
       {
@@ -1116,7 +1094,7 @@ export function gitCommit(
     );
   }
 
-  const commit = runGitCommand(workspaceRoot, ['commit', '-m', msg]);
+  const commit = await runGitCommand(workspaceRoot, ['commit', '-m', msg]);
   if (!commit.ok) {
     return JSON.stringify(
       {
@@ -1129,7 +1107,7 @@ export function gitCommit(
     );
   }
 
-  const hash = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const hash = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
   return JSON.stringify(
     {
       ok: true,
@@ -1164,10 +1142,10 @@ function resolveGitPaths(
  * Cursor-style one-shot: status + optional fetch + incoming/outgoing/local dirty summary.
  * Prefer this when user asks to pull/compare/sync without requiring multi-step inventing.
  */
-export function gitSyncPreview(
+export async function gitSyncPreview(
   workspaceRoot: string,
   opts: { fetch?: boolean; remote?: string } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1177,7 +1155,7 @@ export function gitSyncPreview(
   const doFetch = opts.fetch !== false;
   let fetchResult: unknown = null;
   if (doFetch) {
-    const raw = gitFetch(workspaceRoot, { remote: opts.remote });
+    const raw = await gitFetch(workspaceRoot, { remote: opts.remote });
     try {
       fetchResult = JSON.parse(raw);
     } catch {
@@ -1185,12 +1163,12 @@ export function gitSyncPreview(
     }
   }
 
-  const branch = runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const head = runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
-  const porcelain = runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
-  const dirtyStat = runGitCommand(workspaceRoot, ['diff', '--stat']);
-  const stagedStat = runGitCommand(workspaceRoot, ['diff', '--staged', '--stat']);
-  const upstream = runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', '@{upstream}']);
+  const branch = await runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const head = await runGitCommand(workspaceRoot, ['rev-parse', '--short', 'HEAD']);
+  const porcelain = await runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
+  const dirtyStat = await runGitCommand(workspaceRoot, ['diff', '--stat']);
+  const stagedStat = await runGitCommand(workspaceRoot, ['diff', '--staged', '--stat']);
+  const upstream = await runGitCommand(workspaceRoot, ['rev-parse', '--abbrev-ref', '@{upstream}']);
   const hasUp = upstream.ok && Boolean(upstream.stdout.trim());
 
   let aheadBehind: string | null = null;
@@ -1200,7 +1178,7 @@ export function gitSyncPreview(
   let outgoingStat = '(no upstream)';
 
   if (hasUp) {
-    const ab = runGitCommand(workspaceRoot, [
+    const ab = await runGitCommand(workspaceRoot, [
       'rev-list',
       '--left-right',
       '--count',
@@ -1211,16 +1189,16 @@ export function gitSyncPreview(
       aheadBehind = `ahead ${left ?? '0'} / behind ${right ?? '0'}`;
     }
     incomingLog =
-      runGitCommand(workspaceRoot, ['log', '--oneline', '--decorate', '--max-count=30', 'HEAD..@{upstream}'])
+      (await runGitCommand(workspaceRoot, ['log', '--oneline', '--decorate', '--max-count=30', 'HEAD..@{upstream}']))
         .stdout.trim() || '(no incoming commits)';
     outgoingLog =
-      runGitCommand(workspaceRoot, ['log', '--oneline', '--decorate', '--max-count=30', '@{upstream}..HEAD'])
+      (await runGitCommand(workspaceRoot, ['log', '--oneline', '--decorate', '--max-count=30', '@{upstream}..HEAD']))
         .stdout.trim() || '(no outgoing commits)';
     incomingStat =
-      runGitCommand(workspaceRoot, ['diff', '--stat', 'HEAD...@{upstream}']).stdout.trim()
+      (await runGitCommand(workspaceRoot, ['diff', '--stat', 'HEAD...@{upstream}'])).stdout.trim()
       || '(no incoming file changes)';
     outgoingStat =
-      runGitCommand(workspaceRoot, ['diff', '--stat', '@{upstream}...HEAD']).stdout.trim()
+      (await runGitCommand(workspaceRoot, ['diff', '--stat', '@{upstream}...HEAD'])).stdout.trim()
       || '(no outgoing file changes)';
   }
 
@@ -1261,10 +1239,10 @@ export function gitSyncPreview(
   );
 }
 
-export function gitShow(
+export async function gitShow(
   workspaceRoot: string,
   opts: { ref?: string; path?: string; stat_only?: boolean } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1283,22 +1261,22 @@ export function gitShow(
   } catch (e: unknown) {
     return e instanceof Error ? e.message : String(e);
   }
-  const result = runGitCommand(workspaceRoot, args);
+  const result = await runGitCommand(workspaceRoot, args);
   if (!result.ok && result.stderr.trim()) return `ERROR: ${result.stderr.trim()}`;
   return result.stdout.trim() || '(empty show)';
 }
 
-export function gitBlame(
+export async function gitBlame(
   workspaceRoot: string,
   relPath: string,
   opts: { max?: number } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
     const rp = resolveGitPaths(workspaceRoot, [relPath]);
     if (!rp.ok) return `ERROR: ${rp.error}`;
     const max = Math.min(Math.max(Number(opts.max) || 200, 1), 500);
-    const result = runGitCommand(workspaceRoot, [
+    const result = await runGitCommand(workspaceRoot, [
       'blame',
       '-L',
       `1,${max}`,
@@ -1312,7 +1290,7 @@ export function gitBlame(
   }
 }
 
-export function gitBranch(
+export async function gitBranch(
   workspaceRoot: string,
   opts: {
     action?: 'list' | 'create';
@@ -1320,7 +1298,7 @@ export function gitBranch(
     all?: boolean;
     confirm?: boolean;
   } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1329,7 +1307,7 @@ export function gitBranch(
   const action = opts.action === 'create' ? 'create' : 'list';
   if (action === 'list') {
     const args = opts.all === true ? ['branch', '-a', '-vv'] : ['branch', '-vv'];
-    const result = runGitCommand(workspaceRoot, args);
+    const result = await runGitCommand(workspaceRoot, args);
     if (!result.ok) {
       return JSON.stringify(
         { ok: false, error: result.stderr || result.stdout },
@@ -1365,7 +1343,7 @@ export function gitBranch(
   if (name.includes('..') || name.includes('@{')) {
     return JSON.stringify({ ok: false, error: 'invalid branch name' }, null, 2);
   }
-  const result = runGitCommand(workspaceRoot, ['branch', name]);
+  const result = await runGitCommand(workspaceRoot, ['branch', name]);
   if (!result.ok) {
     return JSON.stringify(
       {
@@ -1389,7 +1367,7 @@ export function gitBranch(
 }
 
 /** Switch branch (no force). Requires confirm=true. Refuses when tree dirty unless force_dirty=true+confirm. */
-export function gitSwitch(
+export async function gitSwitch(
   workspaceRoot: string,
   opts: {
     branch: string;
@@ -1397,7 +1375,7 @@ export function gitSwitch(
     create?: boolean;
     force_dirty?: boolean;
   },
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1420,7 +1398,7 @@ export function gitSwitch(
   } catch (e: unknown) {
     return e instanceof Error ? e.message : String(e);
   }
-  const dirty = runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
+  const dirty = await runGitCommand(workspaceRoot, ['status', '--porcelain=v1']);
   if (dirty.stdout.trim() && opts.force_dirty !== true) {
     return JSON.stringify(
       {
@@ -1434,7 +1412,7 @@ export function gitSwitch(
     );
   }
   const args = opts.create === true ? ['switch', '-c', branch] : ['switch', branch];
-  const result = runGitCommand(workspaceRoot, args);
+  const result = await runGitCommand(workspaceRoot, args);
   if (!result.ok) {
     return JSON.stringify(
       {
@@ -1458,14 +1436,14 @@ export function gitSwitch(
   );
 }
 
-export function gitStage(
+export async function gitStage(
   workspaceRoot: string,
   opts: {
     paths?: string[];
     all_tracked?: boolean;
     unstage?: boolean;
   } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1482,7 +1460,7 @@ export function gitStage(
         2,
       );
     }
-    const result = runGitCommand(workspaceRoot, [
+    const result = await runGitCommand(workspaceRoot, [
       'restore',
       '--staged',
       '--',
@@ -1513,7 +1491,7 @@ export function gitStage(
     );
   }
   const addArgs = rp.paths.length ? ['add', '--', ...rp.paths] : ['add', '-u'];
-  const add = runGitCommand(workspaceRoot, addArgs);
+  const add = await runGitCommand(workspaceRoot, addArgs);
   if (!add.ok) {
     return JSON.stringify(
       {
@@ -1525,7 +1503,7 @@ export function gitStage(
       2,
     );
   }
-  const staged = runGitCommand(workspaceRoot, ['diff', '--staged', '--name-only']);
+  const staged = await runGitCommand(workspaceRoot, ['diff', '--staged', '--name-only']);
   return JSON.stringify(
     {
       ok: true,
@@ -1539,14 +1517,14 @@ export function gitStage(
 /**
  * Restore paths (discard worktree and/or unstage). worktree discard requires confirm=true.
  */
-export function gitRestore(
+export async function gitRestore(
   workspaceRoot: string,
   opts: {
     paths: string[];
     mode?: 'worktree' | 'staged' | 'both';
     confirm?: boolean;
   },
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1571,14 +1549,14 @@ export function gitRestore(
   }
   const results: string[] = [];
   if (mode === 'staged' || mode === 'both') {
-    const r = runGitCommand(workspaceRoot, ['restore', '--staged', '--', ...rp.paths]);
+    const r = await runGitCommand(workspaceRoot, ['restore', '--staged', '--', ...rp.paths]);
     results.push(r.ok ? 'staged restored' : `staged fail: ${r.stderr || r.stdout}`);
     if (!r.ok && mode === 'staged') {
       return JSON.stringify({ ok: false, error: r.stderr || r.stdout }, null, 2);
     }
   }
   if (mode === 'worktree' || mode === 'both') {
-    const r = runGitCommand(workspaceRoot, ['restore', '--worktree', '--', ...rp.paths]);
+    const r = await runGitCommand(workspaceRoot, ['restore', '--worktree', '--', ...rp.paths]);
     results.push(r.ok ? 'worktree restored' : `worktree fail: ${r.stderr || r.stdout}`);
     if (!r.ok) {
       return JSON.stringify({ ok: false, error: r.stderr || r.stdout, steps: results }, null, 2);
@@ -1587,7 +1565,7 @@ export function gitRestore(
   return JSON.stringify({ ok: true, paths: rp.paths, mode, steps: results }, null, 2);
 }
 
-export function gitStash(
+export async function gitStash(
   workspaceRoot: string,
   opts: {
     action?: 'list' | 'push' | 'pop' | 'drop';
@@ -1595,7 +1573,7 @@ export function gitStash(
     confirm?: boolean;
     index?: number;
   } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1603,7 +1581,7 @@ export function gitStash(
   }
   const action = opts.action ?? 'list';
   if (action === 'list') {
-    const result = runGitCommand(workspaceRoot, ['stash', 'list']);
+    const result = await runGitCommand(workspaceRoot, ['stash', 'list']);
     return JSON.stringify(
       {
         ok: true,
@@ -1622,7 +1600,7 @@ export function gitStash(
       }
       args.push('-m', msg);
     }
-    const result = runGitCommand(workspaceRoot, args);
+    const result = await runGitCommand(workspaceRoot, args);
     if (!result.ok) {
       return JSON.stringify(
         { ok: false, error: result.stderr || result.stdout },
@@ -1653,7 +1631,7 @@ export function gitStash(
     }
     const idx = Number.isFinite(opts.index) ? Math.max(0, Math.floor(Number(opts.index))) : 0;
     const ref = `stash@{${idx}}`;
-    const result = runGitCommand(workspaceRoot, ['stash', action, ref]);
+    const result = await runGitCommand(workspaceRoot, ['stash', action, ref]);
     if (!result.ok) {
       return JSON.stringify(
         {
@@ -1682,7 +1660,7 @@ export function gitStash(
 /**
  * Push to remote. confirm=true required. Never --force / --force-with-lease.
  */
-export function gitPush(
+export async function gitPush(
   workspaceRoot: string,
   opts: {
     confirm?: boolean;
@@ -1690,7 +1668,7 @@ export function gitPush(
     branch?: string;
     set_upstream?: boolean;
   } = {},
-): string {
+): Promise<string> {
   try {
     assertGitRepo(workspaceRoot);
   } catch (e: unknown) {
@@ -1727,7 +1705,7 @@ export function gitPush(
   if (args.some((a) => /force/i.test(a))) {
     return JSON.stringify({ ok: false, error: 'force push is blocked' }, null, 2);
   }
-  const result = runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
+  const result = await runGitCommand(workspaceRoot, args, { timeoutMs: TOOL_LIMITS.gitToolTimeoutMs });
   if (!result.ok) {
     return JSON.stringify(
       {

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { spawnToolProcess } from './tool-process.js';
 
 const JS_EXT_RE = /\.(?:js|mjs|cjs)$/i;
 const JSON_EXT_RE = /\.json$/i;
@@ -55,6 +56,32 @@ function checkJsFile(abs: string, timeoutMs: number): SyntaxCheckFileResult {
   const timedOut = proc.error?.message?.includes('ETIMEDOUT') ?? false;
   const exitCode = proc.status ?? (proc.error ? 1 : 0);
   const detail = [proc.stdout ?? '', proc.stderr ?? '', proc.error?.message ?? '']
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+  const ok = exitCode === 0 && !timedOut && !proc.error;
+  return {
+    path: abs,
+    ok,
+    checker: 'node --check',
+    detail: ok ? 'ok' : detail || `exit ${exitCode}`,
+  };
+}
+
+/** Async `node --check` (step 4): does not block the service while the checker starts. */
+async function checkJsFileAsync(abs: string, timeoutMs: number): Promise<SyntaxCheckFileResult> {
+  const proc = await spawnToolProcess(process.execPath, ['--check', abs], {
+    timeoutMs,
+    maxBuffer: 512_000,
+    env: process.env,
+  });
+  if (proc.aborted) {
+    // The chat was stopped mid-check: the write already landed; do not report a false failure.
+    return { path: abs, ok: true, checker: 'skip', detail: 'syntax check stopped with the run' };
+  }
+  const timedOut = proc.timedOut;
+  const exitCode = proc.status ?? (proc.error ? 1 : 0);
+  const detail = [proc.stdout, proc.stderr, proc.error?.message ?? '']
     .filter(Boolean)
     .join('\n')
     .trim();
@@ -155,17 +182,12 @@ function checkTsDuplicateDecls(abs: string): SyntaxCheckFileResult {
   };
 }
 
-/** Check mutated paths: JS/JSON parse + TS/TSX duplicate decls. */
-export function checkPostMutateSyntax(
-  workspaceRoot: string,
-  paths: string[],
-  opts?: { timeoutMs?: number; maxFiles?: number },
-): PostMutateSyntaxResult {
-  const timeoutMs = opts?.timeoutMs ?? 15_000;
-  const maxFiles = opts?.maxFiles ?? 12;
-  const checked: SyntaxCheckFileResult[] = [];
-  const seen = new Set<string>();
+type PlannedSyntaxCheck = { abs: string; kind: 'js' | 'json' | 'ts' };
 
+/** Files to check, in order; at most `maxFiles` (each planned file yields one result). */
+function planSyntaxChecks(workspaceRoot: string, paths: string[], maxFiles: number): PlannedSyntaxCheck[] {
+  const planned: PlannedSyntaxCheck[] = [];
+  const seen = new Set<string>();
   for (const raw of paths) {
     const rel = normalizeRel(raw);
     if (!rel) continue;
@@ -174,16 +196,19 @@ export function checkPostMutateSyntax(
     seen.add(abs);
 
     if (JS_EXT_RE.test(rel) || JS_EXT_RE.test(abs)) {
-      checked.push(checkJsFile(abs, timeoutMs));
+      planned.push({ abs, kind: 'js' });
     } else if (JSON_EXT_RE.test(rel) || JSON_EXT_RE.test(abs)) {
-      checked.push(checkJsonFile(abs));
+      planned.push({ abs, kind: 'json' });
     } else if (TS_EXT_RE.test(rel) || TS_EXT_RE.test(abs)) {
-      checked.push(checkTsDuplicateDecls(abs));
+      planned.push({ abs, kind: 'ts' });
     }
 
-    if (checked.length >= maxFiles) break;
+    if (planned.length >= maxFiles) break;
   }
+  return planned;
+}
 
+function summarizeSyntaxChecks(checked: SyntaxCheckFileResult[]): PostMutateSyntaxResult {
   if (!checked.length) {
     return { applicable: false, ok: true, checked: [] };
   }
@@ -192,6 +217,34 @@ export function checkPostMutateSyntax(
     ok: checked.every((c) => c.ok),
     checked,
   };
+}
+
+/** Check mutated paths: JS/JSON parse + TS/TSX duplicate decls. */
+export function checkPostMutateSyntax(
+  workspaceRoot: string,
+  paths: string[],
+  opts?: { timeoutMs?: number; maxFiles?: number },
+): PostMutateSyntaxResult {
+  const timeoutMs = opts?.timeoutMs ?? 15_000;
+  const checked = planSyntaxChecks(workspaceRoot, paths, opts?.maxFiles ?? 12).map((p) =>
+    p.kind === 'js' ? checkJsFile(p.abs, timeoutMs) : p.kind === 'json' ? checkJsonFile(p.abs) : checkTsDuplicateDecls(p.abs));
+  return summarizeSyntaxChecks(checked);
+}
+
+/** Async twin of checkPostMutateSyntax used by the write tools (step 4). */
+export async function checkPostMutateSyntaxAsync(
+  workspaceRoot: string,
+  paths: string[],
+  opts?: { timeoutMs?: number; maxFiles?: number },
+): Promise<PostMutateSyntaxResult> {
+  const timeoutMs = opts?.timeoutMs ?? 15_000;
+  const checked: SyntaxCheckFileResult[] = [];
+  for (const p of planSyntaxChecks(workspaceRoot, paths, opts?.maxFiles ?? 12)) {
+    checked.push(p.kind === 'js'
+      ? await checkJsFileAsync(p.abs, timeoutMs)
+      : p.kind === 'json' ? checkJsonFile(p.abs) : checkTsDuplicateDecls(p.abs));
+  }
+  return summarizeSyntaxChecks(checked);
 }
 
 export function formatSyntaxBrokenAppendix(result: PostMutateSyntaxResult): string {
@@ -219,6 +272,17 @@ export function appendPostMutateSyntaxCheck(
   output: string,
 ): string {
   const result = checkPostMutateSyntax(workspaceRoot, paths);
+  const appendix = formatSyntaxBrokenAppendix(result);
+  return appendix ? `${output.trimEnd()}\n${appendix}` : output;
+}
+
+/** Async twin of appendPostMutateSyntaxCheck (step 4). */
+export async function appendPostMutateSyntaxCheckAsync(
+  workspaceRoot: string,
+  paths: string[],
+  output: string,
+): Promise<string> {
+  const result = await checkPostMutateSyntaxAsync(workspaceRoot, paths);
   const appendix = formatSyntaxBrokenAppendix(result);
   return appendix ? `${output.trimEnd()}\n${appendix}` : output;
 }

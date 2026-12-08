@@ -5,8 +5,8 @@
 import { existsSync } from 'node:fs';
 import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { normalizeWorkspacePath, resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
+import { spawnToolProcess } from './tool-process.js';
 
 function remoteRepoCloneFolderName(rawUrl: string): string {
   try {
@@ -22,17 +22,16 @@ function remoteRepoCloneFolderName(rawUrl: string): string {
 
 export type RemoteGitInspectAction = 'status' | 'unshallow' | 'log' | 'count' | 'ensure_full';
 
-function runGit(cwd: string, args: string[], timeoutMs: number = TOOL_LIMITS.gitToolTimeoutMs): {
+/** Async git helper (step 4): stops with the tool's signal and never blocks the service. */
+async function runGit(cwd: string, args: string[], timeoutMs: number = TOOL_LIMITS.gitToolTimeoutMs): Promise<{
   ok: boolean;
   stdout: string;
   stderr: string;
   exit_code: number | null;
-} {
-  const r = spawnSync('git', args, {
+}> {
+  const r = await spawnToolProcess('git', args, {
     cwd,
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: timeoutMs,
+    timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
   });
   return {
@@ -71,7 +70,7 @@ export function resolveCqrRemoteRepoPath(
   }
 }
 
-export function remoteGitInspect(
+export async function remoteGitInspect(
   workspaceRoot: string,
   opts: {
     action?: RemoteGitInspectAction;
@@ -79,7 +78,7 @@ export function remoteGitInspect(
     url?: string;
     max?: number;
   },
-): string {
+): Promise<string> {
   const root = normalizeWorkspacePath(workspaceRoot);
   const resolved = resolveCqrRemoteRepoPath(root, opts);
   if (!resolved.ok) {
@@ -89,18 +88,18 @@ export function remoteGitInspect(
   const action: RemoteGitInspectAction = opts.action || 'ensure_full';
   const max = Math.min(Math.max(Number(opts.max) || 80, 1), 200);
 
-  const shallow = runGit(abs, ['rev-parse', '--is-shallow-repository']);
+  const shallow = await runGit(abs, ['rev-parse', '--is-shallow-repository']);
   const isShallow = String(shallow.stdout || '').trim() === 'true';
 
   if (action === 'status') {
-    const count = runGit(abs, ['rev-list', '--all', '--count']);
+    const count = await runGit(abs, ['rev-list', '--all', '--count']);
     return JSON.stringify(
       {
         ok: true,
         repo: rel,
         shallow: isShallow,
         commit_count: Number(String(count.stdout || '').trim()) || null,
-        head: runGit(abs, ['rev-parse', '--short', 'HEAD']).stdout.trim(),
+        head: (await runGit(abs, ['rev-parse', '--short', 'HEAD'])).stdout.trim(),
       },
       null,
       2,
@@ -109,10 +108,10 @@ export function remoteGitInspect(
 
   if (action === 'unshallow' || action === 'ensure_full') {
     if (isShallow) {
-      const fetch = runGit(abs, ['fetch', '--unshallow', '--tags', '--prune']);
+      const fetch = await runGit(abs, ['fetch', '--unshallow', '--tags', '--prune']);
       if (!fetch.ok) {
         // Some remotes reject --unshallow; try deepen
-        const deepen = runGit(abs, ['fetch', '--deepen=2147483647', '--tags', '--prune']);
+        const deepen = await runGit(abs, ['fetch', '--deepen=2147483647', '--tags', '--prune']);
         if (!deepen.ok) {
           return JSON.stringify(
             {
@@ -128,8 +127,8 @@ export function remoteGitInspect(
       }
     }
     if (action === 'unshallow') {
-      const after = runGit(abs, ['rev-parse', '--is-shallow-repository']);
-      const count = runGit(abs, ['rev-list', '--all', '--count']);
+      const after = await runGit(abs, ['rev-parse', '--is-shallow-repository']);
+      const count = await runGit(abs, ['rev-list', '--all', '--count']);
       return JSON.stringify(
         {
           ok: true,
@@ -144,7 +143,7 @@ export function remoteGitInspect(
   }
 
   if (action === 'count') {
-    const count = runGit(abs, ['rev-list', '--all', '--count']);
+    const count = await runGit(abs, ['rev-list', '--all', '--count']);
     return JSON.stringify(
       {
         ok: count.ok,
@@ -158,7 +157,7 @@ export function remoteGitInspect(
   }
 
   // log (and ensure_full after unshallow)
-  const log = runGit(abs, [
+  const log = await runGit(abs, [
     'log',
     '--all',
     '--reverse',
@@ -166,8 +165,8 @@ export function remoteGitInspect(
     '--date=iso-strict',
     '--pretty=format:%h\t%ad\t%an\t%s',
   ]);
-  const count = runGit(abs, ['rev-list', '--all', '--count']);
-  const shallowAfter = runGit(abs, ['rev-parse', '--is-shallow-repository']);
+  const count = await runGit(abs, ['rev-list', '--all', '--count']);
+  const shallowAfter = await runGit(abs, ['rev-parse', '--is-shallow-repository']);
   return JSON.stringify(
     {
       ok: log.ok,

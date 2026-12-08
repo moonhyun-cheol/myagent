@@ -57,10 +57,10 @@ assert.ok(pdfLegacy.length > 0);
 const remoteRel = '.my_agent_remote/jose87ldj__my_automaton';
 const remoteAbs = path.join(root, remoteRel);
 if (existsSync(path.join(remoteAbs, '.git'))) {
-  const status = JSON.parse(remoteGitInspect(root, { action: 'status', repo: remoteRel }));
+  const status = JSON.parse(await remoteGitInspect(root, { action: 'status', repo: remoteRel }));
   assert.equal(status.ok, true, JSON.stringify(status));
   const full = JSON.parse(
-    remoteGitInspect(root, { action: 'ensure_full', repo: remoteRel, max: 40 }),
+    await remoteGitInspect(root, { action: 'ensure_full', repo: remoteRel, max: 40 }),
   );
   assert.equal(full.ok, true, JSON.stringify(full));
   assert.ok(Number(full.commit_count) >= 1, 'commit_count');

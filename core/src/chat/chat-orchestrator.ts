@@ -585,6 +585,7 @@ export class ChatOrchestrator {
         message,
         routing,
         llm: this.marketResearchLlm(resolved, sessionId),
+        signal: hooks?.signal,
       });
       if (pipelineReply) return pipelineReply;
       // Fall through to org skill LLM chat with CQR_MARKET_INJECT.
@@ -1010,6 +1011,7 @@ export class ChatOrchestrator {
           routing,
           llm: this.marketResearchLlm(marketResolved, sessionId),
           onStatus: (text) => sseEvent(res, { type: 'status', text }),
+          signal,
         });
         if (pipelineReply) {
           sseEvent(res, { type: 'meta', routing: pipelineReply.routing, model: pipelineReply.model });
@@ -1025,6 +1027,10 @@ export class ChatOrchestrator {
         }
         // Fall through to skill stream with userAlreadyAppended=true.
       } catch (e: unknown) {
+        if (isAbortError(e) || signal?.aborted) {
+          this.emitStopped(res);
+          return;
+        }
         const msg = formatChatErrorMessage(e);
         sseEvent(res, { type: 'error', message: msg });
         sseDone(res);

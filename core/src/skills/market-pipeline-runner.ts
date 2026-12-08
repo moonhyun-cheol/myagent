@@ -2,6 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { killProcessTree } from '../agent/tool-process.js';
+import { throwIfAborted } from '../chat/abort.js';
 import {
   getMarketPipelineCapability,
   type MarketPipelineCapability,
@@ -472,6 +474,8 @@ interface SpawnContext {
   fields: MarketBriefFields;
   outputDir: string;
   stateDir: string;
+  /** Chat stop signal (step 4-4): kills the pipeline process tree. */
+  signal?: AbortSignal;
 }
 
 const PIPELINE_TIMEOUT_MS = 600_000;
@@ -483,9 +487,13 @@ const PIPELINE_TIMEOUT_MS = 600_000;
 function spawnCollect(
   command: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<MarketProcOutput> {
   return new Promise((resolve) => {
+    if (opts.signal?.aborted) {
+      resolve({ status: null, stdout: '', stderr: '사용자가 중지했습니다.' });
+      return;
+    }
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -502,12 +510,19 @@ function spawnCollect(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       resolve({ status, stdout, stderr: note ? `${stderr}\n${note}` : stderr });
+    };
+    // powershell / python children survive child.kill(); stop the whole tree.
+    const onAbort = () => {
+      killProcessTree(child);
+      finish(null, '사용자가 중지했습니다.');
     };
     const timer = setTimeout(() => {
       child.kill();
       finish(null, `시간 초과(${Math.round((opts.timeoutMs ?? PIPELINE_TIMEOUT_MS) / 1000)}초)로 중단했습니다.`);
     }, opts.timeoutMs ?? PIPELINE_TIMEOUT_MS);
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', (e) => finish(null, e.message));
     child.on('close', (code) => finish(code));
   });
@@ -556,6 +571,7 @@ function runViaPipelineEntry(ctx: SpawnContext): Promise<MarketProcOutput> {
       PYTHONIOENCODING: 'utf-8',
       PYTHONUTF8: '1',
     },
+    signal: ctx.signal,
   });
 }
 
@@ -578,6 +594,7 @@ function runViaPs1(ctx: SpawnContext): Promise<MarketProcOutput> {
       PYTHONIOENCODING: 'utf-8',
       PYTHONUTF8: '1',
     },
+    signal: ctx.signal,
   });
 }
 
@@ -593,6 +610,8 @@ export async function runMarketPipeline(opts: {
   /** Structured brief fields (research only); passed as flags, they win over the sentence. */
   fields?: MarketBriefFields;
   sessionId?: string;
+  /** Chat stop signal: kills the pipeline and throws AbortError (step 4-4). */
+  signal?: AbortSignal;
   /** Test seams. */
   capabilityOverride?: MarketPipelineCapability;
   spawnOverride?: (ctx: SpawnContext) => MarketProcOutput | Promise<MarketProcOutput>;
@@ -666,14 +685,17 @@ export async function runMarketPipeline(opts: {
     fields,
     outputDir,
     stateDir,
+    signal: opts.signal,
   };
   let proc = await spawnImpl(spawnCtx);
+  throwIfAborted(opts.signal);
   const rejected = phase === 'research' ? rejectedFieldFlags(proc, fields) : [];
   if (rejected.length) {
     // An organization module older than these fields (trend study, target customer): run without them.
     const older: MarketBriefFields = { ...fields };
     for (const name of rejected) delete older[name];
     proc = await spawnImpl({ ...spawnCtx, fields: older });
+    throwIfAborted(opts.signal);
   }
 
   const readReport = opts.readReportOverride ?? readReportFile;

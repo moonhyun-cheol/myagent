@@ -7,6 +7,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { SidecarResult } from './types.js';
 import { resolveBundledMarkitdownBinary } from './oss-paths.js';
+import { spawnToolProcess } from '../agent/tool-process.js';
+
+const MARKITDOWN_TIMEOUT_MS = 120_000;
+const MARKITDOWN_MAX_BUFFER = 16 * 1024 * 1024;
 
 /** Explicit character pages, including very long lines. Re-conversion must match this hash. */
 export function paginateMarkitdownText(text: string, startChar = 0, maxChars = 12_000) {
@@ -24,13 +28,16 @@ export function paginateMarkitdownText(text: string, startChar = 0, maxChars = 1
   };
 }
 
-export function runMarkitdownSidecar(opts: {
+type MarkitdownOpts = {
   filePath: string;
   timeoutMs?: number;
   cqrRoot?: string;
   startChar?: number;
   maxChars?: number;
-}): SidecarResult {
+};
+
+/** Binary + input file, or the early failure result (missing tool / file). */
+function prepareMarkitdown(opts: MarkitdownOpts): { bin: string; file: string } | SidecarResult {
   const bin = resolveBundledMarkitdownBinary(process.env, opts.cqrRoot);
   if (!bin) {
     return {
@@ -56,12 +63,37 @@ export function runMarkitdownSidecar(opts: {
       error: 'FILE_NOT_FOUND',
     };
   }
-  const r = spawnSync(bin, [file], {
+  return { bin, file };
+}
+
+export function runMarkitdownSidecar(opts: MarkitdownOpts): SidecarResult {
+  const prep = prepareMarkitdown(opts);
+  if (!('bin' in prep)) return prep;
+  const r = spawnSync(prep.bin, [prep.file], {
     encoding: 'utf8',
     windowsHide: true,
-    timeout: opts.timeoutMs ?? 120_000,
-    maxBuffer: 16 * 1024 * 1024,
+    timeout: opts.timeoutMs ?? MARKITDOWN_TIMEOUT_MS,
+    maxBuffer: MARKITDOWN_MAX_BUFFER,
   });
+  return markitdownResult(r, prep.file, opts);
+}
+
+/** Async markitdown for the markitdown_convert tool (step 4). */
+export async function runMarkitdownSidecarAsync(opts: MarkitdownOpts): Promise<SidecarResult> {
+  const prep = prepareMarkitdown(opts);
+  if (!('bin' in prep)) return prep;
+  const r = await spawnToolProcess(prep.bin, [prep.file], {
+    timeoutMs: opts.timeoutMs ?? MARKITDOWN_TIMEOUT_MS,
+    maxBuffer: MARKITDOWN_MAX_BUFFER,
+  });
+  return markitdownResult(r, prep.file, opts);
+}
+
+function markitdownResult(
+  r: { status: number | null; stdout: string | null; stderr: string | null; error?: Error },
+  file: string,
+  opts: MarkitdownOpts,
+): SidecarResult {
   const out = String(r.stdout || '');
   const err = String(r.stderr || '');
   const page = paginateMarkitdownText(out, opts.startChar, opts.maxChars);

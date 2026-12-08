@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ChatResponse, RouteDecision } from '../../router/types.js';
 import type { SessionStore } from '../../sessions/session-store.js';
 import { appendAssistantReply } from '../assistant-reply.js';
+import { throwIfAborted } from '../abort.js';
 import { matchMarketResearchSlash } from '../../skills/market-pipeline-capability.js';
 import {
   runMarketPipeline,
@@ -133,6 +134,8 @@ export async function handleMarketResearchMode(opts: {
   /** App LLM; null when no provider is configured (pack is shown without synthesis). */
   llm?: MarketResearchLlm | null;
   onStatus?: (text: string) => void;
+  /** Chat stop signal: the pipeline is killed and an AbortError is thrown (step 4-4). */
+  signal?: AbortSignal;
   /** Test seam. */
   runPipeline?: typeof runMarketPipeline;
 }): Promise<ChatResponse | null> {
@@ -170,7 +173,9 @@ export async function handleMarketResearchMode(opts: {
   }
 
   if (phase === 'research') status('미국 웹 근거 수집 중… (보통 30~80초)');
-  const result = await runPipeline({ cqrRoot, phase, brief, fields: decision?.fields, sessionId });
+  throwIfAborted(opts.signal);
+  const result = await runPipeline({ cqrRoot, phase, brief, fields: decision?.fields, sessionId, signal: opts.signal });
+  throwIfAborted(opts.signal);
 
   if (!result.ok) {
     // Pipeline genuinely unavailable — skill inject chat continues.

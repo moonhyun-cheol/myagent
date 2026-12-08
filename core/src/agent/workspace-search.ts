@@ -7,6 +7,7 @@ import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
+import { currentToolSignal, spawnToolProcess, yieldToEventLoop } from './tool-process.js';
 
 const MAX_HITS = 50;
 const MAX_READ_BYTES = 200_000;
@@ -72,6 +73,23 @@ export class SearchPatternError extends Error {
   }
 }
 
+/** The async search was stopped by its AbortSignal (step 4). */
+export class SearchAbortedError extends Error {
+  readonly code = 'SEARCH_ABORTED';
+  constructor() {
+    super('search stopped');
+    this.name = 'SearchAbortedError';
+  }
+}
+
+export interface AsyncSearchOptions extends SearchOptions {
+  /** Stop signal; defaults to the current tool's signal. */
+  signal?: AbortSignal;
+}
+
+/** Async walks give the event loop a turn at least this often. */
+const WALK_YIELD_EVERY_MS = 15;
+
 function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }
@@ -96,21 +114,16 @@ function ripgrepAvailable(): boolean {
   return rgAvailable;
 }
 
-function searchWithRipgrep(
-  workspaceRoot: string,
-  query: string,
-  relDir: string,
-  maxHits: number,
-  regex: boolean,
-): SearchHit[] | null {
-  if (!ripgrepAvailable()) return null;
-  let absRoot: string;
-  try {
-    absRoot = resolveDevWorkspaceReadPath(workspaceRoot, relDir);
-  } catch {
-    return null;
+async function ripgrepAvailableAsync(signal?: AbortSignal): Promise<boolean> {
+  if (rgAvailable === null) {
+    const r = await spawnToolProcess('rg', ['--version'], { timeoutMs: TOOL_LIMITS.ripgrepProbeTimeoutMs, signal });
+    if (r.aborted) throw new SearchAbortedError();
+    rgAvailable = r.status === 0;
   }
+  return rgAvailable;
+}
 
+function ripgrepArgs(query: string, absRoot: string, maxHits: number, regex: boolean): string[] {
   const args = [
     '--json',
     '--max-count',
@@ -131,18 +144,65 @@ function searchWithRipgrep(
   ];
   if (!regex) args.push('-F');
   args.push('--', query, absRoot);
+  return args;
+}
 
-  const r = spawnSync('rg', args, {
+const RG_MAX_BUFFER = 4 * 1024 * 1024;
+
+function searchWithRipgrep(
+  workspaceRoot: string,
+  query: string,
+  relDir: string,
+  maxHits: number,
+  regex: boolean,
+): SearchHit[] | null {
+  if (!ripgrepAvailable()) return null;
+  let absRoot: string;
+  try {
+    absRoot = resolveDevWorkspaceReadPath(workspaceRoot, relDir);
+  } catch {
+    return null;
+  }
+  const r = spawnSync('rg', ripgrepArgs(query, absRoot, maxHits, regex), {
     encoding: 'utf8',
     windowsHide: true,
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: RG_MAX_BUFFER,
     timeout: TOOL_LIMITS.ripgrepSearchTimeoutMs,
   });
   // rg exits 1 when no matches
   if (r.error || (r.status !== 0 && r.status !== 1)) return null;
+  return parseRipgrepJson(workspaceRoot, r.stdout || '', maxHits);
+}
 
+async function searchWithRipgrepAsync(
+  workspaceRoot: string,
+  query: string,
+  relDir: string,
+  maxHits: number,
+  regex: boolean,
+  signal?: AbortSignal,
+): Promise<SearchHit[] | null> {
+  if (!(await ripgrepAvailableAsync(signal))) return null;
+  let absRoot: string;
+  try {
+    absRoot = resolveDevWorkspaceReadPath(workspaceRoot, relDir);
+  } catch {
+    return null;
+  }
+  const r = await spawnToolProcess('rg', ripgrepArgs(query, absRoot, maxHits, regex), {
+    maxBuffer: RG_MAX_BUFFER,
+    timeoutMs: TOOL_LIMITS.ripgrepSearchTimeoutMs,
+    signal,
+  });
+  if (r.aborted) throw new SearchAbortedError();
+  // rg exits 1 when no matches
+  if (r.error || (r.status !== 0 && r.status !== 1)) return null;
+  return parseRipgrepJson(workspaceRoot, r.stdout || '', maxHits);
+}
+
+function parseRipgrepJson(workspaceRoot: string, stdout: string, maxHits: number): SearchHit[] {
   const hits: SearchHit[] = [];
-  for (const line of (r.stdout || '').split(/\r?\n/)) {
+  for (const line of stdout.split(/\r?\n/)) {
     if (!line.trim() || hits.length >= maxHits) break;
     try {
       const row = JSON.parse(line) as {
@@ -186,16 +246,120 @@ function tokenize(text: string): string[] {
   return (text.toLowerCase().match(/[a-z0-9_\uac00-\ud7a3]{2,}/g) ?? []).slice(0, 40);
 }
 
-function buildIndex(workspaceRoot: string, relDir: string): WorkspaceIndex {
-  const key = `${path.resolve(workspaceRoot)}::${relDir}`;
-  const cached = indexCache.get(key);
-  if (cached && Date.now() - cached.builtAt < INDEX_TTL_MS) return cached;
+type WalkFile = { relFile: string; lines: string[] };
+type WalkVisit = (relFile: string, lines: string[]) => boolean;
 
+/**
+ * Depth-first traversal over readable text files under `relDir` using the shared skip rule.
+ * Same visit order and per-node deadline check as the former recursive walk; written as a
+ * generator so the async variant can give the event loop a turn between nodes (step 4).
+ * Yields `undefined` once per visited node and a WalkFile for each readable text file.
+ */
+function* walkNodes(
+  workspaceRoot: string,
+  relDir: string,
+  deadline: number,
+  out: { timedOut: boolean },
+): Generator<WalkFile | undefined> {
+  const stack = [relDir];
+  while (stack.length) {
+    const rel = stack.pop()!;
+    if (Date.now() > deadline) {
+      out.timedOut = true;
+      return;
+    }
+    yield undefined;
+    let abs: string;
+    try {
+      abs = resolveDevWorkspaceReadPath(workspaceRoot, rel);
+    } catch {
+      continue;
+    }
+    let st;
+    try {
+      st = statSync(abs);
+    } catch {
+      continue;
+    }
+    if (st.isFile()) {
+      if (st.size > MAX_READ_BYTES) continue;
+      let text: string;
+      try {
+        text = readFileSync(abs, 'utf8');
+      } catch {
+        continue;
+      }
+      // Skip obvious binaries
+      if (text.includes('\0')) continue;
+      yield { relFile: toPosix(path.relative(workspaceRoot, abs)), lines: text.split(/\r?\n/) };
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    let names: string[];
+    try {
+      names = readdirSync(abs);
+    } catch {
+      continue;
+    }
+    // Push in reverse so the first name is visited first (recursive order).
+    for (let i = names.length - 1; i >= 0; i--) {
+      const name = names[i];
+      if (skipWalkEntry(name)) continue;
+      stack.push(rel === '.' ? name : path.join(rel, name));
+    }
+  }
+}
+
+/** Synchronous walk. `visit` returns true to stop. Returns timedOut when `deadline` passed first. */
+function walkWorkspaceFiles(
+  workspaceRoot: string,
+  relDir: string,
+  deadline: number,
+  visit: WalkVisit,
+): { timedOut: boolean } {
+  const out = { timedOut: false };
+  for (const node of walkNodes(workspaceRoot, relDir, deadline, out)) {
+    if (node && visit(node.relFile, node.lines)) break;
+  }
+  return out;
+}
+
+/** Same walk, but yields to the event loop every few ms and stops on `signal` (step 4). */
+async function walkWorkspaceFilesAsync(
+  workspaceRoot: string,
+  relDir: string,
+  deadline: number,
+  visit: WalkVisit,
+  signal?: AbortSignal,
+): Promise<{ timedOut: boolean }> {
+  const out = { timedOut: false };
+  let lastYield = Date.now();
+  for (const node of walkNodes(workspaceRoot, relDir, deadline, out)) {
+    if (node && visit(node.relFile, node.lines)) break;
+    if (Date.now() - lastYield >= WALK_YIELD_EVERY_MS) {
+      await yieldToEventLoop();
+      lastYield = Date.now();
+    }
+    if (signal?.aborted) throw new SearchAbortedError();
+  }
+  return out;
+}
+
+function indexKey(workspaceRoot: string, relDir: string): string {
+  return `${path.resolve(workspaceRoot)}::${relDir}`;
+}
+
+function cachedIndex(key: string): WorkspaceIndex | undefined {
+  const cached = indexCache.get(key);
+  return cached && Date.now() - cached.builtAt < INDEX_TTL_MS ? cached : undefined;
+}
+
+/** Index builder state shared by the sync and async builds. */
+function createIndexBuilder(): { visit: WalkVisit; done: () => WorkspaceIndex } {
   const entries: IndexEntry[] = [];
   const byToken = new Map<string, number[]>();
-
   let partial = false;
-  walkWorkspaceFiles(workspaceRoot, relDir, Number.POSITIVE_INFINITY, (relFile, lines) => {
+  const visit: WalkVisit = (relFile, lines) => {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (!line.trim()) continue;
@@ -219,86 +383,36 @@ function buildIndex(workspaceRoot: string, relDir: string): WorkspaceIndex {
       }
     }
     return false;
-  });
-  const built: WorkspaceIndex = { builtAt: Date.now(), entries, byToken, partial };
+  };
+  return { visit, done: () => ({ builtAt: Date.now(), entries, byToken, partial }) };
+}
+
+function buildIndex(workspaceRoot: string, relDir: string): WorkspaceIndex {
+  const key = indexKey(workspaceRoot, relDir);
+  const cached = cachedIndex(key);
+  if (cached) return cached;
+  const builder = createIndexBuilder();
+  walkWorkspaceFiles(workspaceRoot, relDir, Number.POSITIVE_INFINITY, builder.visit);
+  const built = builder.done();
   indexCache.set(key, built);
   return built;
 }
 
-/**
- * Depth-first walk over readable text files under `relDir` using the shared skip rule.
- * `visit` returns true to stop. Returns timedOut when `deadline` (epoch ms) passed first.
- */
-function walkWorkspaceFiles(
-  workspaceRoot: string,
-  relDir: string,
-  deadline: number,
-  visit: (relFile: string, lines: string[]) => boolean,
-): { timedOut: boolean } {
-  let stopped = false;
-  let timedOut = false;
-
-  function walk(rel: string): void {
-    if (stopped) return;
-    if (Date.now() > deadline) {
-      timedOut = true;
-      stopped = true;
-      return;
-    }
-    let abs: string;
-    try {
-      abs = resolveDevWorkspaceReadPath(workspaceRoot, rel);
-    } catch {
-      return;
-    }
-    let st;
-    try {
-      st = statSync(abs);
-    } catch {
-      return;
-    }
-    if (st.isFile()) {
-      if (st.size > MAX_READ_BYTES) return;
-      let text: string;
-      try {
-        text = readFileSync(abs, 'utf8');
-      } catch {
-        return;
-      }
-      // Skip obvious binaries
-      if (text.includes('\0')) return;
-      if (visit(toPosix(path.relative(workspaceRoot, abs)), text.split(/\r?\n/))) stopped = true;
-      return;
-    }
-    if (!st.isDirectory()) return;
-    let names: string[];
-    try {
-      names = readdirSync(abs);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      if (skipWalkEntry(name)) continue;
-      walk(rel === '.' ? name : path.join(rel, name));
-      if (stopped) break;
-    }
-  }
-
-  walk(relDir);
-  return { timedOut };
+async function buildIndexAsync(workspaceRoot: string, relDir: string, signal?: AbortSignal): Promise<WorkspaceIndex> {
+  const key = indexKey(workspaceRoot, relDir);
+  const cached = cachedIndex(key);
+  if (cached) return cached;
+  const builder = createIndexBuilder();
+  // An aborted build throws before caching, so no partial index is ever stored.
+  await walkWorkspaceFilesAsync(workspaceRoot, relDir, Number.POSITIVE_INFINITY, builder.visit, signal);
+  const built = builder.done();
+  indexCache.set(key, built);
+  return built;
 }
 
-function searchWithFts(
-  workspaceRoot: string,
-  query: string,
-  relDir: string,
-  maxHits: number,
-): { hits: SearchHit[]; indexPartial: boolean } {
+function rankFts(index: WorkspaceIndex, query: string, maxHits: number): { hits: SearchHit[]; indexPartial: boolean } {
   const qTokens = tokenize(query);
   const needle = query.toLowerCase().trim();
-  if (!needle) return { hits: [], indexPartial: false };
-
-  const index = buildIndex(workspaceRoot, relDir);
   const scores = new Map<number, number>();
 
   if (qTokens.length) {
@@ -330,17 +444,35 @@ function searchWithFts(
   return { hits, indexPartial: index.partial };
 }
 
-function searchSubstringWalk(
+function searchWithFts(
   workspaceRoot: string,
-  matches: (line: string) => boolean,
+  query: string,
   relDir: string,
   maxHits: number,
-  timeLimitMs: number,
+): { hits: SearchHit[]; indexPartial: boolean } {
+  if (!query.toLowerCase().trim()) return { hits: [], indexPartial: false };
+  return rankFts(buildIndex(workspaceRoot, relDir), query, maxHits);
+}
+
+async function searchWithFtsAsync(
+  workspaceRoot: string,
+  query: string,
+  relDir: string,
+  maxHits: number,
+  signal?: AbortSignal,
+): Promise<{ hits: SearchHit[]; indexPartial: boolean }> {
+  if (!query.toLowerCase().trim()) return { hits: [], indexPartial: false };
+  return rankFts(await buildIndexAsync(workspaceRoot, relDir, signal), query, maxHits);
+}
+
+/** Collects substring/regex hits; shared by the sync and async walks. */
+function createSubstringCollector(
+  matches: (line: string) => boolean,
+  maxHits: number,
   skip?: Set<string>,
-): { hits: SearchHit[]; timedOut: boolean } {
+): { hits: SearchHit[]; visit: WalkVisit } {
   const hits: SearchHit[] = [];
-  if (maxHits <= 0) return { hits, timedOut: false };
-  const { timedOut } = walkWorkspaceFiles(workspaceRoot, relDir, Date.now() + timeLimitMs, (relFile, lines) => {
+  const visit: WalkVisit = (relFile, lines) => {
     for (let i = 0; i < lines.length; i++) {
       if (!matches(lines[i])) continue;
       if (skip?.has(`${relFile}:${i + 1}`)) continue;
@@ -353,8 +485,45 @@ function searchSubstringWalk(
       if (hits.length >= maxHits) return true;
     }
     return false;
-  });
-  return { hits, timedOut };
+  };
+  return { hits, visit };
+}
+
+function searchSubstringWalk(
+  workspaceRoot: string,
+  matches: (line: string) => boolean,
+  relDir: string,
+  maxHits: number,
+  timeLimitMs: number,
+  skip?: Set<string>,
+): { hits: SearchHit[]; timedOut: boolean } {
+  if (maxHits <= 0) return { hits: [], timedOut: false };
+  const c = createSubstringCollector(matches, maxHits, skip);
+  const { timedOut } = walkWorkspaceFiles(workspaceRoot, relDir, Date.now() + timeLimitMs, c.visit);
+  return { hits: c.hits, timedOut };
+}
+
+async function searchSubstringWalkAsync(
+  workspaceRoot: string,
+  matches: (line: string) => boolean,
+  relDir: string,
+  maxHits: number,
+  timeLimitMs: number,
+  skip: Set<string> | undefined,
+  signal?: AbortSignal,
+): Promise<{ hits: SearchHit[]; timedOut: boolean }> {
+  if (maxHits <= 0) return { hits: [], timedOut: false };
+  const c = createSubstringCollector(matches, maxHits, skip);
+  const { timedOut } = await walkWorkspaceFilesAsync(workspaceRoot, relDir, Date.now() + timeLimitMs, c.visit, signal);
+  return { hits: c.hits, timedOut };
+}
+
+function compileSearchRegex(query: string): RegExp {
+  try {
+    return new RegExp(query, 'i');
+  } catch (error) {
+    throw new SearchPatternError(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** Search plus completeness flags. Throws SearchPatternError for an invalid regex (no ripgrep). */
@@ -390,13 +559,51 @@ export function searchWorkspaceFilesWithStatus(
   }
 
   // Regex without rg: compile once, test line by line (B16). Case-insensitive like `rg -i`.
-  let pattern: RegExp;
-  try {
-    pattern = new RegExp(query, 'i');
-  } catch (error) {
-    throw new SearchPatternError(error instanceof Error ? error.message : String(error));
-  }
+  const pattern = compileSearchRegex(query);
   const walked = searchSubstringWalk(workspaceRoot, (line) => pattern.test(line), relDir, maxHits, walkMs);
+  return { hits: walked.hits, status: walked.timedOut ? { walkTimedOut: true } : {} };
+}
+
+/**
+ * Async twin of searchWorkspaceFilesWithStatus for the search_files tool (step 4): same
+ * results and flags, but ripgrep runs as an async process and the fallback walk yields to
+ * the event loop. Throws SearchAbortedError when the signal fires.
+ */
+export async function searchWorkspaceFilesWithStatusAsync(
+  workspaceRoot: string,
+  query: string,
+  opts: AsyncSearchOptions = {},
+): Promise<{ hits: SearchHit[]; status: SearchStatus }> {
+  const signal = opts.signal ?? currentToolSignal();
+  if (signal?.aborted) throw new SearchAbortedError();
+  const relDir = opts.path?.trim() || '.';
+  const maxHits = opts.maxHits ?? MAX_HITS;
+  const regex = opts.regex === true;
+  const walkMs = opts.walkTimeLimitMs ?? SEARCH_WALK_TIME_LIMIT_MS;
+  if (!query.trim()) return { hits: [], status: {} };
+
+  const rg = await searchWithRipgrepAsync(workspaceRoot, query, relDir, maxHits, regex, signal);
+  if (rg) return { hits: rg, status: {} };
+
+  if (!regex) {
+    const fts = await searchWithFtsAsync(workspaceRoot, query, relDir, maxHits, signal);
+    if (!fts.indexPartial || fts.hits.length >= maxHits) return { hits: fts.hits, status: {} };
+    if (opts.fillFromWalk !== true) return { hits: fts.hits, status: { indexPartial: true } };
+    const needle = query.toLowerCase().trim();
+    const seen = new Set(fts.hits.map((h) => `${h.path}:${h.line}`));
+    const walked = await searchSubstringWalkAsync(
+      workspaceRoot, (line) => line.toLowerCase().includes(needle), relDir, maxHits - fts.hits.length, walkMs, seen, signal,
+    );
+    return {
+      hits: [...fts.hits, ...walked.hits],
+      status: { indexPartial: true, ...(walked.timedOut ? { walkTimedOut: true } : {}) },
+    };
+  }
+
+  const pattern = compileSearchRegex(query);
+  const walked = await searchSubstringWalkAsync(
+    workspaceRoot, (line) => pattern.test(line), relDir, maxHits, walkMs, undefined, signal,
+  );
   return { hits: walked.hits, status: walked.timedOut ? { walkTimedOut: true } : {} };
 }
 

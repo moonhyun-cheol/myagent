@@ -181,9 +181,15 @@ export function normalizeUserMcpResult(result: Record<string, unknown>): UserMcp
 
 /** Compatibility for text-only callers. */
 export async function callUserMcpTool(
-  cqrRoot: string, toolNameFull: string, args: Record<string, unknown>, opts?: { timeoutMs?: number },
+  cqrRoot: string, toolNameFull: string, args: Record<string, unknown>, opts?: UserMcpCallOptions,
 ): Promise<string> {
   return (await callUserMcpToolWithImages(cqrRoot, toolNameFull, args, opts)).output;
+}
+
+export interface UserMcpCallOptions {
+  timeoutMs?: number;
+  /** Chat stop signal: the MCP SDK sends notifications/cancelled to the server (step 4-4). */
+  signal?: AbortSignal;
 }
 
 /**
@@ -212,7 +218,7 @@ export async function callUserMcpToolWithImages(
   cqrRoot: string,
   toolNameFull: string,
   args: Record<string, unknown>,
-  opts?: { timeoutMs?: number },
+  opts?: UserMcpCallOptions,
 ): Promise<UserMcpToolResult> {
   if (!/^mcp_.+_.+$/.test(toolNameFull)) {
     return { output: JSON.stringify({ ok: false, error: 'invalid mcp tool name' }) };
@@ -237,7 +243,10 @@ export async function callUserMcpToolWithImages(
     const result = await client.callTool(
       { name: match.name, arguments: args },
       undefined,
-      { timeout: opts?.timeoutMs ?? TOOL_LIMITS.userMcpToolTimeoutMs },
+      {
+        timeout: opts?.timeoutMs ?? TOOL_LIMITS.userMcpToolTimeoutMs,
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
     );
     return normalizeUserMcpResult(result);
   } catch (error: unknown) {

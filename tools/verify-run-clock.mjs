@@ -84,4 +84,20 @@ try {
   else process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS = prevFlag;
 }
 
+// Step 4-5: the run deadline reaches tool helpers through the tool context (read-only channel).
+const toolProcess = await dist('agent/tool-process.js');
+ok(() => {
+  const ac = new AbortController();
+  const seen = toolProcess.runWithToolSignal(ac.signal, () => ({
+    signal: toolProcess.currentToolSignal(), deadline: toolProcess.currentToolDeadline(),
+  }), 1234);
+  assert.equal(seen.signal, ac.signal);
+  assert.equal(seen.deadline, 1234);
+  assert.equal(toolProcess.currentToolDeadline(), undefined);
+});
+ok(() => {
+  const seen = toolProcess.runWithToolSignal(undefined, () => toolProcess.currentToolDeadline());
+  assert.equal(seen, undefined);
+});
+
 console.log(`verify-run-clock: ${checks} checks passed`);
