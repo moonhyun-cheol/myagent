@@ -9,6 +9,7 @@
  *  C) UI source: no decisions from display text — no '중지됨' model sentinel, no 「한도」 regex on
  *     notice text, no args_preview JSON parse for the budget trigger, no 'MAR ·' status parsing;
  *     the client reads `run_state`, and a stop check that cannot reach the service releases the composer.
+ *  D) 7-4: `formatRunRemaining` labels the remaining whole-task time; ChatPane shows it only while running.
  * Collects every failure before exiting.
  */
 import { readFileSync } from 'node:fs';
@@ -129,6 +130,27 @@ check('C4 no MAR status text parsing', !/MAR ·/.test(store));
 check('C5 client reads run_state', /type === 'run_state'/.test(client) && /onRunState\?:/.test(client));
 check('C6 stop check reports an unreachable service', /onOffline/.test(client) && /onOffline/.test(store));
 check('C7 notice reason parsed by the client', /APPLICATION_NOTICE_REASONS/.test(client));
+
+// ---------- D) remaining time (7-4) ----------
+{
+  const { createRequire } = await import('node:module');
+  const ts = createRequire(join(root, 'ui', 'workspace', 'package.json'))('typescript');
+  const js = ts.transpileModule(src('ui/workspace/src/lib/runDeadline.ts'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
+  }).outputText;
+  const { formatRunRemaining } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+  const now = 1_000_000_000;
+  const at = (ms) => formatRunRemaining(now + ms, now);
+  check('D1 no deadline → no label', formatRunRemaining(undefined, now) === null);
+  check('D2 hours + minutes', at(119 * 60_000 + 30_000)?.text === '남은 작업 시간 1시간 59분' && at(119 * 60_000)?.tone === 'normal', JSON.stringify(at(119 * 60_000 + 30_000)));
+  check('D3 whole hours', at(120 * 60_000)?.text === '남은 작업 시간 2시간');
+  check('D4 last 10 minutes warn', at(10 * 60_000)?.tone === 'warning' && at(10 * 60_000 + 1)?.tone === 'normal' && at(9 * 60_000 + 59_000)?.text === '남은 작업 시간 9분');
+  check('D5 under a minute', at(30_000)?.text === '남은 작업 시간 1분 미만' && at(30_000)?.tone === 'warning');
+  check('D6 past deadline', at(0)?.tone === 'over' && at(-5_000)?.text === '작업 시간 제한 도달 · 정리 중');
+  const pane = src('ui/workspace/src/components/ChatPane.tsx');
+  check('D7 store copies run_state deadline onto the live turn', /patchAssistant\(\{ runDeadlineAt: state\.deadlineAt \}\)/.test(store));
+  check('D8 ChatPane shows it only while the turn is running', /busy && !turn\.completedAt && typeof turn\.runDeadlineAt === 'number'[\s\S]{0,80}<RunRemainingLine/.test(pane));
+}
 
 console.log(failures.length ? `\nverify-run-state: ${failures.length} failure(s)` : '\nverify-run-state: ok');
 process.exit(failures.length ? 1 : 0);

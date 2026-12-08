@@ -1456,7 +1456,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             },
             onRunState: (state) => {
               if (state.startedAt !== undefined) job.runStartedAt = state.startedAt;
-              if (state.deadlineAt !== undefined) job.runDeadlineAt = state.deadlineAt;
+              if (state.deadlineAt !== undefined) {
+                job.runDeadlineAt = state.deadlineAt;
+                patchAssistant({ runDeadlineAt: state.deadlineAt });
+              }
             },
             onContextBudget: (snap) => {
               if (get().activeSessionId !== sid) return;

@@ -135,6 +135,8 @@ export interface ChatTurn {
   startedAt?: string;
   /** ISO timestamp when this assistant execution finished. */
   completedAt?: string;
+  /** Live only: server whole-task deadline (epoch ms) from `run_state`; shown as remaining time. */
+  runDeadlineAt?: number;
   /** Transient per-call progress shown only while this response is running. */
   progressSteps?: string[];
   /** Public agent/model work log. Streamed live and restored from the session record. */

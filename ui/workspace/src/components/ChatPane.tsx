@@ -78,6 +78,7 @@ import { SessionAttachmentGallery } from './SessionAttachmentGallery';
 import { MessageMarkdown } from './MessageMarkdown';
 import { focusHistoryBackground, navigateHistory, tabToComposer, type HistoryCursor } from '../lib/chatHistoryNavigation';
 import { useAnchoredOverlay } from '../lib/useAnchoredOverlay';
+import { formatRunRemaining } from '../lib/runDeadline';
 
 const CHAT_SCROLL_KEY_PREFIX = 'my-agent-chat-scroll:';
 
@@ -285,6 +286,19 @@ function LiveDuration({ startedAt, completedAt, live = false }: { startedAt?: st
     return () => window.clearInterval(timer);
   }, [live, completedAt]);
   return <>{formatWorkDuration(startedAt, completedAt, now) ?? '00:00'}</>;
+}
+
+/** Remaining whole-task time (redesign 7-4). Minute granularity, so a 10s tick is enough. */
+function RunRemainingLine({ deadlineAt }: { deadlineAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = formatRunRemaining(deadlineAt, now);
+  if (!remaining) return null;
+  const tone = remaining.tone === 'normal' ? 'text-muted' : remaining.tone === 'warning' ? 'text-warning' : 'text-danger';
+  return <div data-testid="run-remaining" className={`max-w-[92%] px-1 text-[11px] ${tone}`}>{remaining.text}</div>;
 }
 
 const copyMarkdownText = async (text: string) => { await navigator.clipboard.writeText(text); return true; };
@@ -2159,6 +2173,9 @@ export function ChatPane() {
                   </div>
                 ) : null}
               </div>
+              {turn.role === 'assistant' && busy && !turn.completedAt && typeof turn.runDeadlineAt === 'number'
+                ? <RunRemainingLine deadlineAt={turn.runDeadlineAt} />
+                : null}
               {turn.role === 'assistant' && (conversationDisplay.showTokens || conversationDisplay.showTime)
                 ? (() => {
                     const parts: string[] = [];
