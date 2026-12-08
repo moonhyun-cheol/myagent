@@ -455,6 +455,11 @@ interface LiveJob {
   stopWatching?: boolean;
   /** Keep run ownership for the send queue without showing a live stream. */
   transportLost?: boolean;
+  /** Consecutive refused stop checks (the local service is not listening). */
+  stopRefusals?: number;
+  /** Whole-task clock announced by the server (`run_state`). */
+  runStartedAt?: number;
+  runDeadlineAt?: number;
   abort: AbortController;
   userTurn: ChatTurn;
   assistantId: string;
@@ -727,6 +732,8 @@ interface WorkspaceState {
 }
 
 const STOP_WATCH_INTERVAL_MS = 2_500;
+/** Refused stop checks in a row that mean the local service is not running. */
+const STOP_REFUSALS_OFFLINE = 3;
 
 function formatStopRunningTools(progress?: ChatRunStopProgress): string {
   const tools = progress?.activeTools ?? [];
@@ -880,38 +887,9 @@ function humanizeStreamError(message: string): string {
 
 const MAX_VISIBLE_PROGRESS_STEPS = 6;
 
-const MAR_ROLE_LABELS: Record<string, string> = {
-  planner: '작업 계획 수립',
-  coder: '코드 작업 시작',
-  reviewer: '변경 내용 검토',
-  critic: '완료 조건 검토',
-  browser: '브라우저 확인',
-  researcher: '자료 조사',
-};
-
 function formatProgressStep(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed.startsWith('MAR ·')) return trimmed;
-  if (/\sskip\s/i.test(trimmed)) return null;
-
-  if (/^MAR · plan\b/i.test(trimmed)) {
-    return /model_directed_single_agent/i.test(trimmed)
-      ? '작업 방식 결정 · 단일 작업으로 진행'
-      : '작업 순서 구성';
-  }
-
-  const roleStart = trimmed.match(/^MAR · (planner|coder|reviewer|critic|browser|researcher)(?:\s|$)/i);
-  if (roleStart) return MAR_ROLE_LABELS[roleStart[1].toLowerCase()] ?? '작업 시작';
-
-  const handoff = trimmed.match(/^MAR · handoff\s+\w+\s*→\s*(\w+)/i);
-  if (handoff) return MAR_ROLE_LABELS[handoff[1].toLowerCase()] ?? '다음 작업 단계로 전환';
-
-  if (/specialist/i.test(trimmed)) {
-    if (/browser/i.test(trimmed)) return MAR_ROLE_LABELS.browser;
-    if (/researcher/i.test(trimmed)) return MAR_ROLE_LABELS.researcher;
-  }
-
-  return '작업 단계 전환';
+  return trimmed || null;
 }
 
 function progressStepKey(text: string): string {
@@ -1244,6 +1222,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
   const onStopProgress = (sid: string, job: LiveJob, progress: ChatRunStopProgress) => {
     if (liveJobs.get(sid) !== job) return;
     job.stopProgress = progress;
+    job.stopRefusals = 0;
     if (job.transportLost) return;
     if (get().sessionPhases[sid] === 'stop_failed') {
       patchLiveChat(sid, job.chat, formatStopPending(job));
@@ -1253,10 +1232,29 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     }
   };
 
+  /**
+   * A stop check whose connection is refused 3 times in a row means the local service is not
+   * running: release the composer (no 「중지」 button that can never succeed) but keep the run
+   * owned, so the background check still clears it once the service is back.
+   */
+  const onStopRefused = (sid: string, job: LiveJob) => {
+    if (liveJobs.get(sid) !== job) return;
+    job.stopRefusals = (job.stopRefusals ?? 0) + 1;
+    if (job.transportLost || job.stopRefusals < STOP_REFUSALS_OFFLINE) return;
+    job.transportLost = true;
+    const message = '로컬 AI 서비스에 연결할 수 없습니다. 서비스가 다시 켜지면 중지 여부를 다시 확인합니다.';
+    job.statusText = message;
+    if (get().activeSessionId === sid) {
+      set({ apiOnline: false, apiError: message });
+      syncViewBusy();
+    }
+  };
+
   const requestStopConfirmation = (sid: string, job: LiveJob): Promise<boolean> => {
     job.stopRequestedAt ??= Date.now();
     return job.stopConfirmation ??= confirmChatRunStopped(sid, job.runId, {
       onPending: (progress) => onStopProgress(sid, job, progress),
+      onOffline: () => onStopRefused(sid, job),
     });
   };
 
@@ -1272,6 +1270,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           const stopped = await confirmChatRunStopped(sid, job.runId, {
             timeoutMs: 0,
             onPending: (progress) => onStopProgress(sid, job, progress),
+            onOffline: () => onStopRefused(sid, job),
           });
           if (liveJobs.get(sid) !== job) return;
           if (stopped) { void finishJob(sid, job); return; }
@@ -1455,6 +1454,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
               );
               patchLiveChat(sid, nextChat, displayStatus);
             },
+            onRunState: (state) => {
+              if (state.startedAt !== undefined) job.runStartedAt = state.startedAt;
+              if (state.deadlineAt !== undefined) job.runDeadlineAt = state.deadlineAt;
+            },
             onContextBudget: (snap) => {
               if (get().activeSessionId !== sid) return;
               const used = Math.max(0, Math.floor(Number(snap.usedChars) || 0));
@@ -1625,7 +1628,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
                   });
                 }
               }
-        if (info.model && info.model !== '중지됨') {
+        if (info.model && !info.stopped) {
           patchAssistant({ model: info.model, selectedModel: job.model });
         }
               if (info.applicationNotice) {
@@ -1650,7 +1653,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
                 const rel = String(path ?? '').replace(/\\/g, '/').trim();
                 if (rel) mutatedWorkspacePaths.add(rel);
               }
-              if (info.model === '중지됨' && (!content.trim() || content === '작업 중…')) {
+              if (info.stopped && info.stopNotice) {
+                // Deadline / app-exit stop: the saved reply carries the reason; show the same.
+                const body = content.trim() && content !== '작업 중…' ? content : '';
+                content = body ? `${body}\n\n${info.stopNotice}` : info.stopNotice;
+                finishAssistantText(content);
+              } else if (info.stopped && (!content.trim() || content === '작업 중…')) {
                 content = '(중지됨)';
                 finishAssistantText(content);
               } else if (finalOnly) {
@@ -1661,11 +1669,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
                   streamPreview: undefined,
                 });
               }
-              if (info.model !== '중지됨') {
+              if (info.stopped && info.stopReason === 'deadline') {
+                showUserNotification({
+                  kind: 'complete',
+                  title: '작업 시간 제한으로 중지했습니다',
+                  message: '같은 대화에서 「이어서 진행」이라고 보내면 이어갈 수 있습니다.',
+                  persistent: false,
+                  system: 'when-hidden',
+                  targetSessionId: sid,
+                });
+              }
+              if (!info.stopped) {
                 const isContinuation = info.applicationNotice?.kind === 'continuation';
-                const atChainCap = /한도|자동 진행했습니다/.test(
-                  `${info.applicationNotice?.title ?? ''} ${info.applicationNotice?.message ?? ''}`,
-                );
+                const atChainCap = info.applicationNotice?.reason === 'resume_cap';
                 showUserNotification({
                   kind: 'complete',
                   title: isContinuation

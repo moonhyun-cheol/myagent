@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http';
-import { chatRunCanPublish, currentChatRun } from './chat-runs.js';
+import { chatRunCanPublish, currentChatRun, stoppedRunNotice, type ChatRun } from './chat-runs.js';
 
 const ssePings = new WeakMap<ServerResponse, ReturnType<typeof setInterval>>();
 
@@ -37,6 +37,16 @@ export function initSse(res: ServerResponse): void {
   // Immediate ping so clients see traffic before the first LLM gap (P86 early idle).
   try {
     res.write(`data: ${JSON.stringify({ type: 'ping', t: Date.now() })}\n\n`);
+    // Structured run state for the UI (redesign step 7): which run owns this stream and its clock.
+    const run = currentChatRun();
+    if (run) {
+      res.write(`data: ${JSON.stringify({
+        type: 'run_state',
+        runId: run.runId,
+        state: 'running',
+        ...(run.clock ? { started_at: run.clock.startedAt, deadline_at: run.clock.deadlineAt } : {}),
+      })}\n\n`);
+    }
     flushSse(res);
   } catch {
     /* ignore */
@@ -84,4 +94,30 @@ export function sseEvent(res: ServerResponse, payload: unknown): void {
 export function sseDone(res: ServerResponse): void {
   clearSsePing(res);
   if (!res.writableEnded) res.end();
+}
+
+/**
+ * Terminal `stopped` event. A stopped run can no longer publish ordinary events, but its own
+ * stream must still end with this one: otherwise a deadline / app-exit stop looks like a broken
+ * connection to the UI. Carries the machine `stop_reason`; system stops add the reason text.
+ */
+export function sseStopped(
+  res: ServerResponse,
+  opts: { run?: ChatRun; partial?: string; usage?: { input_tokens: number; output_tokens: number } } = {},
+): void {
+  if (res.destroyed || res.writableEnded) return;
+  const run = opts.run ?? currentChatRun();
+  const reason = run?.stopReason;
+  const notice = reason === 'deadline' || reason === 'shutdown'
+    ? stoppedRunNotice(reason, run?.clock ? run.clock.deadlineAt - run.clock.startedAt : undefined)
+    : '';
+  const partial = opts.partial?.trim() || notice || undefined;
+  res.write(`data: ${JSON.stringify({
+    type: 'stopped',
+    ...(run ? { runId: run.runId } : {}),
+    ...(reason ? { stop_reason: reason } : {}),
+    ...(partial ? { partial } : {}),
+    ...(opts.usage ? { usage: opts.usage } : {}),
+  })}\n\n`);
+  flushSse(res);
 }

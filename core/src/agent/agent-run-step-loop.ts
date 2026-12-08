@@ -325,6 +325,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       steps: state.steps,
       applicationNotice: {
         kind: 'continuation',
+        reason: 'stopped_by_rule',
         title,
         message,
         model: persisted.snapshot.model ?? state.lastModel,
@@ -667,6 +668,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             steps: state.steps,
             applicationNotice: {
               kind: 'continuation',
+              reason: 'model_no_answer',
               title: '최종 답변 생성 중단',
               message: persisted.saved
                 ? '모델의 최종 답변을 받지 못했습니다. TODO와 Evidence는 보존되어 같은 대화에서 이어서 진행할 수 있습니다.'
@@ -1620,6 +1622,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     steps: state.steps,
     applicationNotice: {
       kind: 'continuation',
+      reason: deadlineStop ? 'task_deadline' : 'step_limit',
       title: deadlineStop ? '작업 시간 제한으로 중간 종료' : '실행 제한으로 중간 종료',
       message: (persisted.saved
         ? `누적 ${persisted.snapshot.step} 오케스트레이션 스텝까지 진행했습니다. TODO와 Evidence 기반 재개 상태를 저장했습니다.`

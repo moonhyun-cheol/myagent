@@ -109,11 +109,28 @@ export interface SessionSummary {
 
 export interface ApplicationNotice {
   kind: 'continuation' | 'failure' | 'debug';
+  /** Machine reason from core; title/message are display text only. */
+  reason?: ApplicationNoticeReason;
   title: string;
   message: string;
   model?: string;
   elapsedMs?: number;
   step?: number;
+}
+
+export const APPLICATION_NOTICE_REASONS = [
+  'resume_cap', 'step_limit', 'task_deadline', 'host_limit', 'model_no_answer', 'stopped_by_rule',
+] as const;
+export type ApplicationNoticeReason = typeof APPLICATION_NOTICE_REASONS[number];
+
+/** Why the server stopped a run: the stop button, the whole-task deadline, or app exit. */
+export type RunStopReason = 'user' | 'deadline' | 'shutdown';
+
+/** Structured run state the server announces at the start of a stream. */
+export interface RunStateEvent {
+  state: 'running';
+  startedAt?: number;
+  deadlineAt?: number;
 }
 
 export interface SessionMessage {
@@ -450,6 +467,8 @@ export interface StreamHandlers {
   isCurrent?: () => boolean;
   onToolActivity?: (row: import('../types').ToolActivity) => void;
   onStatus?: (text: string) => void;
+  /** Structured run state (`run_state`): the server accepted the run and its whole-task clock. */
+  onRunState?: (state: RunStateEvent) => void;
   onToken?: (text: string) => void;
   onContentReplace?: (text: string) => void;
   onImage?: (url: string) => void;
@@ -486,6 +505,11 @@ export interface StreamHandlers {
     lastProcessedTokens?: number;
     usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
     applicationNotice?: ApplicationNotice;
+    /** Terminal `stopped` event: the run ended by a stop, not by an answer. */
+    stopped?: boolean;
+    stopReason?: RunStopReason;
+    /** Reason text for system stops (deadline / app exit). */
+    stopNotice?: string;
   }) => void;
   onError?: (message: string) => void;
   signal?: AbortSignal;
@@ -2353,6 +2377,13 @@ export async function streamChat(
       if (evt.runId !== undefined && evt.runId !== body.runId) continue;
       const type = evt.type as string;
       if (type === 'status' && typeof evt.text === 'string') handlers.onStatus?.(evt.text);
+      else if (type === 'run_state' && evt.state === 'running') {
+        handlers.onRunState?.({
+          state: 'running',
+          ...(typeof evt.started_at === 'number' ? { startedAt: evt.started_at } : {}),
+          ...(typeof evt.deadline_at === 'number' ? { deadlineAt: evt.deadline_at } : {}),
+        });
+      }
       else if (type === 'token' && typeof evt.text === 'string') handlers.onToken?.(evt.text);
       else if (type === 'content_replace' && typeof evt.text === 'string') {
         handlers.onContentReplace?.(evt.text);
@@ -2422,6 +2453,9 @@ export async function streamChat(
           && typeof noticeRecord.message === 'string'
           ? {
               kind: noticeRecord.kind,
+              ...((APPLICATION_NOTICE_REASONS as readonly unknown[]).includes(noticeRecord.reason)
+                ? { reason: noticeRecord.reason as ApplicationNoticeReason }
+                : {}),
               title: noticeRecord.title,
               message: noticeRecord.message,
               ...(typeof noticeRecord.model === 'string' ? { model: noticeRecord.model } : {}),
@@ -2457,9 +2491,7 @@ export async function streamChat(
         const sessionTitle = typeof evt.session_title === 'string' ? evt.session_title : undefined;
         let budgetKind: 'budget-time' | 'budget-steps' | undefined;
         if (evt.tool === 'step_budget') {
-          let trigger: unknown;
-          try { trigger = JSON.parse(String(evt.args_preview ?? ''))?.trigger; } catch { /* step budget fallback */ }
-          budgetKind = trigger === 'time' ? 'budget-time' : 'budget-steps';
+          budgetKind = evt.budget_trigger === 'time' ? 'budget-time' : 'budget-steps';
           handlers.onStatus?.(budgetKind === 'budget-time' ? '작업 시간 점검 · 응답 대기 중' : '단계 예산 연장 · 응답 대기 중');
         }
         const kind = budgetKind ?? (evt.kind === 'repro' ? 'repro' as const : undefined);
@@ -2500,7 +2532,17 @@ export async function streamChat(
             : expired ? '승인 대기 시간이 지나 거절됨' : approved ? '승인됨 · 계속…' : '거절됨');
       } else if (type === 'stopped') {
         terminalEvent = true;
-        handlers.onDone?.({ model: '중지됨', usage: parseUsageEvent(evt.usage) });
+        const stopReason = evt.stop_reason === 'user' || evt.stop_reason === 'deadline' || evt.stop_reason === 'shutdown'
+          ? evt.stop_reason as RunStopReason
+          : undefined;
+        handlers.onDone?.({
+          stopped: true,
+          ...(stopReason ? { stopReason } : {}),
+          ...(stopReason && stopReason !== 'user' && typeof evt.partial === 'string' && evt.partial.trim()
+            ? { stopNotice: evt.partial.trim() }
+            : {}),
+          usage: parseUsageEvent(evt.usage),
+        });
       }
     }
   }
@@ -2521,7 +2563,16 @@ export interface ChatRunStopProgress {
 export async function confirmChatRunStopped(
   sessionId: string,
   runId: string,
-  opts: { timeoutMs?: number; intervalMs?: number; onPending?: (progress: ChatRunStopProgress) => void } = {},
+  opts: {
+    timeoutMs?: number;
+    intervalMs?: number;
+    onPending?: (progress: ChatRunStopProgress) => void;
+    /**
+     * Called on every refused connection (the local service is not listening). A slow answer
+     * (timeout) does not count. The caller decides how many in a row mean "service down".
+     */
+    onOffline?: () => void;
+  } = {},
 ): Promise<boolean> {
   const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
   const intervalMs = opts.intervalMs ?? 250;
@@ -2552,7 +2603,11 @@ export async function confirmChatRunStopped(
             : [],
         });
       }
-    } catch { /* Retain ownership and retry; do not assume the server stopped. */ }
+    } catch (err) {
+      // Retain ownership and retry; do not assume the server stopped. A refused connection
+      // (TypeError) differs from a slow answer (TimeoutError): only the former means "service down".
+      if (err instanceof TypeError) opts.onOffline?.();
+    }
     if (Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   } while (Date.now() < deadline);

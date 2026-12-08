@@ -109,12 +109,11 @@ import {
   listActiveChatRuns,
   listActiveChatSessionIds,
   stopAllChatRuns,
-  stoppedRunNotice,
   validChatRunId,
 } from '../chat/chat-runs.js';
 import { stopRunningSchedulerRun } from '../scheduler/scheduler-chat-executor.js';
 import { RUN_LIMITS } from '../runtime/limits-ledger.js';
-import { sseEvent } from '../chat/sse.js';
+import { sseEvent, sseStopped } from '../chat/sse.js';
 import { ProjectStoreError } from '../projects/project-store.js';
 import { getUserMemoryStore, UserMemoryStoreError } from '../memory/user-memory-store.js';
 import { parseMultipart } from '../attachments/multipart.js';
@@ -3691,8 +3690,7 @@ export async function dispatchApiRequest(
           // A deadline or app-exit stop is not requested by this client: end its stream with a
           // terminal `stopped` event (the saved reply carries the reason) instead of a bare close.
           if ((run.stopReason === 'deadline' || run.stopReason === 'shutdown') && !res.writableEnded) {
-            sseEvent(res, { type: 'stopped', partial: stoppedRunNotice(run.stopReason,
-              run.clock ? run.clock.deadlineAt - run.clock.startedAt : undefined) });
+            sseStopped(res, { run });
           }
           if (!res.writableEnded) res.end();
         }

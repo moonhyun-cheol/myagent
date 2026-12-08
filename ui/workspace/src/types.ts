@@ -1,3 +1,5 @@
+import type { ApplicationNoticeReason } from './api/myAgentClient';
+
 export type WorkspaceMode = 'editor' | 'objects' | 'document' | 'media' | 'browser' | 'canvas';
 
 export type AiWorkMode = 'text' | 'code' | 'image';
@@ -74,6 +76,8 @@ export interface PendingAttachment {
 
 export interface ApplicationNotice {
   kind: 'continuation' | 'failure' | 'debug';
+  /** Machine reason from core; title/message are display text only. */
+  reason?: ApplicationNoticeReason;
   title: string;
   message: string;
   model?: string;

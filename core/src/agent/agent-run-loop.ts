@@ -609,6 +609,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       steps: 0,
       applicationNotice: {
         kind: 'continuation',
+        reason: 'resume_cap',
         title: '이어가기 한도 도달',
         message: `같은 작업을 ${continuationResume.max}회 이어서 진행했습니다. 범위를 좁혀 새 요청으로 다시 시작해 주세요. 읽거나 수정한 파일 기록과 TODO는 유지됩니다.`,
         model: continuationSnapshot?.model ?? lastModel,
@@ -1021,6 +1022,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
         steps: live.steps,
         applicationNotice: {
           kind: 'continuation',
+          reason: 'host_limit',
           title: '실행 제한으로 중간 종료',
           message: ownsContinuation
             ? `누적 ${snapshot.step} 오케스트레이션 스텝까지 진행했습니다. TODO와 Evidence 기반 재개 상태를 보존했습니다.`

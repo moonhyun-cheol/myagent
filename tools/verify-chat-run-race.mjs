@@ -393,7 +393,14 @@ try {
   assert.equal(bReply?.content, 'B-answer');
   assert.equal(bReply?.status, 'completed');
 
-  return { lateWriteBlocked, events: parseSse(bBody).filter((e) => e.type !== 'ping'),
+  // run_state carries wall-clock times; compare its shape, not the timestamps.
+  const stableEvents = parseSse(bBody).filter((e) => e.type !== 'ping').map((e) => {
+    if (e.type !== 'run_state') return e;
+    assert.ok(Number.isFinite(e.started_at) && e.deadline_at > e.started_at, 'run_state clock');
+    const { started_at: _s, deadline_at: _d, ...rest } = e;
+    return rest;
+  });
+  return { lateWriteBlocked, events: stableEvents,
     messages: messages.map(({ role, content, status, run_id, model_exclude }) => ({ role, content, status, run_id, model_exclude })) };
 } finally {
   releaseA?.();

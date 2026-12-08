@@ -9,9 +9,20 @@ export interface PublicReasoningRecord {
   model?: string;
 }
 
+/**
+ * Why a continuation notice was issued.
+ * resume_cap = 「이어서」 count exhausted; step_limit / task_deadline = step budget or 120-minute
+ * whole-task limit; host_limit = host execution limit; model_no_answer = final answer missing;
+ * stopped_by_rule = a hook or the loop guard stopped the run.
+ */
+export type ApplicationNoticeReason =
+  | 'resume_cap' | 'step_limit' | 'task_deadline' | 'host_limit' | 'model_no_answer' | 'stopped_by_rule';
+
 export interface ApplicationNotice {
   /** `debug` = Debug mode residue fact (leftover temporary instrumentation). */
   kind: 'continuation' | 'failure' | 'debug';
+  /** Machine reason for the UI (redesign step 7); the title/message are display text only. */
+  reason?: ApplicationNoticeReason;
   title: string;
   message: string;
   /** Actual runtime model; never replace with a synthetic policy label. */

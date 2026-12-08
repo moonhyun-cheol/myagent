@@ -29,7 +29,7 @@ import { findDeclaredVideoModel, findVideoModel, openRouterVideoModels, type Vid
 import { getOpenRouterMediaCatalog, openRouterMediaBase, refreshOpenRouterMediaCatalogs } from '../models/openrouter-media-catalog.js';
 import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.js';
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
-import { initSse, sseEvent, sseDone } from './sse.js';
+import { initSse, sseEvent, sseDone, sseStopped } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
 import { chatRunCanPublish, currentRunSignal, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
@@ -1262,6 +1262,7 @@ export class ChatOrchestrator {
                   type: 'tool_approval',
                   id,
                   tool: 'step_budget',
+                  budget_trigger: byTime ? 'time' : 'steps',
                   summary: byTime
                     ? `작업을 시작한 지 ${elapsedLabel}이 지났습니다 (${facts.stepsUsed} 스텝). 계속 진행할까요? (${why})${spend ? ` [사용량: ${spend}]` : ''}`
                     : `실행 예산 ${facts.stepLimit} 스텝을 다 썼습니다 (${elapsedLabel} 경과). 추가 ${STEP_BUDGET_EXTENSION} 스텝을 줄까요? (${why})${spend ? ` [사용량: ${spend}]` : ''}`,
@@ -1977,7 +1978,7 @@ export class ChatOrchestrator {
     usage?: { input_tokens: number; output_tokens: number },
   ): void {
     try {
-      sseEvent(res, { type: 'stopped', partial: partial?.trim() || undefined, ...(usage ? { usage } : {}) });
+      sseStopped(res, { partial, usage });
       sseDone(res);
     } catch {
       /* client disconnected */
