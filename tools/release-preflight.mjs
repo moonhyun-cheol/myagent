@@ -83,6 +83,8 @@ try {
   // each entry must prove the preserved user outcome through the replacement.
   runNode('tools/verify-release-critical-ui-journeys.mjs');
   runNode('tools/verify-developer-patch-notes.mjs');
+  // Release payload allowlist: runtime references, forbidden paths, final gates.
+  runNode('tools/verify-install-allowlist.mjs');
   const criticalUiJourneys = readJson(criticalUiJourneyManifest).journeys;
   const developerPatchNotes = readJson('ui/workspace/src/data/developer-patch-notes.json').notes;
 

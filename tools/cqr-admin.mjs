@@ -20,6 +20,9 @@ function getArg(args, name) {
 }
 
 function ensureBuilt() {
+  // Installed copies ship core/dist but no build tooling (see the release ship manifest).
+  const buildSmart = path.join(root, 'tools', 'build-smart.mjs');
+  if (!existsSync(buildSmart) && existsSync(path.join(root, 'core', 'dist', 'license'))) return;
   // Only core/dist is needed here. build-smart rebuilds stale product lanes and
   // is a no-op when fresh; the forced build.mjs used to rebuild core+ui a third
   // time during publish.

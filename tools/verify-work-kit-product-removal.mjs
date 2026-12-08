@@ -23,11 +23,16 @@ const packageDoc = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf
 assert.equal(Object.keys(packageDoc.scripts).some((name) => name.includes('launcher')), false);
 const publish = readFileSync(path.join(root, 'tools/publish.mjs'), 'utf8');
 assert.equal(publish.includes('publishWorkKitLauncher'), false);
-assert.match(publish, /ui\/work-kit-launcher/);
-assert.match(publish, /WorkKitLauncher\.exe/);
+// Payloads are allowlisted (tools/ship-manifest.json); launcher paths are also explicitly forbidden.
+assert.match(publish, /copyShipFiles\(root, appDir, shipManifest, 'install'\)/);
+const shipManifest = JSON.parse(readFileSync(path.join(root, 'tools/ship-manifest.json'), 'utf8'));
+for (const rel of ['ui/work-kit-launcher', 'WorkKitLauncher.exe', 'bin/work-kit-launcher', 'launcher-manifest.json']) {
+  assert.ok(shipManifest.forbidden.includes(rel), `ship-manifest forbidden list missing ${rel}`);
+}
 const delta = readFileSync(path.join(root, 'tools/publish-delta.mjs'), 'utf8');
+assert.match(delta, /deleted: shipManifest\.delta\.deleted/);
 for (const rel of ['WorkKitLauncher.exe', 'bin/work-kit-launcher', 'ui/work-kit-launcher', 'shell/WorkKitLauncher']) {
-  assert.ok(delta.includes(`'${rel}'`), `delta deleted list missing ${rel}`);
+  assert.ok(shipManifest.delta.deleted.includes(rel), `delta deleted list missing ${rel}`);
 }
 const verifier = readFileSync(path.join(root, 'tools/verify-publish-bundle.mjs'), 'utf8');
 assert.match(verifier, /removed launcher artifact is present/);

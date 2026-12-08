@@ -268,7 +268,11 @@ $completionMarker = Join-Path $targetFull 'INSTALL-DONE.txt'
 $sourceIsDevTree = Test-Path -LiteralPath (Join-Path $source '.git')
 $excludeDirs = @(
   '.git', 'node_modules', 'logs', 'deploy', 'tools\cache', '.install-payload-', '.install-backup-',
-  '.tmp', '.cqr-pa', '.cursor', '.my_agent_remote', 'rulebook', 'test-results', 'tools\lab'
+  '.tmp', '.cqr-pa', '.cursor', '.my_agent_remote', 'rulebook', 'test-results', 'tools\lab',
+  # Organization modules arrive through their own signed update stream. Older
+  # install zips bundled modules\organization, so their product manifest lists it;
+  # skipping it here keeps a reinstall from deleting the separately installed module.
+  'modules'
 )
 $excludeFiles = @(
   'data\vault\license.ocx',

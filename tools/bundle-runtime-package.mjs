@@ -2,6 +2,10 @@ import { cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+// Package-root folders/files that are never loaded at runtime (tests, examples, docs, lint config).
+const SKIP_TOP_DIRS = new Set(['test', 'tests', '__tests__', 'example', 'examples', 'bench', 'benchmark', '.github']);
+const SKIP_TOP_FILE = /^(?:.*\.md|\.eslintrc(?:\..*)?|\.eslintignore|\.npmignore|\.travis\.yml|\.editorconfig)$/i;
+
 // Bundle only required dependencies; optional native accelerators are unnecessary.
 // Each closure is nested to avoid replacing another feature's shared packages.
 export function bundleRuntimePackage(sourceRoot, targetRoot, name) {
@@ -17,7 +21,10 @@ export function bundleRuntimePackage(sourceRoot, targetRoot, name) {
       recursive: true,
       filter: (file) => {
         const relative = path.relative(source, file);
-        return !relative.split(path.sep).some((part) => part === 'node_modules' || part === '.git')
+        const parts = relative.split(path.sep);
+        if (parts[0] && SKIP_TOP_DIRS.has(parts[0].toLowerCase())) return false;
+        if (parts.length === 1 && parts[0] && SKIP_TOP_FILE.test(parts[0])) return false;
+        return !parts.some((part) => part === 'node_modules' || part === '.git')
           && !relative.endsWith('.node');
       },
     });

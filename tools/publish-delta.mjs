@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { publishShell } from './shell-publish.mjs';
 import { publishUpdater } from './updater-publish.mjs';
 import { bundleRuntimePackage } from './bundle-runtime-package.mjs';
+import { copyShipFiles, loadShipManifest, previousArtifact, verifyShipArtifact } from './ship-manifest.mjs';
 import {
   buildPayloadManifest,
   createSignedEnvelope,
@@ -47,37 +48,17 @@ if (build.status !== 0) process.exit(build.status ?? 1);
 if (existsSync(stageDir)) rmSync(stageDir, { recursive: true, force: true });
 mkdirSync(stageDir, { recursive: true });
 
-function copyRel(rel) {
-  const src = path.join(root, rel);
-  const dst = path.join(stageDir, rel);
-  if (!existsSync(src)) {
-    console.error('missing:', rel);
-    process.exit(1);
-  }
-  mkdirSync(path.dirname(dst), { recursive: true });
-  cpSync(src, dst, { recursive: true });
-}
-
-copyRel('core/dist');
 if (!existsSync(path.join(root, 'core', 'config', 'defaults', 'deploy-defaults.json'))) {
   console.error('missing: core/config/defaults (run npm run build)');
   process.exit(1);
 }
-copyRel('core/config/defaults');
 if (!existsSync(path.join(root, 'ui', 'workspace', 'dist', 'index.html'))) {
   console.error('missing: ui/workspace/dist (run workspace build)');
   process.exit(1);
 }
-copyRel('ui/workspace/dist');
-copyRel('manifest.json');
-copyRel('UPDATE.bat');
-copyRel('tools/update/apply-delta.ps1');
-copyRel('tools/bootstrap-ffmpeg.ps1');
-copyRel('tools/bootstrap-ffmpeg-if-needed.ps1');
-copyRel('tools/bootstrap-oss-sidecars.ps1');
-copyRel('tools/bootstrap-oss-sidecars-if-needed.ps1');
-copyRel('tools/requirements-oss-sidecars.txt');
-copyRel('tools/oss-sidecars-package.json');
+
+// Payload paths, optional extras and the delete list all come from tools/ship-manifest.json.
+const shipManifest = loadShipManifest(root);
 
 // Older installs predate SSH. Supply its mandatory dependency closure offline,
 // nested under ssh2 so unrelated installed packages are never overwritten.
@@ -104,7 +85,15 @@ if (!preflightDone) {
     process.exit(1);
   }
 }
-copyRel('bin/my-agent');
+{
+  // Copied after the shell lane is fresh so bin/my-agent is the current build.
+  const shipped = copyShipFiles(root, stageDir, shipManifest, 'delta');
+  for (const c of shipped.conflicts) console.error(`publish-delta: ship-manifest conflict: ${c}`);
+  for (const m of shipped.missingRequired) console.error('missing:', m);
+  if (!shipped.ok) process.exit(1);
+  for (const m of shipped.missingOptional) console.warn('publish-delta: optional missing:', m);
+  console.log(`publish-delta: copied ${shipped.files.length} allowlisted files`);
+}
 const publishedExe = path.join(shellOut, 'MYAgent.exe');
 if (!existsSync(publishedExe)) {
   console.error('publish-delta: shell executable missing after publish');
@@ -135,17 +124,6 @@ cpSync(
   updaterExecutable,
   path.join(stageDir, 'bin', 'my-agent', 'MYAgent.Updater.exe'),
 );
-
-// Personal pack backup/restore (survives outside data/; data/ itself never in delta)
-const optionalTools = [
-  'tools/personal-pack-export.mjs',
-  'tools/lab/PERSONAL_PACK.md',
-  'package.json',
-];
-for (const rel of optionalTools) {
-  if (existsSync(path.join(root, rel))) copyRel(rel);
-  else console.warn('publish-delta: optional missing:', rel);
-}
 
 writeFileSync(
   path.join(stageDir, 'VERSION.txt'),
@@ -179,24 +157,7 @@ if (secureUpdate) {
     minimumSupportedSequence,
     version: ver,
     channel,
-    deleted: [
-      'WorkKitLauncher.exe',
-      'launcher-manifest.json',
-      'channels/launcher-stable.json',
-      'bin/work-kit-launcher',
-      'ui/work-kit-launcher',
-      'shell/WorkKitLauncher',
-      'tools/launcher-publish.mjs',
-      'tools/publish-launcher-install.mjs',
-      'tools/publish-launcher-update.mjs',
-      'tools/publish-github-launcher-update.mjs',
-      'tools/verify-launcher-update.mjs',
-      'tools/install/install-launcher.bat',
-      'tools/install/install-launcher.ps1',
-      'tools/install/install-launcher-ui.ps1',
-      'tools/install/install-launcher-discovery.ps1',
-      'tools/install/install-launcher-shortcut.ps1',
-    ],
+    deleted: shipManifest.delta.deleted,
   });
   const envelope = createSignedEnvelope(
     payloadDocument,
@@ -216,6 +177,7 @@ if (secureUpdate) {
 mkdirSync(outDir, { recursive: true });
 const zipName = `MYAgent-v${ver}-delta.zip`;
 const zipPath = path.join(outDir, zipName);
+const previousDeltaZip = previousArtifact(path.join(outDir, 'LATEST_DELTA_ZIP.txt'), zipPath);
 if (existsSync(zipPath)) rmSync(zipPath, { force: true });
 
 if (process.platform === 'win32') {
@@ -270,5 +232,15 @@ if (!existsSync(zipPath) || (statSync(zipPath).size ?? 0) < 1000) {
   process.exit(1);
 }
 
+// Final gate on the archive itself: allowlist, secret-shaped text, size growth.
+{
+  const gate = verifyShipArtifact({ root, kind: 'delta', stageDir, zipPath, previousZip: previousDeltaZip, manifest: shipManifest });
+  for (const note of gate.notes) console.log(`publish-delta: ${note}`);
+  if (gate.errors.length) {
+    for (const e of gate.errors) console.error(`publish-delta FAIL: ${e}`);
+    console.error('publish-delta: final delta ZIP failed the payload gate; not marking it as latest');
+    process.exit(1);
+  }
+}
 writeFileSync(path.join(outDir, 'LATEST_DELTA_ZIP.txt'), zipPath + '\n');
 console.log('Delta published ->', zipPath);

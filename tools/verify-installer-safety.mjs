@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
+import { loadShipManifest, shouldShipSource } from './ship-manifest.mjs';
 
 const root = process.cwd();
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -23,9 +23,9 @@ assert.ok(install.indexOf('Invoke-InstallPreflight') < install.indexOf('Recover-
   }
 }
 assert.ok(install.includes("'tools\\lab'"));
-const publish = read('tools/publish.mjs');
-const filterSource = publish.slice(publish.indexOf('const skipDirs ='), publish.indexOf('function copyTree('));
-const shouldCopy = vm.runInNewContext(`${filterSource}\nshouldCopy`, { isInstallZipDevelopmentPath });
+// publish.mjs copies only tools/ship-manifest.json allowlisted paths.
+const shipManifest = loadShipManifest(root);
+const shouldCopy = (rel) => shouldShipSource(rel, shipManifest, 'install');
 const developmentResidue = ['.myagent-debug/trace.txt', '.rulebook-link.yml', '.build/index.json',
   'ui/workspace/tsconfig.tsbuildinfo', 'shell/CqrPa.Updater/bin/Debug/old.dll', 'shell/CqrPa.Updater/obj/build.json'];
 for (const rel of ['tools/lab', 'tools/lab/a/bin/Debug/file.dll', 'tools\\lab\\file.txt',

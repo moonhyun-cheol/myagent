@@ -44,8 +44,12 @@ assert.match(ps1, /data\\sessions/, 'must include sessions in backup');
 assert.match(ps1, /data\\projects/, 'must include projects in backup');
 
 const pub = readFileSync(publishDelta, 'utf8');
-assert.match(pub, /copyRel\('bin\/my-agent'\)/, 'delta zip must include shell');
-assert.match(pub, /apply-delta\.ps1/, 'delta zip must include apply script');
+// Delta payload paths live in tools/ship-manifest.json (delta.copy).
+assert.match(pub, /copyShipFiles\(root, stageDir, shipManifest, 'delta'\)/, 'delta must copy the manifest allowlist');
+const shipDelta = JSON.parse(readFileSync(path.join(root, 'tools', 'ship-manifest.json'), 'utf8')).delta.copy;
+const requiredDelta = new Set(shipDelta.filter((e) => e.required).map((e) => e.path));
+assert.ok(requiredDelta.has('bin/my-agent'), 'delta zip must include shell');
+assert.ok(requiredDelta.has('tools/update/apply-delta.ps1'), 'delta zip must include apply script');
 
 const bat = readFileSync(updateBat, 'utf8');
 assert.match(bat, /apply-delta\.ps1/, 'UPDATE.bat must call apply-delta');

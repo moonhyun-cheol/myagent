@@ -5,6 +5,7 @@
  */
 import { checkDeployParity } from './deploy-parity.mjs';
 import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
+import { verifyShipArtifact } from './ship-manifest.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,7 @@ function getArg(name) {
 
 const appDir = path.resolve(getArg('--app-dir') ?? path.join(root, 'deploy', 'output', 'stage', 'app'));
 const zipPath = getArg('--zip-path');
+const previousZip = getArg('--previous-zip');
 const nodeDeferred = process.argv.includes('--node-mode=deferred');
 const allowNoVendor = process.argv.includes('--no-vendor-node-modules');
 
@@ -293,6 +295,18 @@ if (existsSync(stagedBundle)) {
   failed++;
 } else {
   console.log('  OK   no generated keys bundle in stage');
+}
+
+// Allowlist gate (tools/ship-manifest.json): every staged file and final ZIP entry
+// must be listed, nothing forbidden, no secret-shaped text, no unexpected growth.
+{
+  const gate = verifyShipArtifact({ root, kind: 'install', stageDir: appDir, zipPath, previousZip });
+  for (const note of gate.notes) console.log(`  OK   payload gate: ${note}`);
+  for (const e of gate.errors) {
+    console.error(`  FAIL payload gate: ${e}`);
+    failed++;
+  }
+  if (!gate.errors.length) console.log('  OK   payload gate: only allowlisted files, no secret-shaped text');
 }
 
 const parity = checkDeployParity(root, { appDir, skipDevLicense: true });

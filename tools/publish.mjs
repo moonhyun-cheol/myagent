@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readPeImports, VC_RUNTIME_DLLS } from './pe-imports.mjs';
-import { isInstallZipDevelopmentPath } from './install-zip-development-paths.mjs';
+import { copyShipFiles, loadShipManifest, previousArtifact } from './ship-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nodeModeArg = process.argv.find((a) => a.startsWith('--node-mode='));
@@ -168,123 +168,22 @@ const portableNpmCli = path.join(root, 'runtime', 'node', 'node_modules', 'npm',
   console.log(`publish: Node pin OK (${embedded}, npm-cli present)`);
 }
 
-const skipDirs = new Set([
-  '.git',
-  'node_modules',
-  'logs',
-  'Log History',
-  'deploy',
-  'stage',
-  '.cursor',
-  // Dev scratch — previously shipped ~340 MB into slim zip (gitignored, copyTree did not skip).
-  '.tmp',
-  // Local soft-delete trash (gitignored). Must never ship; can contain retired launcher paths.
-  '.cqr-pa',
-  'test-results',
-  '.my_agent_remote',
-  // RULEBOOK is maintained outside the product payload (ADR-RE-008).
-  'rulebook',
-  // Dev workspace scratch (gitignored): document-collab drafts and browser logs
-  // shipped in 1.1.14/1.1.15 install zips via copyTree.
-  '.my-agent',
-  '.playwright',
-  // Repo-level developer notes (plans, ledgers, ops memos). Nothing at runtime
-  // reads them; 1.1.22/1.1.23 install zips shipped them as app/docs/*.md.
-  'docs',
-]);
-
-/**
- * Matched at every path depth, not just the first segment: `skipDirs` only
- * checked the top-level name, so `ui/workspace/node_modules` shipped 223 MB of
- * dev dependencies (monaco-editor, typescript, oxlint) inside the install zip.
- * The app only needs the built `ui/workspace/dist`.
- */
-const skipAnySegment = new Set(['node_modules', '.git', '.cursor', '__pycache__']);
-const skipRelPrefixes = [
-  // Developer experiments include self-contained Debug/Release browser builds.
-  'tools/lab',
-  'tools/keys',
-  'tools/cache',
-  'runtime/node',
-  'runtime/pipeline-venv',
-  'runtime/python-embed',
-  'runtime/playwright',
-  // Video keyframes bootstrap at install/first-run (tools/bootstrap-ffmpeg.ps1).
-  // Shipping the essentials build added ~194 MB and dominated slim zip size.
-  'runtime/ffmpeg',
-  // Portable OSS sidecars (markitdown/repomix/ast-grep) — install/START/UPDATE bootstrap.
-  'runtime/oss-sidecars',
-  'bin/my-agent',
-  'bin/work-kit-launcher',
-  'ui/work-kit-launcher',
-  'shell/WorkKitLauncher',
-  '.github',
-  'activation-server',
-];
-
-/**
- * The only `data/` files that ship — everything else there is runtime state and
- * the empty dirs are recreated below. Copying the live tree shipped the dev's
- * `data/vault/.verify-backup/provider-keys.json`, sessions and audit logs, and
- * the nested `data/agent-checkpoints` snapshots pushed paths past the 260-char
- * `Compress-Archive` limit, so the install zip silently failed to build.
- */
-const dataAllowlist = new Set([
-  'data/_model_bakeoff/summary.json',
-  'data/owui-models-snapshot.json',
-  'data/vault/.gitkeep',
-  'data/vault/license.ocx.example',
-  'data/config/user-mcp-servers.example.json',
-]);
-
-function shouldCopyData(norm) {
-  if (dataAllowlist.has(norm)) return true;
-  // Still descend into the directories that lead to an allowlisted file.
-  for (const keep of dataAllowlist) {
-    if (keep.startsWith(`${norm}/`)) return true;
-  }
-  return false;
-}
-
-function shouldCopy(rel) {
-  const norm = rel.replace(/\\/g, '/');
-  if (isInstallZipDevelopmentPath(norm)) return false;
-  if (/\.(?:log|jsonl)$/i.test(norm)) return false;
-  if (norm === 'install.bat') return false;
-  if (norm === 'WorkKitLauncher.exe' || norm === 'launcher-manifest.json' || norm === 'channels/launcher-stable.json') return false;
-  if (norm.includes('tools/test-')) return false;
-  const parts = norm.split('/');
-  if (parts.some((seg) => skipAnySegment.has(seg))) return false;
-  const top = parts[0];
-  if (skipDirs.has(top)) return false;
-  if (top === 'data') return shouldCopyData(norm);
-  for (const p of skipRelPrefixes) {
-    if (norm === p || norm.startsWith(p + '/')) return false;
-  }
-  return true;
-}
-
-function copyTree(src, dst, base = '') {
-  for (const name of readdirSync(src)) {
-    const rel = base ? `${base}/${name}` : name;
-    if (!shouldCopy(rel)) continue;
-    const s = path.join(src, name);
-    const d = path.join(dst, name);
-    if (statSync(s).isDirectory()) {
-      mkdirSync(d, { recursive: true });
-      copyTree(s, d, rel);
-    } else {
-      mkdirSync(path.dirname(d), { recursive: true });
-      cpSync(s, d);
-    }
-  }
-}
-
+// Allowlist copy (tools/ship-manifest.json): only listed runtime paths ship.
+// The former copy-everything-then-deny filter let unlisted folders through
+// (modules/organization, core/src, ui/workspace/src, tools/verify-*, shell sources).
+const shipManifest = loadShipManifest(root);
 if (existsSync(stageDir)) rmSync(stageDir, { recursive: true, force: true });
 mkdirSync(appDir, { recursive: true });
-copyTree(root, appDir);
+{
+  const shipped = copyShipFiles(root, appDir, shipManifest, 'install');
+  for (const c of shipped.conflicts) console.error(`publish: ship-manifest conflict: ${c}`);
+  for (const m of shipped.missingRequired) console.error(`publish: required payload path missing: ${m}`);
+  if (!shipped.ok) process.exit(1);
+  for (const m of shipped.missingOptional) console.log(`publish: optional payload path absent: ${m}`);
+  console.log(`publish: copied ${shipped.files.length} allowlisted files -> stage/app`);
+}
 
-// runtime/node is in skipRelPrefixes (avoid copying while embed runs / size control);
+// runtime/node is a generated payload entry (not copied from the tree);
 // ship node.exe + its top-level files explicitly and npm's deep node_modules as one tar.
 {
   const nodeSrc = path.join(root, 'runtime', 'node');
@@ -494,9 +393,14 @@ if (existsSync(deployDefaultsPath)) {
 // No keys bundle is generated: the only shipped entry was the retired Ollama provider.
 // Import paths (/setup bundle import, activation keys_bundle) still accept an operator-provided file.
 
-const shellProj = path.join(appDir, 'shell', 'CqrPa.Shell', 'CqrPa.Shell.csproj');
+// Shell sources are not part of the payload; only the fresh build output ships.
+const shellProj = path.join(root, 'shell', 'CqrPa.Shell', 'CqrPa.Shell.csproj');
 const shellOut = path.join(appDir, 'bin', 'my-agent');
-if (existsSync(shellProj)) {
+if (!existsSync(shellProj)) {
+  console.error(`publish: shell project missing: ${shellProj}`);
+  process.exit(1);
+}
+{
   // The `shell` build lane is fresh (build-smart above), so root bin/my-agent is
   // the `dotnet publish` of the current shell sources. Copy it instead of
   // publishing the same project a second time into the stage.
@@ -516,13 +420,6 @@ if (existsSync(shellProj)) {
   }
   cpSync(publishedExe, productExe);
   console.log('publish: single user entry -> app/MYAgent.exe');
-  // Drop Debug/Release/obj trees left by the publish build — the runnable
-  // binary is already in bin/my-agent; shipping shell/**/bin added megabytes of
-  // duplicate WebView2 XML/DLL and inflated the slim install zip.
-  for (const junk of ['bin', 'obj']) {
-    const junkPath = path.join(appDir, 'shell', 'CqrPa.Shell', junk);
-    if (existsSync(junkPath)) rmSync(junkPath, { recursive: true, force: true });
-  }
   // Slim: MYAgent.exe is the entry. bin/my-agent is the same self-contained publish (~70 MB extra).
 }
 
@@ -536,11 +433,6 @@ cpSync(updaterExe, path.join(appDir, 'MYAgent.Updater.exe'));
 console.log('publish: update helper -> app/MYAgent.Updater.exe');
 
 
-const stagedTmp = path.join(appDir, '.tmp');
-if (existsSync(stagedTmp)) {
-  rmSync(stagedTmp, { recursive: true, force: true });
-  console.log('publish: dropped stage .tmp (dotnet/nuget cache)');
-}
 
 for (const sub of [
   'data/vault',
@@ -603,6 +495,8 @@ if (existsSync(koreanInstall)) {
 mkdirSync(outDir, { recursive: true });
 const zipName = `MYAgent-v${ver}-install.zip`;
 const zipPath = path.join(outDir, zipName);
+// Compared by the final gate so an unexpected size jump stops the release.
+const previousInstallZip = previousArtifact(path.join(outDir, 'LATEST_INSTALL_ZIP.txt'), zipPath);
 
 if (process.platform === 'win32') {
   const ps = spawnSync(
@@ -636,6 +530,7 @@ const verifyArgs = [
   '--zip-path',
   zipPath,
 ];
+if (previousInstallZip) verifyArgs.push('--previous-zip', previousInstallZip);
 if (skipVendor) verifyArgs.push('--no-vendor-node-modules');
 const verify = spawnSync(process.execPath, verifyArgs, { cwd: root, stdio: 'inherit' });
 if (verify.status !== 0) process.exit(verify.status ?? 1);
