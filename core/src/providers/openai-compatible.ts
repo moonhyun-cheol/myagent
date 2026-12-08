@@ -1086,6 +1086,7 @@ async function chatCompletionWithToolsAt(
     detail?: string;
     choices?: { message?: unknown; finish_reason?: string }[];
     model?: string;
+    usage?: unknown;
   };
   try {
     data = JSON.parse(text);
@@ -1141,6 +1142,8 @@ async function chatCompletionWithToolsAt(
     model: data.model ?? model,
     finish_reason: choice?.finish_reason ?? null,
     reasoning: parsed.reasoning,
+    // Reported input tokens drive the agent context gate (B50) and run cost.
+    ...(data.usage ? { usage: normalizeCompletionUsage(data.usage) } : {}),
   };
 }
 
@@ -1317,6 +1320,7 @@ async function chatCompletionWithToolsStreamAt(
   let thoughtAcc = '';
   let resolvedModel = model;
   let finishReason: string | null = null;
+  let streamUsage: CompletionUsage | undefined;
   const toolAcc = new Map<number, AgentToolCallPayload>();
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -1340,8 +1344,10 @@ async function chatCompletionWithToolsStreamAt(
         const chunk = JSON.parse(payload) as {
           model?: string;
           choices?: { delta?: unknown; finish_reason?: string }[];
+          usage?: unknown;
         };
         if (chunk.model) resolvedModel = chunk.model;
+        if (chunk.usage) streamUsage = normalizeCompletionUsage(chunk.usage) ?? streamUsage;
         const choice = chunk.choices?.[0];
         if (choice?.finish_reason) finishReason = choice.finish_reason;
         const delta = extractStreamDelta(choice?.delta);
@@ -1399,6 +1405,7 @@ async function chatCompletionWithToolsStreamAt(
     model: resolvedModel,
     finish_reason: finishReason,
     reasoning: thoughtAcc.trim() || null,
+    ...(streamUsage ? { usage: streamUsage } : {}),
   };
 }
 

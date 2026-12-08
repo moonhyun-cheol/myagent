@@ -134,6 +134,14 @@ import { AgentInfraError } from './agent-failure-plane.js';
 import { TokenEfficiencyAdvisor } from './agent-token-efficiency.js';
 import { prepareAgentContextForRequest } from './agent-context-assembler.js';
 import {
+  actualInputTokens,
+  estimateRequestTokens,
+  estimateToolsTokens,
+  isContextOverflowError,
+  noteContextOverflow,
+  recordContextUsage,
+} from './agent-context-usage.js';
+import {
   agentBudgetBandNote,
   resolveAgentBudgetBand,
   type AgentBudgetBand,
@@ -431,6 +439,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     state.thoughtBuf = '';
     state.answerBuf = '';
     const metaBeforeModel = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
+    // Tool definitions travel next to the messages on native tool protocols (B50).
+    const toolTokens = state.toolProtocol === 'client' ? 0 : estimateToolsTokens(state.agentTools);
     const preparedContext = prepareAgentContextForRequest({
       phase: state.steps === 1 ? 'plan' : 'work',
       messages: state.messages,
@@ -439,6 +449,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       evidenceStore: state.evidenceStore,
       modelId: state.modelId,
       forceRebuild: state.steps === 1 && state.priorSteps > 0,
+      toolTokens,
     });
     state.messages = preparedContext.messages;
     const budgetBand = resolveAgentBudgetBand(budgetSteps(), budget.stepLimit);
@@ -478,7 +489,17 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           endModel?.();
           // Same-step infra retry after shrinking payload — avoids dumping 504 to the user
           // when OWUI choked on a fat tool transcript mid-loop.
-          if (!isOwuiOrGatewayError(e) || state.opts.signal?.aborted) throw e;
+          // A context-length rejection (B50) takes the same path once: the stated or
+          // observed window is learned first so the rebuilt request lands below it.
+          const overflow = isContextOverflowError(e);
+          if ((!overflow && !isOwuiOrGatewayError(e)) || state.opts.signal?.aborted) throw e;
+          if (overflow) {
+            noteContextOverflow({
+              modelId: state.modelId,
+              estimatedTokens: estimateRequestTokens(state.messages, toolTokens),
+              error: e,
+            });
+          }
           const beforeChars = estimateChatPayloadChars(state.messages);
           const retryContext = prepareAgentContextForRequest({
             phase: 'retry',
@@ -487,12 +508,13 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             todoLedger: loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).todoLedger,
             evidenceStore: state.evidenceStore,
             modelId: state.modelId,
+            toolTokens,
           });
           state.messages = retryContext.messages;
           const afterKb = Math.max(1, Math.round(retryContext.usedChars / 1024));
           const dropped = Math.max(0, beforeChars - retryContext.usedChars);
           state.reportStatus(
-            `${label} · 인프라 타임아웃 → Context View 재조립(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 재시도…`,
+            `${label} · ${overflow ? '모델 입력 한도 초과' : '인프라 타임아웃'} → Context View 재조립(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 재시도…`,
           );
           const endRetry = diagnostic?.span('model', { step: state.steps, kind: 'same-step-retry' });
           noteRunClockRetry('sameStep');
@@ -601,6 +623,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       state.lastModelOutput = result.content.trim();
     }
     addAgentUsage(state.llmUsage, result.usage);
+    // Calibrate the next estimate with the provider's count for what was just sent (B50).
+    recordContextUsage({
+      modelId: state.modelId,
+      estimatedTokens: estimateRequestTokens(state.messages, toolTokens),
+      actualTokens: actualInputTokens(result.usage, state.opts.wireApi),
+    });
 
     // Non-stream completions never call onContent. Keep the text in the buffer.
     if (result.content?.trim() && !state.answerBuf.trim()) {

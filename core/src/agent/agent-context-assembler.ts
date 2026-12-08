@@ -1,9 +1,14 @@
 import type { ChatMessage } from '../providers/openai-compatible.js';
 import { chatContentToText } from '../providers/openai-compatible.js';
-import { resolveContextBudgets } from '../providers/model-context-limits.js';
 import type { AgentEvidenceStore } from './agent-evidence-store.js';
 import { formatEvidenceEnvelope } from './agent-evidence-store.js';
 import type { EvidenceRecord } from './agent-evidence-types.js';
+import {
+  contextCalibrationRatio,
+  estimateMessagesTokens,
+  estimateTextTokens,
+  resolveInputBudgetTokens,
+} from './agent-context-usage.js';
 import { evidenceProjectionForm, formatTodoLifecycleSystemNote } from './agent-todo-ledger.js';
 import type { RetainHint, TodoLedger } from './agent-todo-types.js';
 
@@ -20,14 +25,24 @@ export interface AgentContextAssemblyInput {
   recentRoundTrips?: number;
   /** Resume and other lifecycle boundaries rebuild even when the raw payload is small. */
   forceRebuild?: boolean;
+  /** Estimated tokens of the tool definitions sent with this request (native tools). */
+  toolTokens?: number;
 }
 
 export interface AgentContextAssemblyResult {
   messages: ChatMessage[];
   action: AgentContextAction;
   usedChars: number;
+  /** Character figure equivalent to the token budget for this payload's language mix. */
   budgetChars: number;
+  /** Share of the input budget (calibrated tokens incl. tool definitions) before assembly. */
   utilization: number;
+  /** Uncalibrated estimate of the returned request (messages + tools). */
+  rawTokens: number;
+  /** Calibrated estimate of the returned request. */
+  usedTokens: number;
+  budgetTokens: number;
+  calibrationRatio: number;
   projectedEvidenceIds: string[];
 }
 
@@ -104,10 +119,12 @@ export function appendTurnContext(messages: ChatMessage[], section: string): voi
   }
   messages.splice(at, 0, created);
 }
-const CHARS_PER_TOKEN_ESTIMATE = 4;
-/** Raw payload share that triggers a rebuild. */
-const REBUILD_TRIGGER = 0.60;
-const FULL_REBUILD_AT = 0.75;
+/**
+ * Share of the input budget that triggers a rebuild (B50: real tokens incl. tool
+ * definitions, calibrated with provider usage; the old char/4 gate used 0.60 / 0.75).
+ */
+const REBUILD_TRIGGER = 0.80;
+const FULL_REBUILD_AT = 0.85;
 /**
  * Share the whole rebuilt request may occupy. It must stay well below REBUILD_TRIGGER:
  * a view that lands above the trigger is rebuilt again on the very next step, which
@@ -225,10 +242,16 @@ export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
   const refreshed = refreshTodoSystemNote(input.messages);
-  const budgets = resolveContextBudgets(input.modelId);
-  const budgetChars = Math.max(4_096, budgets.effectiveContextLength * CHARS_PER_TOKEN_ESTIMATE);
+  const budgetTokens = resolveInputBudgetTokens(input.modelId);
+  const ratio = contextCalibrationRatio(input.modelId);
+  const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));
+  const tok = (text: string) => estimateTextTokens(text) * ratio;
+  const requestTokens = (messages: ChatMessage[]) => estimateMessagesTokens(messages) + toolTokens;
   const usedChars = payloadChars(refreshed);
-  const utilization = usedChars / budgetChars;
+  const inputRawTokens = requestTokens(refreshed);
+  const utilization = (inputRawTokens * ratio) / budgetTokens;
+  const charsPerToken = usedChars / Math.max(1, (inputRawTokens - toolTokens) * ratio);
+  const budgetChars = Math.max(4_096, Math.round(budgetTokens * charsPerToken));
   const forceRebuild = input.forceRebuild === true || input.phase === 'retry' || input.phase === 'final';
   if (!forceRebuild && utilization < REBUILD_TRIGGER) {
     return {
@@ -237,6 +260,10 @@ export function prepareAgentContextForRequest(
       usedChars,
       budgetChars,
       utilization,
+      rawTokens: inputRawTokens,
+      usedTokens: Math.round(inputRawTokens * ratio),
+      budgetTokens,
+      calibrationRatio: ratio,
       projectedEvidenceIds: [],
     };
   }
@@ -255,16 +282,20 @@ export function prepareAgentContextForRequest(
     records.filter(runtimeMustRetain).slice(-12).map((record) => record.evidenceId),
   );
   const todoView = formatTodoView(input.todoLedger, input.phase);
-  const targetChars = Math.floor(
-    budgetChars * (input.phase === 'retry' ? RETRY_REBUILD_TARGET : REBUILD_TARGET),
+  const targetTokens = Math.floor(
+    budgetTokens * (input.phase === 'retry' ? RETRY_REBUILD_TARGET : REBUILD_TARGET),
   );
-  // Everything the rebuilt request carries counts, not only the evidence bodies.
-  let projectedChars = payloadChars(systemMessages)
-    + (workspaceContext ? payloadChars([workspaceContext]) : 0)
-    + (turnContext ? payloadChars([turnContext]) : 0)
-    + input.userMessage.length
-    + payloadChars(recent)
-    + todoView.length;
+  // Everything the rebuilt request carries counts, not only the evidence bodies —
+  // including the tool definitions sent next to the messages (B50).
+  let projectedTokens = (
+    estimateMessagesTokens(systemMessages)
+    + (workspaceContext ? estimateMessagesTokens([workspaceContext]) : 0)
+    + (turnContext ? estimateMessagesTokens([turnContext]) : 0)
+    + estimateTextTokens(input.userMessage)
+    + estimateMessagesTokens(recent)
+    + estimateTextTokens(todoView)
+    + toolTokens
+  ) * ratio;
 
   const blockById = new Map<string, string>();
   const exactCandidates: EvidenceRecord[] = [];
@@ -294,34 +325,36 @@ export function prepareAgentContextForRequest(
 
   // References: newest keep the full form, older ones degrade to one line, the
   // oldest are only counted. Ids stay valid for evidence_read either way.
-  const referenceBudget = Math.floor(budgetChars * REFERENCE_SHARE);
-  const compactBudget = Math.floor(budgetChars * COMPACT_REFERENCE_SHARE);
-  let referenceChars = 0;
-  let compactChars = 0;
+  const referenceBudget = Math.floor(budgetTokens * REFERENCE_SHARE);
+  const compactBudget = Math.floor(budgetTokens * COMPACT_REFERENCE_SHARE);
+  let referenceTokens = 0;
+  let compactTokens = 0;
   let referenceTier: 'full' | 'compact' | 'omitted' = 'full';
   let omittedReferences = 0;
   for (let i = referenceCandidates.length - 1; i >= 0; i -= 1) {
     const { record, text } = referenceCandidates[i];
     if (referenceTier === 'full') {
-      if (referenceChars + text.length <= referenceBudget) {
+      const size = tok(text);
+      if (referenceTokens + size <= referenceBudget) {
         blockById.set(record.evidenceId, text);
-        referenceChars += text.length;
+        referenceTokens += size;
         continue;
       }
       referenceTier = 'compact';
     }
     if (referenceTier === 'compact') {
       const compact = compactEvidenceReference(record);
-      if (compactChars + compact.length <= compactBudget) {
+      const size = tok(compact);
+      if (compactTokens + size <= compactBudget) {
         blockById.set(record.evidenceId, compact);
-        compactChars += compact.length;
+        compactTokens += size;
         continue;
       }
       referenceTier = 'omitted';
     }
     omittedReferences += 1;
   }
-  projectedChars += referenceChars + compactChars;
+  projectedTokens += referenceTokens + compactTokens;
 
   // Exact bodies: results the model has not seen yet come first, then newest first,
   // so a long run keeps its latest failures/mutations instead of its oldest ones.
@@ -330,9 +363,10 @@ export function prepareAgentContextForRequest(
   for (const record of [...unseen, ...seenNewestFirst]) {
     const hint = matchingRetainHint(record, input.todoLedger);
     const exact = formatEvidenceEnvelope(record, selectedEvidenceBody(record, input.evidenceStore, hint));
-    if (projectedChars + exact.length <= targetChars) {
+    const size = tok(exact);
+    if (projectedTokens + size <= targetTokens) {
       blockById.set(record.evidenceId, exact);
-      projectedChars += exact.length;
+      projectedTokens += size;
     } else {
       blockById.set(record.evidenceId, evidenceReference(
         record,
@@ -372,12 +406,17 @@ export function prepareAgentContextForRequest(
     ...recent,
     { role: 'user', content: contextView },
   ];
+  const rawTokens = requestTokens(messages);
   return {
     messages,
     action,
     usedChars: payloadChars(messages),
     budgetChars,
     utilization,
+    rawTokens,
+    usedTokens: Math.round(rawTokens * ratio),
+    budgetTokens,
+    calibrationRatio: ratio,
     projectedEvidenceIds,
   };
 }
