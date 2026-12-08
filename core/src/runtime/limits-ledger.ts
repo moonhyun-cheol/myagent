@@ -32,10 +32,16 @@ export const RUN_LIMITS = {
   budgetConvergeFraction: 0.7,
   budgetFinalizeFraction: 0.9,
   /**
-   * Whole-task deadline default (60 min). Recorded only in step 3; not enforced until the
-   * run manager (step 5) applies it across retries and resumes.
+   * Whole-task deadline of one chat run (120 min, user decision 2026-12-08). Step 5 enforces it:
+   * the step loop stops at the next step boundary and keeps a continuation (env MY_AGENT_TASK_DEADLINE_MS).
    */
-  taskDeadlineMs: 60 * MINUTE_MS,
+  taskDeadlineMs: 120 * MINUTE_MS,
+  /** A model call or tool still running this long past the deadline is cancelled (env MY_AGENT_TASK_DEADLINE_GRACE_MS). */
+  taskDeadlineGraceMs: 5 * MINUTE_MS,
+  /** App exit after the user confirmed: wait this long for running chat runs to stop. */
+  shutdownConfirmedStopWaitMs: 10_000,
+  /** Windows logoff/shutdown and update exit (no prompt possible). */
+  shutdownUnattendedStopWaitMs: 3_000,
 } as const;
 
 /** 3. Model calls. */
@@ -141,6 +147,16 @@ function clampedInt(raw: string | undefined, fallback: number, min: number, max:
 /** Infra retries of the same tool plane (0..5, default 2). */
 export function toolPlaneInfraRetries(env: Env = process.env): number {
   return clampedInt(env.MY_AGENT_TOOL_PLANE_INFRA_RETRIES, 2, 0, 5);
+}
+
+/** Whole-task deadline of one chat run (100 ms..24 h, default 120 min). */
+export function taskDeadline(env: Env = process.env): number {
+  return clampedInt(env.MY_AGENT_TASK_DEADLINE_MS, RUN_LIMITS.taskDeadlineMs, 100, 24 * 60 * MINUTE_MS);
+}
+
+/** Grace past the deadline before in-flight work is cancelled (0..60 min, default 5 min). */
+export function taskDeadlineGrace(env: Env = process.env): number {
+  return clampedInt(env.MY_AGENT_TASK_DEADLINE_GRACE_MS, RUN_LIMITS.taskDeadlineGraceMs, 0, 60 * MINUTE_MS);
 }
 
 /** Silent auto-resume after infra retries (0..4, default 0 = off). */

@@ -67,10 +67,12 @@ assert.equal(
   'fresh run starts a new chain',
 );
 
-// Static wiring: per-run budget no longer uses the cumulative count.
+// Static wiring: per-run budget no longer uses the cumulative count. Step 5: the budget is
+// created fresh per ChatRun (run clock) and shared by that run's retry attempts.
 const stepLoop = readFileSync(new URL('../core/src/agent/agent-run-step-loop.ts', import.meta.url), 'utf8');
-assert.match(stepLoop, /let stepLimit = MAX_AGENT_STEPS;/, 'fresh per-run budget');
-assert.match(stepLoop, /(?:while \(|if \(!\()state\.steps < stepLimit \|\| await extendStepBudget\(\)\)/, 'per-run budget, host may extend at the cap');
+assert.match(stepLoop, /stepLimit: MAX_AGENT_STEPS,/, 'fresh per-run budget');
+assert.match(stepLoop, /runStepBudget\(freshBudget\) \?\? freshBudget\(\)/, 'budget on the ChatRun clock');
+assert.match(stepLoop, /if \(!\(budgetSteps\(\) < budget\.stepLimit \|\| await extendStepBudget\(\)\)\) break;/, 'per-run budget, host may extend at the cap');
 assert.doesNotMatch(stepLoop, /while \(cumulativeSteps\(\) < /);
 const runLoop = readFileSync(new URL('../core/src/agent/agent-run-loop.ts', import.meta.url), 'utf8');
 assert.doesNotMatch(runLoop, /shouldOrInContinuityAutopilot/, '4) continuation must not OR-in Autopilot');

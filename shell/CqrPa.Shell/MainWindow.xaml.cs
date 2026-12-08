@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private Forms.NotifyIcon? _trayIcon;
     private Forms.ContextMenuStrip? _trayMenu;
     private bool _allowExit;
+    private bool _exitRequestInFlight;
     private bool _minimizeToTrayOnClose = LoadMinimizeToTrayPreference();
     private (bool Enabled, int IntervalMs) _updateSettings = LoadUpdateSettings();
     private string _shellThemePreference = "system";
@@ -901,24 +902,77 @@ public partial class MainWindow : Window
         DisposeTrayIcon();
     }
 
-    private void ExitFromTray()
+    private void ExitFromTray() => _ = RequestFullExitAsync();
+
+    /// <summary>
+    /// Full exit asked by the user (tray 「종료」, or X while "minimize to tray" is off). Live chat
+    /// runs are confirmed first and stopped like the stop button, so each keeps a stopped record
+    /// and can be continued with 「이어서」; only then is the core process ended (App.OnExit).
+    /// </summary>
+    private async Task RequestFullExitAsync()
     {
-        _allowExit = true;
-        DisposeTrayIcon();
-        Close();
+        if (_exitRequestInFlight) return;
+        _exitRequestInFlight = true;
+        try
+        {
+            // Never call Close() from inside a Closing handler.
+            await Task.Yield();
+            if (_api.OwnedProcessRunning)
+            {
+                var count = await ShellRunStopper.CountActiveRunsAsync(_port);
+                if (count > 0)
+                {
+                    if (!IsVisible) RestoreFromTray();
+                    var answer = System.Windows.MessageBox.Show(
+                        this,
+                        $"작업 {count}개가 진행 중입니다.\n\n"
+                        + "종료하면 진행 중인 작업이 중지되며, 나중에 같은 대화에서 「이어서」로 계속할 수 있습니다.\n\n"
+                        + "지금 종료할까요?",
+                        "MY Agent 종료",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning,
+                        MessageBoxResult.No);
+                    if (answer != MessageBoxResult.Yes) return;
+                    IsEnabled = false;
+                    Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+                    try
+                    {
+                        var unconfirmed = await ShellRunStopper.StopAllAsync(_port, ShellRunStopper.ConfirmedWaitMs);
+                        ShellStartupLog.Write($"exit: user confirmed, stopped {count} chat run(s) (unconfirmed={unconfirmed})");
+                    }
+                    finally
+                    {
+                        Mouse.OverrideCursor = null;
+                    }
+                }
+            }
+            _allowExit = true;
+            DisposeTrayIcon();
+            Close();
+        }
+        finally
+        {
+            _exitRequestInFlight = false;
+        }
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
-        // User close during normal work hides to tray. Explicit tray Exit and
-        // accepted updates set _allowExit so the process can actually stop.
-        if (_allowExit || !_minimizeToTrayOnClose)
+        // User close during normal work hides to tray. Confirmed exits, Windows session end
+        // and accepted updates set _allowExit so the process can actually stop.
+        if (_allowExit)
         {
             DisposeTrayIcon();
             return;
         }
 
         e.Cancel = true;
+        if (!_minimizeToTrayOnClose)
+        {
+            // X without tray mode is a full exit: confirm live runs first.
+            _ = RequestFullExitAsync();
+            return;
+        }
         EnsureTrayIcon();
         Hide();
     }

@@ -17,7 +17,7 @@ const ok = (fn) => { fn(); checks++; };
 ok(() => {
   const c = createRunClock(1_000);
   assert.equal(c.deadlineAt - c.startedAt, RUN_LIMITS.taskDeadlineMs);
-  assert.equal(RUN_LIMITS.taskDeadlineMs, 60 * 60 * 1000);
+  assert.equal(RUN_LIMITS.taskDeadlineMs, 120 * 60 * 1000);
   const s = runClockSnapshot(c, 1_000 + 5_000);
   assert.deepEqual(s, {
     elapsed_ms: 5_000, deadline_ms: RUN_LIMITS.taskDeadlineMs,

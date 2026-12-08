@@ -121,7 +121,15 @@ import {
 import type { EvidenceRecord } from './agent-evidence-types.js';
 import { summarizeResponsesPerfState } from './agent-perf-metrics.js';
 import type { AgentRunStepState } from './agent-run-step-state.js';
-import { currentChatRun, noteRunClockCarried, noteRunClockRetry, noteRunClockStep } from '../chat/chat-runs.js';
+import {
+  currentChatRun,
+  noteRunClockCarried,
+  noteRunClockRetry,
+  noteRunClockStep,
+  runDeadlineReached,
+  runStepBudget,
+  type RunStepBudget,
+} from '../chat/chat-runs.js';
 import { AgentInfraError } from './agent-failure-plane.js';
 import { TokenEfficiencyAdvisor } from './agent-token-efficiency.js';
 import { prepareAgentContextForRequest } from './agent-context-assembler.js';
@@ -213,13 +221,23 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   // phase, never the raw step number, to avoid early rush / anchoring.
   let lastBudgetBand: AgentBudgetBand | null = null;
   // Per-run cap. The host may extend it once the cap is hit (step-budget review).
-  let stepLimit = MAX_AGENT_STEPS;
-  let autoBudgetGrants = 0;
-  let budgetExtensions = 0;
+  // Inside a ChatRun the budget, its steps and the wall-time checkpoints live on the run clock,
+  // so an infra retry or auto-resume of the same run continues them instead of starting at 0.
+  // A user 「이어서」 is a new ChatRun and gets a fresh budget and deadline.
+  const freshBudget = (): RunStepBudget => ({
+    stepLimit: MAX_AGENT_STEPS,
+    extensions: 0,
+    autoGrants: 0,
+    nextTimeCheckMs: STEP_BUDGET_TIME_CHECK_INTERVAL_MS,
+  });
+  const runClock = currentChatRun()?.clock;
+  const budget = runStepBudget(freshBudget) ?? freshBudget();
+  const budgetSteps = (): number => (runClock ? runClock.steps : state.steps);
   let budgetStopReason = '';
+  let deadlineStop = false;
   // Wall-time checkpoint of this run (30 min, 60 min, ...), reviewed even below the step cap.
-  let nextTimeCheckMs = STEP_BUDGET_TIME_CHECK_INTERVAL_MS;
-  const runElapsedMs = (): number => Math.max(0, Date.now() - state.runStartedAt);
+  const budgetStartedAt = runClock?.startedAt ?? state.runStartedAt;
+  const runElapsedMs = (): number => Math.max(0, Date.now() - budgetStartedAt);
   const recentActions: StepBudgetAction[] = [];
   // Display/persisted count across the continuation chain. The per-run budget below is
   // state.steps alone, so a resume after hitting the cap gets a fresh budget.
@@ -340,24 +358,24 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     const elapsedMs = runElapsedMs();
     state.reportStatus(trigger === 'time'
       ? `작업 ${Math.round(elapsedMs / 60_000)}분 경과 · 진행 상황 검토 중`
-      : `실행 예산 ${stepLimit} 스텝 도달 · 추가 예산 검토 중`);
+      : `실행 예산 ${budget.stepLimit} 스텝 도달 · 추가 예산 검토 중`);
     const ledger = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).todoLedger;
     const todoSummary = (ledger?.todos ?? [])
       .map((todo) => `[${todo.status}] ${todo.text}`)
       .join('\n');
-    // Spend of this run (per-run budget = state.steps), priced from data/model-pricing.json.
+    // Spend of this attempt, priced from data/model-pricing.json; steps are the run's budget steps.
     const resources = buildStepBudgetResources(
       calculateLlmUsageCost(state.llmUsage, state.modelId, process.env, state.opts.providerId),
-      state.steps,
+      budgetSteps(),
     );
-    const endReview = diagnostic?.span('budget-review', { step: state.steps, kind: trigger });
+    const endReview = diagnostic?.span('budget-review', { step: budgetSteps(), kind: trigger });
     try {
       const grant = await handler({
         facts: {
           userRequest: state.opts.userMessage,
-          stepsUsed: state.steps,
-          stepLimit,
-          extensionsGranted: budgetExtensions,
+          stepsUsed: budgetSteps(),
+          stepLimit: budget.stepLimit,
+          extensionsGranted: budget.extensions,
           actions: recentActions.slice(-60),
           mutatedPaths: [...state.mutatedPathsThisRun],
           todoSummary,
@@ -367,7 +385,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           trigger,
         },
         workingModelId: state.modelId,
-        autoGrantsUsed: autoBudgetGrants,
+        autoGrantsUsed: budget.autoGrants,
       });
       if (!grant || !(grant.extend > 0)) {
         budgetStopReason = grant?.stopReason ?? '';
@@ -379,9 +397,9 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         persistContinuationSnapshot(`작업 ${Math.round(elapsedMs / 60_000)}분 경과 · 계속 진행 (${grant.auto ? '자동' : '사용자'} 승인)`);
         return true;
       }
-      stepLimit += Math.floor(grant.extend);
-      budgetExtensions += 1;
-      if (grant.auto) autoBudgetGrants += 1;
+      budget.stepLimit += Math.floor(grant.extend);
+      budget.extensions += 1;
+      if (grant.auto) budget.autoGrants += 1;
       lastBudgetBand = null;
       if (grant.note) state.messages.push({ role: 'user', content: grant.note });
       persistContinuationSnapshot(`실행 예산 +${Math.floor(grant.extend)} 스텝 (${grant.auto ? '자동' : '사용자'} 승인)`);
@@ -398,10 +416,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   // Close the previous step before budget review. Return/throw closes the last
   // step at the streaming attempt boundary, including early exits.
   for (;; diagnostic?.closeStep()) {
-    if (!(state.steps < stepLimit || await extendStepBudget())) break;
+    // Whole-task deadline (RunClock): stop at this step boundary and keep a continuation.
+    if (runDeadlineReached()) { deadlineStop = true; break; }
+    if (!(budgetSteps() < budget.stepLimit || await extendStepBudget())) break;
     throwIfAborted(state.opts.signal);
-    if (state.opts.onStepBudgetExhausted && state.steps > 0 && runElapsedMs() >= nextTimeCheckMs) {
-      while (nextTimeCheckMs <= runElapsedMs()) nextTimeCheckMs += STEP_BUDGET_TIME_CHECK_INTERVAL_MS;
+    if (state.opts.onStepBudgetExhausted && budgetSteps() > 0 && runElapsedMs() >= budget.nextTimeCheckMs) {
+      while (budget.nextTimeCheckMs <= runElapsedMs()) budget.nextTimeCheckMs += STEP_BUDGET_TIME_CHECK_INTERVAL_MS;
       if (!await extendStepBudget('time')) break;
     }
     state.steps += 1;
@@ -420,7 +440,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       forceRebuild: state.steps === 1 && state.priorSteps > 0,
     });
     state.messages = preparedContext.messages;
-    const budgetBand = resolveAgentBudgetBand(state.steps, stepLimit);
+    const budgetBand = resolveAgentBudgetBand(budgetSteps(), budget.stepLimit);
     if (budgetBand && budgetBand !== lastBudgetBand) {
       lastBudgetBand = budgetBand;
       state.messages.push({ role: 'user', content: agentBudgetBandNote(budgetBand) });
@@ -1578,13 +1598,17 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     persistContinuationSnapshot();
   }
 
-  const persisted = persistContinuationSnapshot('실행 상한 도달 · 재개 상태 저장');
+  if (deadlineStop) {
+    const minutes = runClock ? Math.max(1, Math.round((runClock.deadlineAt - runClock.startedAt) / 60_000)) : 0;
+    budgetStopReason = `작업 전체 시간 제한(${minutes}분)에 도달했습니다.`;
+  }
+  const persisted = persistContinuationSnapshot(deadlineStop ? '작업 시간 제한 도달 · 재개 상태 저장' : '실행 상한 도달 · 재개 상태 저장');
   const modelContent = (state.lastModelOutput || state.answerBuf).trim();
   // B41: the stop reason belongs in the answer body too. A run whose last step was a
   // tool call has no text, and the empty-reply fallback would hide why it stopped.
   const stopLine = budgetStopReason
     ? `멈춘 이유: ${budgetStopReason}`
-    : `멈춘 이유: 실행 단계 상한(${stepLimit} 스텝)에 도달했습니다.`;
+    : `멈춘 이유: 실행 단계 상한(${budget.stepLimit} 스텝)에 도달했습니다.`;
   const stopBody = modelContent
     ? `${modelContent}\n\n> ${stopLine}`
     : persisted.saved
@@ -1596,7 +1620,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     steps: state.steps,
     applicationNotice: {
       kind: 'continuation',
-      title: '실행 제한으로 중간 종료',
+      title: deadlineStop ? '작업 시간 제한으로 중간 종료' : '실행 제한으로 중간 종료',
       message: (persisted.saved
         ? `누적 ${persisted.snapshot.step} 오케스트레이션 스텝까지 진행했습니다. TODO와 Evidence 기반 재개 상태를 저장했습니다.`
         : `누적 ${persisted.snapshot.step} 오케스트레이션 스텝까지 진행했습니다. ${CONTINUATION_UNSAVED_NOTICE}`)

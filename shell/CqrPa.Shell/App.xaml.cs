@@ -373,6 +373,9 @@ public partial class App : Application
         if (_sessionStarted) ShellStartupLog.EndSession($"exit code={e.ApplicationExitCode}");
         _updatePolling?.Dispose();
         _singleInstance?.Dispose();
+        // No prompt is possible here (Windows logoff/shutdown, update exit, or after a confirmed
+        // exit that already stopped them): stop live chat runs briefly so they keep a stopped record.
+        if (_api is { OwnedProcessRunning: true }) ShellRunStopper.StopAllBlocking(_api.Port, ShellRunStopper.UnattendedWaitMs);
         _api?.Dispose();
         base.OnExit(e);
     }

@@ -136,7 +136,7 @@ try {
   assert.ok(clock, 'diagnostic carries the run clock');
   assert.equal(clock.steps, summaries[0].timings.filter((row) => row.phase === 'step').length);
   assert.ok(clock.steps > 0);
-  assert.ok(clock.remaining_ms <= clock.deadline_ms && clock.deadline_ms === 60 * 60 * 1000);
+  assert.ok(clock.remaining_ms <= clock.deadline_ms && clock.deadline_ms === 120 * 60 * 1000);
 } finally {
   console.info = originalInfo;
   if (oldFlag === undefined) delete process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS;

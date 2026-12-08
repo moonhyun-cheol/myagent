@@ -99,7 +99,20 @@ import { parseChatRequest } from '../chat/chat-orchestrator.js';
 import { resolveWorkspaceRootForMediaRequest, resolveWorkspaceRootForSession } from '../chat/session-context.js';
 import { validateScopeAllowedPaths } from '../sessions/scope-path-validation.js';
 import { clientAbortSignal } from '../chat/abort.js';
-import { activeChatRunInfo, beginChatRun, cancelChatRun, chatRunStopDetail, executeChatRun, ChatRunConflict, validChatRunId } from '../chat/chat-runs.js';
+import {
+  activeChatRunInfo,
+  beginChatRun,
+  cancelChatRun,
+  chatRunStopDetail,
+  executeChatRun,
+  ChatRunConflict,
+  listActiveChatSessionIds,
+  stopAllChatRuns,
+  stoppedRunNotice,
+  validChatRunId,
+} from '../chat/chat-runs.js';
+import { RUN_LIMITS } from '../runtime/limits-ledger.js';
+import { sseEvent } from '../chat/sse.js';
 import { ProjectStoreError } from '../projects/project-store.js';
 import { getUserMemoryStore, UserMemoryStoreError } from '../memory/user-memory-store.js';
 import { parseMultipart } from '../attachments/multipart.js';
@@ -358,6 +371,20 @@ export async function dispatchApiRequest(
           personalScheduler,
           personalSchedulerRuntime,
         }));
+      }
+
+      // Shell exit (redesign step 5): how many chat runs are live, and stop them all before exit.
+      if (method === 'GET' && url.pathname === '/system/runs/active') {
+        const sessions = listActiveChatSessionIds();
+        return sendJson(res, 200, { count: sessions.length, sessions });
+      }
+
+      if (method === 'POST' && url.pathname === '/system/runs/stop-all') {
+        const raw = await readBody(req);
+        const body = (raw.trim() ? JSON.parse(raw) : {}) as { wait_ms?: unknown };
+        const requested = typeof body.wait_ms === 'number' && Number.isFinite(body.wait_ms) ? body.wait_ms : RUN_LIMITS.shutdownConfirmedStopWaitMs;
+        const waitMs = Math.min(RUN_LIMITS.shutdownConfirmedStopWaitMs, Math.max(0, Math.floor(requested)));
+        return sendJson(res, 200, await stopAllChatRuns({ reason: 'shutdown', waitMs }));
       }
 
       if (method === 'GET' && url.pathname === '/system/work-environment/pending') {
@@ -3623,6 +3650,12 @@ export async function dispatchApiRequest(
             (runSignal) => orchestrator.handleStream(reqDoc, session, res, runSignal),
             (stopped) => sessionStore.finalizeStoppedRun(stopped));
         } finally {
+          // A deadline or app-exit stop is not requested by this client: end its stream with a
+          // terminal `stopped` event (the saved reply carries the reason) instead of a bare close.
+          if ((run.stopReason === 'deadline' || run.stopReason === 'shutdown') && !res.writableEnded) {
+            sseEvent(res, { type: 'stopped', partial: stoppedRunNotice(run.stopReason,
+              run.clock ? run.clock.deadlineAt - run.clock.startedAt : undefined) });
+          }
           if (!res.writableEnded) res.end();
         }
         return;

@@ -61,7 +61,9 @@ const expectedLedger = {
     maxAgentSteps: 100, stepBudgetExtension: 50, stepBudgetMaxAutoGrants: 2,
     stepBudgetTimeCheckIntervalMs: 1_800_000, stepBudgetAutoGrantMaxElapsedMs: 3_600_000,
     stepBudgetReviewTimeoutMs: 90_000, maxContinuationResumes: 5,
-    budgetConvergeFraction: 0.7, budgetFinalizeFraction: 0.9, taskDeadlineMs: 3_600_000,
+    budgetConvergeFraction: 0.7, budgetFinalizeFraction: 0.9, taskDeadlineMs: 7_200_000,
+    // Step 5 (run manager) additions; no d6d24c8 counterpart.
+    taskDeadlineGraceMs: 300_000, shutdownConfirmedStopWaitMs: 10_000, shutdownUnattendedStopWaitMs: 3_000,
   },
   PROVIDER_LIMITS: {
     agentStepTimeoutMs: 600_000, retryTotalWaitCapMs: 300_000, retryMaxSingleDelayMs: 300_000,
@@ -233,6 +235,13 @@ for (const v of samples) {
 
 // Provider retries: the newer key wins over the older Responses key.
 eq(retry.providerRetryLimit({ MY_AGENT_PROVIDER_RETRIES: '1', MY_AGENT_RESPONSES_RATE_LIMIT_RETRIES: '4' }), 1, 'retry key precedence');
+
+// Step 5: whole-task deadline and grace (new env keys, clamped).
+eq(ledger.taskDeadline({}), 7_200_000, 'task deadline default');
+eq(ledger.taskDeadline({ MY_AGENT_TASK_DEADLINE_MS: '5' }), 100, 'task deadline min');
+eq(ledger.taskDeadline({ MY_AGENT_TASK_DEADLINE_MS: 'x' }), 7_200_000, 'task deadline invalid');
+eq(ledger.taskDeadlineGrace({}), 300_000, 'task deadline grace default');
+eq(ledger.taskDeadlineGrace({ MY_AGENT_TASK_DEADLINE_GRACE_MS: '-1' }), 0, 'task deadline grace min');
 
 // (3) The ledger stays import-free, so no module can form a cycle through it.
 const ledgerSource = readFileSync(join(productRoot, 'core', 'src', 'runtime', 'limits-ledger.ts'), 'utf8');

@@ -90,7 +90,10 @@ const toolSignalStore = new AsyncLocalStorage<ToolRunContext>();
 /**
  * Run `fn` with `signal` as the current tool's stop signal (inherited by awaited helpers).
  * `deadlineAt` is the step-4-5 channel for the run deadline; helpers may read it with
- * `currentToolDeadline()`, but nothing cuts a tool on it yet (redesign step 5).
+ * `currentToolDeadline()`. Step 5 enforces the deadline through the run's stop signal
+ * (executeChatRun cancels at deadline + grace), so interruptible tools stop on `signal`;
+ * non-interruptible writes keep their own limits and run to completion. Tool timeouts are
+ * deliberately not shortened here: a cut-short git/write tool would leave partial state.
  */
 export function runWithToolSignal<T>(signal: AbortSignal | undefined, fn: () => T, deadlineAt?: number): T {
   return toolSignalStore.run({ signal, deadlineAt }, fn);

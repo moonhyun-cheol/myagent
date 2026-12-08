@@ -2,9 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { beginActiveWork, endActiveWork } from '../system/active-work-registry.js';
 import { withLlmUsageContext } from '../providers/llm-usage-log.js';
-import { RUN_LIMITS } from '../runtime/limits-ledger.js';
+import { taskDeadline, taskDeadlineGrace } from '../runtime/limits-ledger.js';
 
 export type ChatRunState = 'running' | 'cancelling' | 'stopped' | 'completed' | 'failed';
+/** Why a run was stopped: the user's stop button, the whole-task deadline, or app exit. */
+export type ChatRunStopReason = 'user' | 'deadline' | 'shutdown';
 export interface ChatRun {
   sessionId: string;
   runId: string;
@@ -17,27 +19,43 @@ export interface ChatRun {
   finalizePersistence?: () => void;
   /** When the user requested cancellation (ms epoch). */
   cancelRequestedAt?: number;
+  /** First cancellation reason wins. */
+  stopReason?: ChatRunStopReason;
+  /** Resolves after execution, stopped-record persistence and admission release. */
+  settled?: Promise<void>;
+  settle?: () => void;
   /** Tools currently executing inside this run (parallel calls allowed). */
   activeTools?: Map<number, { name: string; startedAt: number }>;
   diagnostics?: ChatRunDiagnostics;
   diagnosticStart?: number;
-  /** Whole-run clock. Recorded only (redesign step 3); no decision reads it yet. */
+  /** Whole-run clock (redesign step 3); step 5 enforces its deadline and keeps the step budget on it. */
   clock?: RunClock;
 }
 
 export type RunClockRetryKind = 'infra' | 'autoResume' | 'sameStep' | 'provider';
+/** Step budget of one ChatRun, shared by every attempt (infra retry, auto-resume) of that run. */
+export interface RunStepBudget {
+  stepLimit: number;
+  extensions: number;
+  autoGrants: number;
+  /** Next wall-time review, measured from RunClock.startedAt. */
+  nextTimeCheckMs: number;
+}
 /**
  * One clock per ChatRun: it survives infra retries, auto-resume and same-step retries
- * inside this run (unlike the step loop's per-attempt counters). A user 「이어서」 is a
- * new ChatRun; what the snapshot carried in is kept separately in `carried`.
+ * inside this run. A user 「이어서」 is a new ChatRun with a fresh deadline and budget;
+ * what the snapshot carried in is kept separately in `carried`.
  */
 export interface RunClock {
   readonly startedAt: number;
-  /** startedAt + RUN_LIMITS.taskDeadlineMs. Not enforced until redesign step 5. */
+  /** startedAt + task deadline: the step loop stops at the next step boundary. */
   readonly deadlineAt: number;
+  /** deadlineAt + grace: in-flight model calls and tools are cancelled (reason=deadline). */
+  readonly hardStopAt: number;
   steps: number;
   retries: Record<RunClockRetryKind, number>;
   carried?: { steps: number; elapsed_ms: number };
+  budget?: RunStepBudget;
 }
 
 export interface RunClockSnapshot {
@@ -49,9 +67,31 @@ export interface RunClockSnapshot {
   carried?: { steps: number; elapsed_ms: number };
 }
 
-export function createRunClock(now = Date.now(), deadlineMs = RUN_LIMITS.taskDeadlineMs): RunClock {
-  return { startedAt: now, deadlineAt: now + deadlineMs, steps: 0,
+export function createRunClock(now = Date.now(), deadlineMs = taskDeadline(), graceMs = taskDeadlineGrace()): RunClock {
+  return { startedAt: now, deadlineAt: now + deadlineMs, hardStopAt: now + deadlineMs + graceMs, steps: 0,
     retries: { infra: 0, autoResume: 0, sameStep: 0, provider: 0 } };
+}
+
+/** The step budget of the current ChatRun (created on first use); undefined outside a run. */
+export function runStepBudget(init: () => RunStepBudget, run = context.getStore()): RunStepBudget | undefined {
+  if (!run?.clock) return undefined;
+  return run.clock.budget ??= init();
+}
+
+/** True once the current ChatRun is past its whole-task deadline. */
+export function runDeadlineReached(run = context.getStore(), now = Date.now()): boolean {
+  return Boolean(run?.clock && now >= run.clock.deadlineAt);
+}
+
+/** Text appended to a run stopped by the system (not by the user's stop button). */
+export function stoppedRunNotice(reason: ChatRunStopReason | undefined, deadlineMs?: number): string {
+  const resume = '같은 대화에서 「이어서 진행」이라고 보내면 이어갈 수 있습니다.';
+  if (reason === 'deadline') {
+    const minutes = Math.max(1, Math.round((deadlineMs ?? taskDeadline()) / 60_000));
+    return `> 멈춘 이유: 작업 전체 시간 제한(${minutes}분)을 넘겨 실행 중이던 작업을 중지했습니다. ${resume}`;
+  }
+  if (reason === 'shutdown') return `> 멈춘 이유: MY Agent를 종료해 작업을 중지했습니다. ${resume}`;
+  return '';
 }
 
 export function noteRunClockStep(run = context.getStore()): void {
@@ -134,6 +174,7 @@ function emitChatRunDiagnostics(run: ChatRun): void {
       runId: run.runId,
       state: run.state,
       outcome: diagnostic.outcome,
+      stop_reason: run.stopReason,
       elapsed_ms: diagnostic.elapsed(),
       cleanup: diagnostic.cleanup,
       cancelling_ms: diagnostic.cancellationAt === undefined ? undefined : diagnostic.elapsed(diagnostic.cancellationAt),
@@ -240,6 +281,7 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   const now = Date.now();
   const run: ChatRun = { sessionId, runId, state: 'running', controller: new AbortController(), partial: '', updatedAt: now,
     clock: createRunClock(now) };
+  run.settled = new Promise<void>((resolve) => { run.settle = resolve; });
   if (process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS === '1') run.diagnosticStart = performance.now();
   reserve(run);
   active.set(sessionId, run);
@@ -248,22 +290,47 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   return run;
 }
 
-export function cancelChatRun(sessionId: string, runId: string): ChatRunState {
+export function cancelChatRun(sessionId: string, runId: string, reason: ChatRunStopReason = 'user'): ChatRunState {
   if (!validChatRunId(runId)) throw new ChatRunConflict('INVALID_RUN_ID');
   let run = runs.get(key(sessionId, runId));
   if (!run) {
     // Cancellation may overtake the stream request. Never cancel by session only.
-    run = { sessionId, runId, state: 'stopped', controller: new AbortController(), partial: '', updatedAt: Date.now() };
+    run = { sessionId, runId, state: 'stopped', controller: new AbortController(), partial: '', updatedAt: Date.now(), stopReason: reason };
     run.controller.abort();
     reserve(run);
   } else if (run.state === 'running') {
     run.state = 'cancelling';
     run.updatedAt = Date.now();
     run.cancelRequestedAt = run.updatedAt;
+    run.stopReason = reason;
     if (run.diagnostics) run.diagnostics.cancellationAt = performance.now();
     run.controller.abort();
   }
   return run.state;
+}
+
+export interface StopAllChatRunsResult {
+  /** Sessions whose run finished stopping (stopped record saved, admission released) in time. */
+  stopped: string[];
+  /** Sessions still finishing when the wait ended (e.g. a write tool running to completion). */
+  unconfirmed: string[];
+}
+
+/** Stop every active run like the stop button, then wait up to `waitMs` for them to settle. */
+export async function stopAllChatRuns(opts: { reason: ChatRunStopReason; waitMs: number }): Promise<StopAllChatRunsResult> {
+  const targets = [...active.values()];
+  for (const run of targets) cancelChatRun(run.sessionId, run.runId, opts.reason);
+  const settled = new Set<ChatRun>();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    Promise.all(targets.map((run) => (run.settled ?? Promise.resolve()).then(() => { settled.add(run); }))),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.max(0, opts.waitMs)); }),
+  ]);
+  if (timer) clearTimeout(timer);
+  return {
+    stopped: targets.filter((run) => settled.has(run)).map((run) => run.sessionId),
+    unconfirmed: targets.filter((run) => !settled.has(run)).map((run) => run.sessionId),
+  };
 }
 
 export async function executeChatRun<T>(
@@ -275,6 +342,12 @@ export async function executeChatRun<T>(
   const abort = () => { cancelChatRun(run.sessionId, run.runId); };
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
+  // Whole-task deadline: the step loop stops itself at the deadline; whatever is still in
+  // flight after the grace period (a hung model call, a slow tool) is cancelled here.
+  const hardStop = run.clock
+    ? setTimeout(() => { cancelChatRun(run.sessionId, run.runId, 'deadline'); }, Math.max(0, run.clock.hardStopAt - Date.now()))
+    : undefined;
+  hardStop?.unref?.();
   let failed = false;
   try {
     // Usage log: every AI call made while answering this question (agent steps, plain chat, images,
@@ -288,6 +361,7 @@ export async function executeChatRun<T>(
     return undefined;
   } finally {
     signal?.removeEventListener('abort', abort);
+    if (hardStop) clearTimeout(hardStop);
     // Keep admission locked until execution AND stopped-record persistence finish.
     // This callback is deliberately outside the cancelled async context.
     const cleanupStart = run.diagnostics && (run.finalizePersistence || run.controller.signal.aborted)
@@ -317,6 +391,7 @@ export async function executeChatRun<T>(
         run.diagnostics.cleanup = { elapsed_ms: run.diagnostics.elapsed(cleanupStart), outcome: cleanupThrew ? 'threw' : 'returned' };
       }
       emitChatRunDiagnostics(run);
+      run.settle?.();
     }
   }
 }

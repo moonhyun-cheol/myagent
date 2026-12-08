@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { assertChatRunWritable, currentChatRun, type ChatRun } from '../chat/chat-runs.js';
+import { assertChatRunWritable, currentChatRun, stoppedRunNotice, type ChatRun } from '../chat/chat-runs.js';
 import {
   SessionSqliteStore,
   type MessagePage,
@@ -656,8 +656,12 @@ export class SessionStore {
     const rec = this.load(run.sessionId);
     if (!rec || !rec.messages.some((m) => m.role === 'user' && m.run_id === run.runId)) return;
     const replies = rec.messages.filter((m) => m.role === 'assistant' && m.run_id === run.runId);
+    // A run stopped by the deadline or app exit says why; the user's own stop stays "(중지됨)".
+    const notice = stoppedRunNotice(run.stopReason, run.clock ? run.clock.deadlineAt - run.clock.startedAt : undefined);
     if (replies.length) {
       for (const message of replies) { message.status = 'stopped'; message.model_exclude = true; }
+      const last = replies[replies.length - 1];
+      if (notice && !last.content.includes(notice)) last.content = [last.content.trim(), notice].filter(Boolean).join('\n\n');
     } else {
       const activities = this.pendingToolActivity.get(rec.id);
       const timeline = this.pendingWorkTimeline.get(rec.id);
@@ -666,9 +670,9 @@ export class SessionStore {
       rec.messages.push({
         role: 'assistant',
         // A submitted (paid) video job always keeps the cost/retrieve notice, even with partial text.
-        content: videoJob
-          ? [run.partial.trim(), VIDEO_STOPPED_NOTICE].filter(Boolean).join('\n\n')
-          : run.partial.trim() || '(중지됨)',
+        content: (videoJob
+          ? [run.partial.trim(), VIDEO_STOPPED_NOTICE, notice]
+          : [run.partial.trim(), notice]).filter(Boolean).join('\n\n') || '(중지됨)',
         at: new Date().toISOString(),
         run_id: run.runId,
         reply_to_run_id: run.runId,

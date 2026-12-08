@@ -124,13 +124,14 @@ assert.match(tNote, /지시: 원인부터 읽어라/);
 
 // Wiring: step loop asks the host at the cap; orchestrator implements A안 with an approval card.
 const stepLoop = readFileSync(new URL('../core/src/agent/agent-run-step-loop.ts', import.meta.url), 'utf8');
-assert.match(stepLoop, /(?:while \(|if \(!\()state\.steps < stepLimit \|\| await extendStepBudget\(\)\)/);
-assert.match(stepLoop, /resolveAgentBudgetBand\(state\.steps, stepLimit\)/);
+// Step 5: the budget lives on the run clock (budgetSteps/budget.*) so retries continue it.
+assert.match(stepLoop, /if \(!\(budgetSteps\(\) < budget\.stepLimit \|\| await extendStepBudget\(\)\)\) break;/);
+assert.match(stepLoop, /resolveAgentBudgetBand\(budgetSteps\(\), budget\.stepLimit\)/);
 assert.match(stepLoop, /lastModelOutput: \(state\.lastModelOutput \|\| state\.answerBuf\)\.trim\(\),\s*resources,/);
 assert.match(stepLoop, /buildStepBudgetResources\(\s*calculateLlmUsageCost\(state\.llmUsage/);
-assert.match(stepLoop, /runElapsedMs\(\) >= nextTimeCheckMs/);
+assert.match(stepLoop, /runElapsedMs\(\) >= budget\.nextTimeCheckMs/);
 assert.match(stepLoop, /if \(!await extendStepBudget\('time'\)\) break;/);
-assert.match(stepLoop, /state\.opts\.onStepBudgetExhausted && state\.steps > 0/, 'no handler → no time stop');
+assert.match(stepLoop, /state\.opts\.onStepBudgetExhausted && budgetSteps\(\) > 0/, 'no handler → no time stop');
 assert.match(stepLoop, /elapsedMs,\s*trigger,/);
 const orch = readFileSync(new URL('../core/src/chat/chat-orchestrator.ts', import.meta.url), 'utf8');
 assert.match(orch, /onStepBudgetExhausted: async/);
