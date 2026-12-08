@@ -4,6 +4,7 @@
  * content as data inside an explicit envelope, and network destinations the user
  * did not name need a run-scoped approval before the agent goes there.
  */
+import { LAZY_MCP_HELPER_NAMES } from './mcp-lazy-catalog.js';
 
 /** Browser tools whose result carries page-derived text (titles, snapshot, page text, eval). */
 const BROWSER_CONTENT_TOOLS = new Set([
@@ -55,13 +56,21 @@ export function mcpServerIdFromTool(
   ids: Iterable<string> = knownMcpServerIds,
 ): string | null {
   if (!/^mcp_.+_.+$/.test(toolName)) return null;
+  const configured = matchMcpServerId(toolName, ids);
+  if (configured) return configured;
+  // Lazy-catalog helpers (mcp_find_tools / mcp_tool_schema / mcp_call) are local: they read
+  // the cached catalog and never reach a server by themselves (mcp_call is unwrapped to the
+  // real tool first), so they need no network grant.
+  if (LAZY_MCP_HELPER_NAMES.has(toolName)) return null;
   // Unregistered names keep the legacy split so they are still labelled and gated as MCP.
-  return matchMcpServerId(toolName, ids) ?? /^mcp_([a-zA-Z0-9_-]+)_(.+)$/.exec(toolName)?.[1] ?? null;
+  return /^mcp_([a-zA-Z0-9_-]+)_(.+)$/.exec(toolName)?.[1] ?? null;
 }
 
 export function untrustedSourceForTool(toolName: string): UntrustedSource | null {
   if (BROWSER_CONTENT_TOOLS.has(toolName)) return 'web';
   if (mcpServerIdFromTool(toolName)) return 'mcp';
+  // Helper results carry server-authored tool descriptions: still MCP data, not instructions.
+  if (LAZY_MCP_HELPER_NAMES.has(toolName)) return 'mcp';
   // Remote command output is whatever the server prints (logs, file contents).
   if (toolName === 'ssh_exec') return 'ssh';
   return null;

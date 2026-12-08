@@ -20,6 +20,16 @@ type ServerDraft = {
 
 const EMPTY_DRAFT: ServerDraft = { id: '', url: '', authToken: '' };
 
+const EXPOSE_OPTIONS: Array<{ value: NonNullable<UserMcpServerItem['expose']>; label: string }> = [
+  { value: 'auto', label: '자동 (작으면 모두, 크면 필요할 때)' },
+  { value: 'lazy', label: '필요할 때만 찾아서 사용' },
+  { value: 'eager', label: '항상 모두 넣기' },
+];
+
+function formatKb(bytes: number): string {
+  return bytes >= 1024 ? `${Math.round(bytes / 1024)}KB` : `${bytes}B`;
+}
+
 export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
   const [servers, setServers] = useState<UserMcpServerItem[]>([]);
   const [draft, setDraft] = useState<ServerDraft>(EMPTY_DRAFT);
@@ -114,6 +124,9 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
         ...current,
         [server.id]: result.ok
           ? `연결됨 · capability tool ${result.tool_count ?? 0}개`
+            + (typeof result.catalog_bytes === 'number'
+              ? ` · 도구 설명서 ${formatKb(result.catalog_bytes)} → ${result.exposure === 'lazy' ? '필요할 때만 찾아서 사용' : '매 요청에 모두 넣음'}`
+              : '')
           : `실패 · ${result.error || '응답 없음'}`,
       }));
     } catch (error) {
@@ -247,6 +260,13 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
                   <label className="text-[11px] text-muted md:col-span-2">
                     MCP 인증 토큰
                     <input type="password" value={selectedServer.authToken ?? ''} onChange={(event) => updateServer(selectedIndex, { authToken: event.target.value || undefined, authConfigured: Boolean(event.target.value) })} disabled={readOnly || busy} placeholder={selectedServer.authConfigured ? '저장된 토큰 유지 · 변경할 때만 입력' : 'Bearer 토큰'} className="mt-1 w-full rounded-lg border border-line bg-panel px-2.5 py-2 font-mono text-xs text-text outline-none focus:border-accent disabled:opacity-60" />
+                  </label>
+                  <label className="text-[11px] text-muted md:col-span-2">
+                    도구 목록 넣는 방식
+                    <select value={selectedServer.expose ?? 'auto'} onChange={(event) => updateServer(selectedIndex, { expose: event.target.value as UserMcpServerItem['expose'] })} disabled={readOnly || busy} className="mt-1 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs text-text outline-none focus:border-accent disabled:opacity-60">
+                      {EXPOSE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                    <span className="mt-1 block text-[10px] text-muted">도구가 많은 서버는 매 요청에 설명서를 모두 넣으면 비용이 커집니다. 자동은 도구 설명서가 20KB 이하일 때만 모두 넣습니다.</span>
                   </label>
                 </div>
                 {testResults[selectedServer.id] ? <p className="mt-2 text-xs text-muted">{testResults[selectedServer.id]}</p> : null}

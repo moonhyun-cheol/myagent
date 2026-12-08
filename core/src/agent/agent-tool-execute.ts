@@ -48,7 +48,8 @@ import {
   setAgentPluginEnabled,
 } from './agent-plugin-store.js';
 import { runAgentPluginAsync } from './agent-plugin-runner.js';
-import { callUserMcpToolWithImages } from './user-mcp.js';
+import { callUserMcpToolWithImages, runLazyMcpHelper } from './user-mcp.js';
+import { LAZY_MCP_HELPER_NAMES, unwrapLazyMcpCall } from './mcp-lazy-catalog.js';
 import { readToolImage, toolImageFromBase64 } from './tool-image.js';
 import { resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
 import { runWorkspaceTestsAsync, runWorkspaceDiagnosticsAsync } from './run-verification-async.js';
@@ -310,7 +311,8 @@ export async function executeAgentTool(
 ): Promise<{ output: string; label: string; followUpImage?: string; followUpImages?: string[] }> {
   assertChatRunWritable();
   throwIfAborted(ctx?.signal);
-  const normalized = normalizeToolCall(call);
+  // Direct callers (outside the step loop) get the same mcp_call → real tool mapping.
+  const normalized = normalizeToolCall(unwrapLazyMcpCall(normalizeToolCall(call), ctx?.cqrRoot));
   const id = randomUUID();
   const cancellable = ['run_terminal', 'run_tests', 'run_diagnostics'].includes(normalized.function.name) && !!ctx?.sessionId;
   const activity = createToolActivity(id, normalized.function.name,
@@ -1802,6 +1804,9 @@ async function executeAgentToolInner(
         return { label: `download isolated ${saved.relative}`, output: JSON.stringify(saved, null, 2) };
       }
       default: {
+        if (LAZY_MCP_HELPER_NAMES.has(name) && ctx?.cqrRoot) {
+          return { label: name, output: await runLazyMcpHelper(ctx.cqrRoot, name, args as Record<string, unknown>) };
+        }
         if (name.startsWith('mcp_') && ctx?.cqrRoot) {
           const result = await callUserMcpToolWithImages(
             ctx.cqrRoot,

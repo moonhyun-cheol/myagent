@@ -11,6 +11,7 @@
  */
 import { appendAgentAuditEvent, type AgentWebAuditFields } from './agent-audit-ledger.js';
 import { summarizeAgentToolResult } from './agent-tool-result.js';
+import { LAZY_MCP_HELPER_NAMES } from './mcp-lazy-catalog.js';
 
 export type WebAuditTarget = AgentWebAuditFields['target'];
 export type WebAuditOutcome = AgentWebAuditFields['outcome'];
@@ -21,6 +22,8 @@ const ISOLATED_ONLY_BROWSER_TOOLS = new Set([
 ]);
 
 export function isAuditedWebTool(name: string): boolean {
+  // Lazy-catalog helpers read the local cache; the real MCP call (after mcp_call unwrap) is audited.
+  if (LAZY_MCP_HELPER_NAMES.has(name)) return false;
   return name.startsWith('browser_') || name === 'save_web_asset' || name.startsWith('mcp_');
 }
 

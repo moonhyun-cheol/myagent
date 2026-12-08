@@ -10,12 +10,33 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { AgentToolDefinition } from './agent-tool-types.js';
 import { TOOL_IMAGE_MAX_BYTES, TOOL_IMAGE_MAX_COUNT, toolImageFromBase64 } from './tool-image.js';
 import { formatUntrustedMcpDescription, rememberUserMcpServerIds } from './untrusted-content.js';
+import {
+  LAZY_MCP_CALL,
+  LAZY_MCP_FIND,
+  LAZY_MCP_SCHEMA,
+  clearLazyMcpServer,
+  compactJsonSchema,
+  findLazyMcpTool,
+  isMcpExposeMode,
+  lazyMcpHelperDefinitions,
+  lazyMcpServerSummary,
+  lazyMcpTools,
+  mcpToolFullName,
+  resolveLazyMcpToolName,
+  retainLazyMcpServers,
+  setLazyMcpServerTools,
+  shouldExposeEagerly,
+  type LazyMcpTool,
+  type McpExposeMode,
+} from './mcp-lazy-catalog.js';
 
 export type UserMcpServerConfig = {
   id: string;
   url: string;
   authToken?: string;
   enabled?: boolean;
+  /** Tool catalog exposure: auto (by size, default) / lazy (find+call) / eager (all tools). */
+  expose?: McpExposeMode;
 };
 
 export type UserMcpConfigFile = {
@@ -42,6 +63,7 @@ function parseServers(raw: { servers?: unknown[] } | null | undefined): UserMcpS
       url: String(server.url ?? '').trim(),
       authToken: typeof server.authToken === 'string' ? server.authToken.trim() : undefined,
       enabled: server.enabled !== false,
+      ...(isMcpExposeMode(server.expose) && server.expose !== 'auto' ? { expose: server.expose } : {}),
     }))
     .filter((server) => server.id && server.url);
 }
@@ -76,8 +98,7 @@ function sessionKey(cqrRoot: string, server: UserMcpServerConfig): string {
 }
 
 function toolName(serverId: string, name: string): string {
-  const safe = name.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 48);
-  return `mcp_${serverId}_${safe}`.slice(0, 64);
+  return mcpToolFullName(serverId, name);
 }
 
 export async function connectUserMcpServer(
@@ -113,38 +134,148 @@ export async function closeUserMcpServer(cqrRoot: string, serverId: string): Pro
     }
     sessions.delete(key);
   }
+  clearLazyMcpServer(cqrRoot, serverId);
 }
 
-/** Best-effort list tools from enabled remote MCP servers. */
+/**
+ * Best-effort list tools from enabled remote MCP servers.
+ * Small servers are expanded tool by tool; large ones (auto, or `expose: lazy`) are kept in
+ * the lazy catalog and reached through mcp_find_tools / mcp_tool_schema / mcp_call.
+ */
 export async function listUserMcpToolDefinitions(
   cqrRoot: string,
 ): Promise<AgentToolDefinition[]> {
   const cfg = loadUserMcpConfig(cqrRoot);
   const out: AgentToolDefinition[] = [];
+  const lazyServers: string[] = [];
   for (const server of cfg.servers) {
     if (server.enabled === false) continue;
     try {
       const client = await connectUserMcpServer(cqrRoot, server);
       const listed = await client.listTools();
+      const defs: AgentToolDefinition[] = [];
+      const lazy: LazyMcpTool[] = [];
       for (const t of listed.tools ?? []) {
         const name = toolName(server.id, t.name);
-        out.push({
+        const parameters = (t.inputSchema as Record<string, unknown>) || { type: 'object', properties: {} };
+        defs.push({
           type: 'function',
           function: {
             name,
             // Server-authored text sits in every turn's tool catalog: label it as data.
             description: formatUntrustedMcpDescription(server.id, t.description || t.name),
-            parameters:
-              (t.inputSchema as Record<string, unknown>)
-              || { type: 'object', properties: {} },
+            parameters,
           },
         });
+        lazy.push({ name, serverId: server.id, rawName: t.name, description: t.description || t.name, parameters });
+      }
+      const catalogBytes = defs.reduce((n, d) => n + Buffer.byteLength(JSON.stringify(d), 'utf8'), 0);
+      if (shouldExposeEagerly(server.expose, catalogBytes)) {
+        out.push(...defs);
+      } else if (lazy.length) {
+        setLazyMcpServerTools(cqrRoot, server.id, lazy);
+        lazyServers.push(server.id);
       }
     } catch {
       /* offline / bad config — skip that server */
     }
   }
+  retainLazyMcpServers(cqrRoot, lazyServers);
+  if (lazyServers.length) out.push(...lazyMcpHelperDefinitions(lazyMcpServerSummary(cqrRoot)));
   return out;
+}
+
+function helperError(error: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ ok: false, error, ...extra });
+}
+
+function oneLine(text: string, max: number): string {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/**
+ * mcp_find_tools / mcp_tool_schema / mcp_call (unresolved). Server-authored text in the
+ * result is untrusted data; the tool output envelope labels it as MCP content.
+ */
+export async function runLazyMcpHelper(
+  cqrRoot: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  if (!lazyMcpTools(cqrRoot).length) await listUserMcpToolDefinitions(cqrRoot);
+  const pool = lazyMcpTools(cqrRoot);
+  if (!pool.length) {
+    return helperError('no lazy MCP server is connected (servers may be offline, disabled, or fully expanded in the tool list)');
+  }
+  if (name === LAZY_MCP_FIND) {
+    const server = typeof args.server === 'string' ? args.server.trim() : '';
+    const words = (typeof args.query === 'string' ? args.query : '')
+      .toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(args.limit) || 25)));
+    const scored = pool
+      .filter((t) => !server || t.serverId === server)
+      .map((t) => {
+        const hayName = `${t.rawName} ${t.name}`.toLowerCase();
+        const hayDesc = t.description.toLowerCase();
+        let score = 0;
+        for (const w of words) {
+          if (hayName.includes(w)) score += 3;
+          else if (hayDesc.includes(w)) score += 1;
+          else return null;
+        }
+        return { t, score };
+      })
+      .filter((row): row is { t: LazyMcpTool; score: number } => row !== null)
+      .sort((a, b) => b.score - a.score || (a.t.name < b.t.name ? -1 : a.t.name > b.t.name ? 1 : 0));
+    const page = scored.slice(offset, offset + limit);
+    return JSON.stringify({
+      ok: true,
+      total: scored.length,
+      offset,
+      returned: page.length,
+      next_offset: offset + page.length < scored.length ? offset + page.length : null,
+      tools: page.map(({ t }) => ({ tool: t.name, server: t.serverId, description: oneLine(t.description, 200) })),
+      next: 'mcp_tool_schema {tool} for the input shape, then mcp_call {tool, arguments}.',
+    });
+  }
+  if (name === LAZY_MCP_SCHEMA) {
+    const full = resolveLazyMcpToolName(args.tool, args.server, cqrRoot);
+    const tool = full ? findLazyMcpTool(full, cqrRoot) : null;
+    if (!tool) return helperError(`unknown lazy MCP tool: ${String(args.tool ?? '')}`, { hint: 'Use mcp_find_tools to get the exact tool name.' });
+    // Optional dot path into nested `properties` (e.g. "before.inspection") for schemas
+    // too large to show whole; the outline result names the fields that can be opened.
+    const property = typeof args.property === 'string' ? args.property.trim() : '';
+    let target: unknown = tool.parameters;
+    for (const key of property ? property.split('.') : []) {
+      const props = (target && typeof target === 'object' ? (target as Record<string, unknown>).properties : undefined) as Record<string, unknown> | undefined;
+      target = props && typeof props === 'object' ? props[key] : undefined;
+      if (!target) return helperError(`no property "${property}" in ${tool.name}`, { hint: 'Use a field name listed in the parent schema properties.' });
+    }
+    const compact = compactJsonSchema(target as Record<string, unknown>);
+    return JSON.stringify({
+      ok: true,
+      tool: tool.name,
+      server: tool.serverId,
+      ...(property ? { property } : {}),
+      description: oneLine(tool.description, 1_500),
+      input_schema: compact.schema,
+      schema_bytes: compact.bytes,
+      original_schema_bytes: compact.original_bytes,
+      ...(compact.truncated
+        ? { outline_only: true, hint: 'Call mcp_tool_schema again with property="<field>" (dot path) to see one field in full.' }
+        : {}),
+      next: `mcp_call {"tool":"${tool.name}","arguments":{...}}`,
+    });
+  }
+  if (name === LAZY_MCP_CALL) {
+    // Reached only when the call could not be unwrapped to a real MCP tool.
+    return helperError(`mcp_call could not resolve tool: ${String(args.tool ?? '(missing)')}`, {
+      hint: 'Pass {"tool": "<exact name from mcp_find_tools>", "arguments": {...}}. arguments must be an object.',
+    });
+  }
+  return helperError(`unknown helper: ${name}`);
 }
 
 export type UserMcpToolResult = { output: string; followUpImages?: string[] };
@@ -266,6 +397,7 @@ export function formatUserMcpServersJson(cqrRoot: string): string {
         url: server.url,
         enabled: server.enabled !== false,
         authConfigured: Boolean(server.authToken),
+        expose: server.expose ?? 'auto',
       })),
       note: 'Remote MCP only. MY Agent stores the MCP URL and MCP token; API credentials stay on the MCP/API server.',
     },
@@ -278,7 +410,16 @@ export function formatUserMcpServersJson(cqrRoot: string): string {
 export async function probeUserMcpServer(
   cqrRoot: string,
   serverId: string,
-): Promise<{ ok: boolean; tool_count?: number; tools?: string[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  tool_count?: number;
+  tools?: string[];
+  /** Bytes the full tool list would add to every request. */
+  catalog_bytes?: number;
+  /** What a chat run does with this server under its current expose setting. */
+  exposure?: 'eager' | 'lazy';
+  error?: string;
+}> {
   const id = normalizeId(String(serverId || ''));
   if (!id) return { ok: false, error: 'server id required' };
   const server = loadUserMcpConfig(cqrRoot).servers.find((item) => item.id === id);
@@ -286,10 +427,20 @@ export async function probeUserMcpServer(
   try {
     const client = await connectUserMcpServer(cqrRoot, { ...server, enabled: true });
     const listed = await client.listTools();
+    const catalogBytes = (listed.tools ?? []).reduce((n, t) => n + Buffer.byteLength(JSON.stringify({
+      type: 'function',
+      function: {
+        name: toolName(server.id, t.name),
+        description: formatUntrustedMcpDescription(server.id, t.description || t.name),
+        parameters: t.inputSchema || { type: 'object', properties: {} },
+      },
+    }), 'utf8'), 0);
     return {
       ok: true,
       tool_count: listed.tools?.length ?? 0,
       tools: (listed.tools ?? []).map((tool) => tool.name).slice(0, 40),
+      catalog_bytes: catalogBytes,
+      exposure: shouldExposeEagerly(server.expose, catalogBytes) ? 'eager' : 'lazy',
     };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

@@ -2962,6 +2962,8 @@ export interface UserMcpServerItem {
   authToken?: string;
   authConfigured?: boolean;
   enabled?: boolean;
+  /** Tool list in each request: auto (by size) / lazy (search when needed) / eager (all tools). */
+  expose?: 'auto' | 'lazy' | 'eager';
 }
 
 export async function listUserMcpServers(): Promise<{
@@ -3012,7 +3014,7 @@ export async function saveUserMcpServers(
 
 export async function testUserMcpServer(
   id: string,
-): Promise<{ ok: boolean; tool_count?: number; tools?: string[]; error?: string }> {
+): Promise<{ ok: boolean; tool_count?: number; tools?: string[]; catalog_bytes?: number; exposure?: 'eager' | 'lazy'; error?: string }> {
   const res = await fetch('/mcp/servers/test', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -3022,6 +3024,8 @@ export async function testUserMcpServer(
     ok?: boolean;
     tool_count?: number;
     tools?: string[];
+    catalog_bytes?: number;
+    exposure?: 'eager' | 'lazy';
     error?: string;
     message?: string;
   };
@@ -3035,6 +3039,8 @@ export async function testUserMcpServer(
     ok: data.ok !== false,
     tool_count: data.tool_count,
     tools: data.tools,
+    catalog_bytes: data.catalog_bytes,
+    exposure: data.exposure,
     error: data.error,
   };
 }

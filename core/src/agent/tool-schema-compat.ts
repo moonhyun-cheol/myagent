@@ -1,5 +1,6 @@
 import type { AgentToolCall, AgentToolDefinition } from './tools.js';
 import { normalizeToolCall } from './tools.js';
+import { LAZY_MCP_CALL, findLazyMcpTool, unwrapLazyMcpCall } from './mcp-lazy-catalog.js';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -174,12 +175,21 @@ export function applyToolSchemaCompat(
   call: AgentToolCall,
   tools: AgentToolDefinition[],
 ): ToolSchemaCompatResult {
-  const normalized = normalizeToolCall(call);
+  const first = normalizeToolCall(call);
+  // Lazy MCP: `mcp_call {tool, arguments}` becomes the real `mcp_{server}_{tool}` call here,
+  // so loop guard, validation, approval, stop and audit all see the real tool.
+  const unwrapped = unwrapLazyMcpCall(first);
+  const normalized = unwrapped === first ? first : normalizeToolCall(unwrapped);
   const schemaMap = buildSchemaMap(tools);
+  const lazySchema = (name: string) => (schemaMap.has(name) ? undefined : findLazyMcpTool(name)?.parameters);
+  if (!schemaMap.has(normalized.function.name)) {
+    const lazy = lazySchema(normalized.function.name);
+    if (lazy) schemaMap.set(normalized.function.name, lazy);
+  }
   let args = normalizeArgKeys(parseArguments(normalized.function.arguments), schemaMap.get(normalized.function.name));
 
   let toolCall = normalized;
-  let reroutedFrom: string | undefined;
+  let reroutedFrom: string | undefined = unwrapped === first ? undefined : LAZY_MCP_CALL;
   const rerouted = tryRerouteEditToWrite(normalized, args);
   if (rerouted) {
     toolCall = rerouted;
