@@ -223,6 +223,20 @@ export class UserSkillStore {
     }
   }
 
+  /** Prompt file (and package folder for ZIP skills) used by readPrompt — for prompt shaping/scan. */
+  promptSource(id: string): { file: string; packageDir?: string } | null {
+    const safe = sanitizeSkillId(id);
+    if (!safe) return null;
+    const rec = this.loadIndex().skills.find((skill) => skill.id === safe);
+    if (rec?.install_kind === 'package') {
+      const packageDir = this.packagePath(safe);
+      const file = path.join(packageDir, 'SKILL.md');
+      return existsSync(file) ? { file, packageDir } : null;
+    }
+    const file = this.promptPath(safe);
+    return existsSync(file) ? { file } : null;
+  }
+
   private promptPath(id: string): string {
     return path.join(this.skillsDir, `${id}.md`);
   }

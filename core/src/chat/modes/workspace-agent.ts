@@ -25,7 +25,7 @@ import { extractLockedConstraintsFromText } from '../../agent/agent-locked-const
 import { ensureDebugLogGitignore } from '../../sessions/workspace-scratch-gitignore.js';
 import { isSelfWorkspace, stripCqrSelfSkillSections } from '../../agent/agent-product-memory.js';
 import { formatDebugIngestNote, registerDebugIngest } from '../../agent/agent-debug-ingest.js';
-import { resolveLlmSkillMode, resolveSkillSystemPrompt } from '../../skills/chat-skill-flow.js';
+import { resolveLlmSkillMode, resolveSkillSystemPromptWithResources } from '../../skills/chat-skill-flow.js';
 import { appendBrandManualIfNeeded } from '../../providers/brand-manual-context.js';
 import { runMarOrCodeAgent } from '../../agent/agent-mar-runtime.js';
 
@@ -276,11 +276,18 @@ export async function runWorkspaceCodeAgent(opts: {
 
   const provider = resolveCodeAgentProvider(configPath, providerStore, resolved);
   const skillMode = resolveLlmSkillMode(routing.mode);
+  // File tools exist only with a bound folder: only then may author-marked reference sections
+  // become read_file pointers (and package files be listed). The pointed skill files are
+  // pre-approved for reading so following a pointer does not raise an external-read card.
+  const skillPrompt = skillMode
+    ? resolveSkillSystemPromptWithResources(skillMode, cqrRoot, {
+        workspaceRoot,
+        references: fileAccess === 'none' ? 'inline' : 'pointer',
+      })
+    : null;
   const systemPrompt = await appendBrandManualIfNeeded(
     cqrRoot,
-    skillMode
-      ? resolveSkillSystemPrompt(skillMode, cqrRoot, { workspaceRoot }) ?? undefined
-      : undefined,
+    skillPrompt?.text,
   );
   // Always-on agent-tier index (tree + repo-map); query hits added inside code-agent.
   const editorSnippet = buildEditorContextSnippet(req?.editor_context);
@@ -400,6 +407,7 @@ export async function runWorkspaceCodeAgent(opts: {
     continuationRetry: continuationRetry === true,
     imageDataUrls: opts.imageDataUrls,
     extraSystemNotes: lockSystemNotes,
+    preapprovedReadRoots: skillPrompt?.readRoots,
     onThought: callbacks?.onThought,
     onToolActivity: (row) => {
       activities.set(row.id, row);

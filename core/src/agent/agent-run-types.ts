@@ -107,6 +107,11 @@ export interface CodeAgentOptions extends CodeAgentCallbacks {
   workspaceBehavior?: WorkspaceBehavior;
   /** Extra system notes prepended after skill prompt. */
   extraSystemNotes?: string[];
+  /**
+   * Read-only paths outside the workspace the run may read without an external-read card
+   * (the selected skill's own reference files / package folder). Never write grants.
+   */
+  preapprovedReadRoots?: string[];
   /** Autopilot: continuous tool loop (no mid-task 「다음 조치」 stops). */
   autopilot?: boolean;
   /**

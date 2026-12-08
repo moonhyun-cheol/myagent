@@ -126,7 +126,7 @@ import {
   MAX_SELF_CORRECTION_STREAK,
   toolOutputAlreadyHasCorrection,
 } from './tool-self-correction.js';
-import { assertDevWorkspaceRootReadable } from '../security/dev-workspace-guard.js';
+import { assertDevWorkspaceRootReadable, normalizeWorkspacePath } from '../security/dev-workspace-guard.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { applyToolSchemaCompat } from './tool-schema-compat.js';
 import {
@@ -284,6 +284,9 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   const toolTrace: NonNullable<AgentPerfSnapshot['tool_trace']> = [];
   const approvalTrace: NonNullable<AgentPerfSnapshot['approval_trace']> = [];
   const approvedExternalReadRoots = new Set<string>();
+  for (const root of opts.preapprovedReadRoots ?? []) {
+    if (typeof root === 'string' && root.trim()) approvedExternalReadRoots.add(normalizeWorkspacePath(root));
+  }
   const approvedNetworkGrants = new Set<string>();
   let approvalWaitMs = 0;
   const llmUsage: NonNullable<AgentPerfSnapshot['usage']> = {

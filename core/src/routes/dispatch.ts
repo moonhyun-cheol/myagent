@@ -132,6 +132,7 @@ import {
   getSkillSystemPromptByMode,
 } from '../skills/skill-registry.js';
 import { UserSkillError } from '../skills/user-skill-store.js';
+import { scanSkillPromptSize, scanSkillPromptSizes } from '../skills/skill-size-scan.js';
 import {
   installAgentPlugin,
   installAgentPluginFromTemplate,
@@ -638,6 +639,12 @@ export async function dispatchApiRequest(
         const pickerDefault = (llmRuntime as { default_model?: string })?.default_model;
         if (pickerDefault) modelIdsForMismatch.push(String(pickerDefault));
         const contextMismatches = listContextLimitMismatches([...new Set(modelIdsForMismatch)].slice(0, 40));
+        let skillsSize: unknown;
+        try {
+          skillsSize = scanSkillPromptSizes(cqrRoot);
+        } catch (e) {
+          skillsSize = { error: e instanceof Error ? e.message : String(e) };
+        }
         return sendJson(res, 200, {
           product: 'MY Agent',
           version: appVersion,
@@ -663,6 +670,7 @@ export async function dispatchApiRequest(
             brief: formatAuditSummaryBrief(agentAudit),
             ...agentAudit,
           },
+          skills_size: skillsSize,
           deploy_parity: {
             all_skill_features: (
               [
@@ -2806,12 +2814,19 @@ export async function dispatchApiRequest(
             return sendJson(res, 400, { error: 'SKILL_ZIP_PATH_REQUIRED', message: 'ZIP 파일 경로를 입력하세요.' });
           }
           const rec = userSkillStore.installPackage(body.zip_path, isBundledSkillId);
+          let sizeReport: ReturnType<typeof scanSkillPromptSize> = null;
+          try {
+            sizeReport = scanSkillPromptSize(`user:${rec.id}`, cqrRoot);
+          } catch {
+            sizeReport = null;
+          }
           return sendJson(res, 201, {
             ...rec,
             mode: `user:${rec.id}`,
             source: 'user',
             editable: false,
             removable: true,
+            ...(sizeReport ? { size_report: sizeReport } : {}),
           });
         } catch (e: unknown) {
           if (e instanceof UserSkillError) {

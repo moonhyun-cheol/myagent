@@ -1,6 +1,7 @@
 import type { ChatMode, RouteDecision } from '../router/types.js';
 import { SKILL_CHAT_MODES } from '../router/types.js';
-import { getSkillSystemPromptByMode } from './skill-registry.js';
+import { getShapedSkillPromptByMode } from './skill-registry.js';
+import type { SkillReferenceMode } from './skill-prompt-shaping.js';
 import { isOrgSkillMode } from './organization-skill-store.js';
 import { isUserSkillMode } from './user-skill-store.js';
 import { augmentSkillSystemPrompt } from './skill-routing-augment.js';
@@ -40,6 +41,11 @@ export function isStreamableLlmSkillMode(mode: string): boolean {
 export type ResolveSkillSystemPromptOptions = {
   /** When set, product-layout skill sections apply only to the product workspace. */
   workspaceRoot?: string;
+  /**
+   * `pointer` only for runs that have file tools: author-marked reference sections become
+   * read_file pointers and package files are listed. Default `inline` keeps the full text.
+   */
+  references?: SkillReferenceMode;
 };
 
 function skillsDefaultsDir(): string {
@@ -69,7 +75,17 @@ export function resolveSkillSystemPrompt(
   cqrRoot: string,
   opts?: ResolveSkillSystemPromptOptions,
 ): string | null {
-  let base = getSkillSystemPromptByMode(mode, cqrRoot);
+  return resolveSkillSystemPromptWithResources(mode, cqrRoot, opts)?.text ?? null;
+}
+
+/** Skill prompt plus the skill files/folders its pointers refer to (read pre-approval). */
+export function resolveSkillSystemPromptWithResources(
+  mode: ChatMode,
+  cqrRoot: string,
+  opts?: ResolveSkillSystemPromptOptions,
+): { text: string; readRoots: string[] } | null {
+  const shaped = getShapedSkillPromptByMode(mode, cqrRoot, { references: opts?.references ?? 'inline' });
+  let base = shaped?.text ?? null;
   if (!base) return null;
   const selfProductMemory =
     opts?.workspaceRoot != null
@@ -93,5 +109,5 @@ Ignore prior chat turns that were not produced under this same org skill mode.
 Do not continue casual fashion-list / blog-concept formats from earlier messages.
 Follow this skill's OUTPUT CONTRACT / CONCEPT_CORE (or equivalent) exactly for this turn.`;
   }
-  return base;
+  return { text: base, readRoots: shaped?.readRoots ?? [] };
 }
