@@ -919,14 +919,17 @@ public partial class MainWindow : Window
             await Task.Yield();
             if (_api.OwnedProcessRunning)
             {
-                var count = await ShellRunStopper.CountActiveRunsAsync(_port);
+                var active = await ShellRunStopper.CountActiveRunsDetailAsync(_port);
+                var count = active.Total;
                 if (count > 0)
                 {
                     if (!IsVisible) RestoreFromTray();
+                    var scheduled = active.Automation > 0 ? $"(예약 작업 {active.Automation}개 포함)" : "";
                     var answer = System.Windows.MessageBox.Show(
                         this,
-                        $"작업 {count}개가 진행 중입니다.\n\n"
+                        $"작업 {count}개가 진행 중입니다{scheduled}.\n\n"
                         + "종료하면 진행 중인 작업이 중지되며, 나중에 같은 대화에서 「이어서」로 계속할 수 있습니다.\n\n"
+                        + (active.Automation > 0 ? "중지된 예약 작업은 다음 예약 시각에 평소대로 다시 실행됩니다.\n\n" : "")
                         + "지금 종료할까요?",
                         "MY Agent 종료",
                         MessageBoxButton.YesNo,

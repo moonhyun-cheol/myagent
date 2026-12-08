@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolveCqrRoot, getBootstrapPaths, ensureDataDirs } from './bootstrap.js';
 import { ensureShippedProductPlugins } from './agent/agent-plugin-store.js';
@@ -27,7 +27,7 @@ import { handleApiError } from './http/api-error-handler.js';
 import { dispatchApiRequest } from './routes/dispatch.js';
 import { PersonalSchedulerService } from './scheduler/personal-scheduler-service.js';
 import { PersonalSchedulerRuntime } from './scheduler/personal-scheduler-runtime.js';
-import { buildSchedulerTraceEntries, type SchedulerTraceEntry } from './scheduler/run-trace.js';
+import { createSchedulerChatExecutor } from './scheduler/scheduler-chat-executor.js';
 import { createSchedulerDecisionHooks } from './scheduler/scheduler-decision-hooks.js';
 import { resolveWorkspaceRootsForSession } from './chat/session-context.js';
 import {
@@ -187,98 +187,22 @@ export async function createApiServer(port: number) {
   boot.lap('orchestrator');
   const personalScheduler = PersonalSchedulerService.forRoot(cqrRoot);
   boot.lap('scheduler');
+  // Scheduled runs go through the run manager (redesign step 6): deadline, stop, stop-all.
   const personalSchedulerRuntime = new PersonalSchedulerRuntime(
     personalScheduler,
-    async (task, run) => {
-      const sessionId = `automation-${run.id}`;
-      const startedAt = Date.now();
-      let runError: string | undefined;
-      const workspaceEntries: SchedulerTraceEntry[] = [];
-      const hooks = createSchedulerDecisionHooks({
+    createSchedulerChatExecutor({
+      handle: (req, sessionId, hooks) => orchestrator.handle(req, sessionId, hooks),
+      sessionStore,
+      createHooks: ({ sessionId, instruction, signal }) => createSchedulerDecisionHooks({
         providerStore,
         cqrRoot,
         sessionId,
-        instruction: task.instruction,
+        instruction,
         reviewerPreference: loadUserOverrides(userConfigPath).approval_reviewer_model,
-      });
-      try {
-        // Workspace binding: without roots the temporary chat has no file tools and runs on
-        // the web tool pack only (browser, web download, scheduler, task history).
-        // A vanished folder fails the run explicitly.
-        const boundRoots = task.workspace_roots ?? [];
-        if (boundRoots.length) {
-          const present = boundRoots.filter((root) => existsSync(root));
-          const missing = boundRoots.filter((root) => !existsSync(root));
-          workspaceEntries.push({
-            type: 'workspace',
-            at: new Date().toISOString(),
-            roots: present,
-            ...(missing.length ? { missing } : {}),
-          });
-          if (!present.length) {
-            throw new Error(`예약 작업에 연결된 작업 폴더를 찾을 수 없습니다: ${missing.join(', ')}`);
-          }
-          sessionStore.ensure(sessionId);
-          sessionStore.setScopeSettings(sessionId, { allowed_paths: present });
-        }
-        const response = await orchestrator.handle({
-          message: task.instruction,
-          attachments: [],
-          execution_context: 'background',
-        }, sessionId, hooks);
-        const feedAttachments = [
-          ...(response.mutatedPaths ?? []).map((filePath) => ({
-            name: path.basename(filePath),
-            path: filePath,
-          })),
-          ...(response.images ?? []).map((image, index) => ({
-            name: `image-${index + 1}`,
-            path: image.url,
-          })),
-          ...(response.browserHandoff ? [{
-            name: response.browserHandoff.title || '백그라운드 브라우저',
-            mime: 'application/x-my-agent-browser-handoff',
-            browser_url: response.browserHandoff.url,
-          }] : []),
-        ];
-        // Scheduler outcomes are based on the trusted runtime result, not answer wording.
-        const notice = response.applicationNotice;
-        if (notice?.kind === 'failure' || response.model === 'filter/inlet' || response.model === 'policy/no-workspace') {
-          throw new Error(response.content || notice?.message || '예약 실행에 실패했습니다.');
-        }
-        return {
-          status: notice?.kind === 'continuation' ? 'cancelled' : 'succeeded',
-          content: response.content,
-          attachments: feedAttachments,
-        };
-      } catch (error) {
-        runError = error instanceof Error ? error.message : String(error);
-        throw error;
-      } finally {
-        // 임시 대화를 지우기 전에 중간 과정(메시지·도구 호출)을 trace.jsonl로 보존한다.
-        try {
-          const finishedAt = Date.now();
-          const entries: SchedulerTraceEntry[] = [
-            { type: 'run', event: 'start', at: new Date(startedAt).toISOString() },
-            ...workspaceEntries,
-            ...buildSchedulerTraceEntries(sessionStore.load(sessionId)?.messages),
-            ...hooks.decisions.map((row) => ({ type: 'decision' as const, ...row })),
-            {
-              type: 'run',
-              event: 'end',
-              at: new Date(finishedAt).toISOString(),
-              ok: runError === undefined,
-              ...(runError !== undefined ? { error: runError } : {}),
-              duration_ms: finishedAt - startedAt,
-            },
-          ];
-          personalScheduler.writeRunTrace(run.id, entries);
-        } catch {
-          /* trace 기록 실패가 실행 결과 기록을 막지 않는다 */
-        }
-        sessionStore.delete(sessionId);
-      }
-    },
+        signal,
+      }),
+      writeRunTrace: (runId, entries) => personalScheduler.writeRunTrace(runId, entries),
+    }),
   );
 
   const workspaceUiDir = path.join(cqrRoot, 'ui', 'workspace', 'dist');

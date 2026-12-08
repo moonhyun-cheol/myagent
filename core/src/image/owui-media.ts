@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { runBoundTimeoutSignal } from '../chat/chat-runs.js';
 import type { ProviderStore } from '../providers/provider-store.js';
 import { saveMediaBuffer, type MediaRecord } from '../media/media-store.js';
 
@@ -93,7 +94,7 @@ async function fetchOwuiFile(
   const url = `${origin}/api/v1/files/${fileId}/content`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(120_000),
+    signal: runBoundTimeoutSignal(120_000),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');

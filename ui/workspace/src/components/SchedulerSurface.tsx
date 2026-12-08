@@ -858,16 +858,24 @@ function RunsDashboard({ refreshKey }: { refreshKey: number }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<Set<string>>(() => new Set());
   const [actionError, setActionError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   const handleCancelRun = useCallback(async (id: string) => {
     setActionError('');
     setCancelling(id);
     try {
-      await cancelAutomationRun(id);
-      setRuns((prev) => prev.map((run) => (
-        run.id === id ? { ...run, status: 'cancelled', finished_at: new Date().toISOString() } : run
-      )));
+      const outcome = await cancelAutomationRun(id);
+      if (outcome === 'stopping') {
+        // A running run finishes stopping on its own; reload once it has had time to settle.
+        setStopping((prev) => new Set(prev).add(id));
+        window.setTimeout(() => setReloadKey((key) => key + 1), 1_500);
+      } else {
+        setRuns((prev) => prev.map((run) => (
+          run.id === id ? { ...run, status: 'cancelled', finished_at: new Date().toISOString() } : run
+        )));
+      }
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '실행을 취소하지 못했습니다.');
     } finally {
@@ -892,7 +900,7 @@ function RunsDashboard({ refreshKey }: { refreshKey: number }) {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [refreshKey]);
+  }, [refreshKey, reloadKey]);
 
   if (loading) {
     return <p className="py-16 text-center text-sm text-muted">실행 기록을 불러오는 중…</p>;
@@ -957,16 +965,19 @@ function RunsDashboard({ refreshKey }: { refreshKey: number }) {
                   <span>{meta.label}</span>
                 </div>
                 <span className="text-xs text-text">{startedLabel}</span>
-                {run.status === 'queued' ? (
+                {run.status === 'queued' || run.status === 'running' ? (
                   <div className="flex items-center justify-between gap-2">
-                    <p className="line-clamp-2 text-xs leading-5 text-muted">{resultText}</p>
+                    <p className="line-clamp-2 text-xs leading-5 text-muted">{stopping.has(run.id) && run.status === 'running' ? '중지하는 중…' : resultText}</p>
                     <button
                       type="button"
                       onClick={() => void handleCancelRun(run.id)}
-                      disabled={cancelling === run.id}
+                      disabled={cancelling === run.id || (run.status === 'running' && stopping.has(run.id))}
+                      title={run.status === 'running' ? '실행 중인 작업을 중지합니다. 다음 예약 시각에는 평소대로 실행됩니다.' : undefined}
                       className="shrink-0 rounded-md border border-line px-2 py-1 text-[11px] font-semibold text-text transition hover:border-red-400 hover:text-red-600 disabled:opacity-50"
                     >
-                      {cancelling === run.id ? '취소 중…' : '취소'}
+                      {run.status === 'running'
+                        ? (cancelling === run.id || stopping.has(run.id) ? '중지 중…' : '중지')
+                        : (cancelling === run.id ? '취소 중…' : '취소')}
                     </button>
                   </div>
                 ) : (

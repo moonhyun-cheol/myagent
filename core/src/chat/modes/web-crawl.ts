@@ -12,8 +12,9 @@ export async function handleWebCrawlMode(opts: {
   sessionId: string;
   message: string;
   routing: RouteDecision;
+  signal?: AbortSignal;
 }): Promise<ChatResponse> {
-  const { cqrRoot, configPath, sessionStore, sessionId, message, routing } = opts;
+  const { cqrRoot, configPath, sessionStore, sessionId, message, routing, signal } = opts;
   const startUrl = extractUrlFromText(message);
 
   if (!startUrl) {
@@ -42,6 +43,7 @@ export async function handleWebCrawlMode(opts: {
       startUrl,
       maxPages,
       allowLocalhost: cfg.playwright_allow_localhost === true,
+      signal,
     });
 
   let result = await run();

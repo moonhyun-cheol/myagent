@@ -17,6 +17,8 @@ export interface ResearchResult {
 export interface DeepResearchOptions {
   llmProviderId?: string | null;
   llmModelId?: string | null;
+  /** Stop signal of the run (stop button, deadline, app exit). */
+  signal?: AbortSignal;
 }
 
 export class DeepResearchPipeline {
@@ -28,6 +30,7 @@ export class DeepResearchPipeline {
   ) {}
 
   async run(query: string, sessionId: string, opts?: DeepResearchOptions): Promise<ResearchResult> {
+    opts?.signal?.throwIfAborted();
     const id = randomUUID();
     const sessionDir = path.join(this.outputDir, sessionId);
     mkdirSync(sessionDir, { recursive: true });
@@ -49,9 +52,12 @@ export class DeepResearchPipeline {
         ].join('\n');
         const out = await this.cloudChat.complete(llmId, prompt, undefined, [], undefined, {
           modelId: opts?.llmModelId ?? undefined,
+          signal: opts?.signal,
         });
         summary = out.content.trim();
       } catch (e: unknown) {
+        // A stop is not a failed desk research: never write a "(LLM error)" report for it.
+        opts?.signal?.throwIfAborted();
         const msg = e instanceof Error ? e.message : String(e);
         summary = `_Desk research failed: ${msg}_`;
         steps[1] = 'Desk research (LLM error)';
@@ -64,6 +70,7 @@ export class DeepResearchPipeline {
       ].join('\n');
       steps[1] = 'Desk research (skipped — no LLM)';
     }
+    opts?.signal?.throwIfAborted();
 
     const markdown = `# Deep research: ${query}
 

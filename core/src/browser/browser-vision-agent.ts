@@ -134,7 +134,10 @@ export async function runBrowserVisionAgent(opts: {
   onStatus?: (text: string) => void;
   /** Explicit caller-side approval. Raw JS stays disabled unless HITL approved it. */
   allowEvaluate?: boolean;
+  /** Stop signal of the run (stop button, deadline, app exit). */
+  signal?: AbortSignal;
 }): Promise<BrowserVisionAgentResult> {
+  opts.signal?.throwIfAborted();
   if (!isPlaywrightAvailable(opts.cqrRoot)) {
     return {
       ok: false,
@@ -160,6 +163,9 @@ export async function runBrowserVisionAgent(opts: {
   let session: PlaywrightSession | null = null;
   const history: string[] = [];
   let lastError = '';
+  // A stop closes the browser so an in-flight page action ends now; the loop then throws.
+  const closeOnAbort = () => { void session?.close().catch(() => undefined); };
+  opts.signal?.addEventListener('abort', closeOnAbort, { once: true });
 
   try {
     session = await PlaywrightSession.open({
@@ -169,6 +175,7 @@ export async function runBrowserVisionAgent(opts: {
     });
 
     for (let step = 1; step <= MAX_STEPS; step += 1) {
+      opts.signal?.throwIfAborted();
       opts.onStatus?.(`브라우저 에이전트 ${step}/${MAX_STEPS}…`);
 
       const shotName = `vision-step-${step}-${Date.now()}.png`;
@@ -210,10 +217,12 @@ export async function runBrowserVisionAgent(opts: {
           {
             timeoutMs: TOOL_LIMITS.browserVisionCallTimeoutMs,
             wireApi: resolved.wireApi,
+            signal: opts.signal,
           },
         );
         llmRaw = out.content;
       } catch (e: unknown) {
+        opts.signal?.throwIfAborted();
         const err = e instanceof Error ? e.message : String(e);
         if (step < MAX_STEPS) {
           lastError = formatToolSelfCorrection('vision_agent', err, [...VISION_TOOLS]);
@@ -344,6 +353,7 @@ export async function runBrowserVisionAgent(opts: {
         }
         lastError = '';
       } catch (e: unknown) {
+        opts.signal?.throwIfAborted();
         lastError = e instanceof Error ? e.message : String(e);
         history.push(`ERROR: ${lastError}`);
       }
@@ -356,6 +366,7 @@ export async function runBrowserVisionAgent(opts: {
       steps: MAX_STEPS,
     };
   } finally {
-    await session?.close();
+    opts.signal?.removeEventListener('abort', closeOnAbort);
+    await session?.close().catch(() => undefined);
   }
 }

@@ -342,10 +342,15 @@ export async function deleteAutomationTask(id: string): Promise<void> {
   if (!res.ok) throw new Error(`자동화 작업을 삭제하지 못했습니다. (${res.status})`);
 }
 
-export async function cancelAutomationRun(id: string): Promise<void> {
+/**
+ * Cancel a queued run, or stop a running one (core answers 202 `stopping`: the run ends as
+ * 'cancelled' with the stop reason once it has finished stopping).
+ */
+export async function cancelAutomationRun(id: string): Promise<'cancelled' | 'stopping'> {
   const res = await fetch(`/automations/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-  if (res.status === 409) throw new Error('이미 실행 중이거나 종료된 실행은 취소할 수 없습니다.');
-  if (!res.ok) throw new Error(`대기 중인 자동화 실행을 취소하지 못했습니다. (${res.status})`);
+  if (res.status === 409) throw new Error('이미 종료된 실행은 취소할 수 없습니다.');
+  if (!res.ok) throw new Error(`자동화 실행을 취소하지 못했습니다. (${res.status})`);
+  return res.status === 202 ? 'stopping' : 'cancelled';
 }
 
 export async function clearAutomationFeed(scope: 'read' | 'all' = 'read'): Promise<number> {

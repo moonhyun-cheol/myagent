@@ -31,7 +31,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
-import { chatRunCanPublish, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
+import { chatRunCanPublish, currentRunSignal, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import {
@@ -474,6 +474,8 @@ export class ChatOrchestrator {
       };
     }
     const message = inlet.text;
+    // Stop signal of this turn: the host's (scheduler, HTTP paths) or the current ChatRun's.
+    const runSignal = hooks?.signal ?? currentRunSignal();
     const explicitMode = normalizeMode(req.mode);
     const attachmentContextIds = resolveAttachmentContextIds(
       req.attachments ?? [],
@@ -585,7 +587,7 @@ export class ChatOrchestrator {
         message,
         routing,
         llm: this.marketResearchLlm(resolved, sessionId),
-        signal: hooks?.signal,
+        signal: runSignal,
       });
       if (pipelineReply) return pipelineReply;
       // Fall through to org skill LLM chat with CQR_MARKET_INJECT.
@@ -601,6 +603,7 @@ export class ChatOrchestrator {
         message,
         routing,
         resolved,
+        signal: runSignal,
       });
     }
 
@@ -618,7 +621,7 @@ export class ChatOrchestrator {
         routing,
         resolved,
         attachmentIds: req.attachments ?? [],
-        signal: hooks?.signal,
+        signal: runSignal,
         mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
       });
     }
@@ -648,6 +651,7 @@ export class ChatOrchestrator {
         sessionId,
         message,
         routing,
+        signal: runSignal,
       });
     }
 
@@ -659,6 +663,7 @@ export class ChatOrchestrator {
         sessionId,
         message,
         routing,
+        signal: runSignal,
       });
     }
 
@@ -699,15 +704,16 @@ export class ChatOrchestrator {
           sessionId,
           { cqrRoot: this.cqrRoot },
         ),
-        ...(hooks
+        // Trusted host hooks (scheduler) decide approvals; HTTP paths only pass the stop signal.
+        ...(hooks?.onToolApproval || hooks?.onStepBudgetExhausted
           ? {
               callbacks: {
                 onToolApproval: hooks.onToolApproval,
                 onStepBudgetExhausted: hooks.onStepBudgetExhausted,
               },
-              signal: hooks.signal,
             }
           : {}),
+        ...(runSignal ? { signal: runSignal } : {}),
       });
     }
 

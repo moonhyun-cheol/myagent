@@ -13,14 +13,15 @@ export async function handleDeepResearchMode(opts: {
   message: string;
   routing: RouteDecision;
   resolved: ResolvedModelRoute;
+  signal?: AbortSignal;
 }): Promise<ChatResponse> {
-  const { research, providerStore, sessionStore, sessionId, message, routing, resolved } = opts;
+  const { research, providerStore, sessionStore, sessionId, message, routing, resolved, signal } = opts;
 
   const llmProviderId =
     resolved.route.type === 'provider' ? resolved.route.providerId : providerStore.getDefaultId();
   const llmModelId = resolved.route.type === 'provider' ? resolved.route.modelId : undefined;
 
-  const run = () => research.run(message, sessionId, { llmProviderId, llmModelId });
+  const run = () => research.run(message, sessionId, { llmProviderId, llmModelId, signal });
   let report = await run();
   let markdown = await withNarrativeCompletionRetry(
     report.markdown,

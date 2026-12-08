@@ -19,19 +19,29 @@ internal static class ShellRunStopper
 
     private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(2);
 
-    internal static async Task<int> CountActiveRunsAsync(int port)
+    /// <summary>Live runs: total and how many of them are scheduled (automation) runs.</summary>
+    internal readonly record struct ActiveRunCount(int Total, int Automation);
+
+    internal static async Task<int> CountActiveRunsAsync(int port) => (await CountActiveRunsDetailAsync(port).ConfigureAwait(false)).Total;
+
+    internal static async Task<ActiveRunCount> CountActiveRunsDetailAsync(int port)
     {
         try
         {
             using var http = new HttpClient { Timeout = QueryTimeout };
             using var response = await http.GetAsync($"http://127.0.0.1:{port}/system/runs/active").ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return 0;
+            if (!response.IsSuccessStatusCode) return default;
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
-            return doc.RootElement.TryGetProperty("count", out var count) && count.TryGetInt32(out var n) ? n : 0;
+            var total = doc.RootElement.TryGetProperty("count", out var count) && count.TryGetInt32(out var n) ? n : 0;
+            var automation = doc.RootElement.TryGetProperty("kinds", out var kinds)
+                && kinds.ValueKind == JsonValueKind.Object
+                && kinds.TryGetProperty("automation", out var auto)
+                && auto.TryGetInt32(out var a) ? a : 0;
+            return new ActiveRunCount(total, Math.Min(automation, total));
         }
         catch
         {
-            return 0;
+            return default;
         }
     }
 

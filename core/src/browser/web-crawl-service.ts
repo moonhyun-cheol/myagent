@@ -66,18 +66,23 @@ async function crawlWithPlaywright(opts: {
   startUrl: string;
   maxPages: number;
   allowLocalhost: boolean;
+  signal?: AbortSignal;
 }): Promise<CrawlPageResult[]> {
   const guard: UrlGuardOptions = { allowLocalhost: opts.allowLocalhost };
   const start = assertAllowedBrowserUrl(opts.startUrl, guard);
   await assertBrowserUrlResolvesAllowed(start.toString(), guard);
   const pw = await importPlaywright(opts.cqrRoot);
   const browser = (await pw.chromium.launch({ headless: true })) as PwBrowser;
+  // A stop closes the browser so an in-flight page load ends now, not at its page timeout.
+  const closeOnAbort = () => { void browser.close().catch(() => undefined); };
+  opts.signal?.addEventListener('abort', closeOnAbort, { once: true });
   const pages: CrawlPageResult[] = [];
   const seen = new Set<string>();
   const queue: string[] = [start.toString()];
 
   try {
     while (queue.length > 0 && pages.length < opts.maxPages) {
+      opts.signal?.throwIfAborted();
       const url = queue.shift()!;
       if (seen.has(url)) continue;
       seen.add(url);
@@ -114,11 +119,13 @@ async function crawlWithPlaywright(opts: {
       } catch {
         /* skip broken page */
       } finally {
-        await page.close();
+        await page.close().catch(() => undefined);
       }
     }
+    opts.signal?.throwIfAborted();
   } finally {
-    await browser.close();
+    opts.signal?.removeEventListener('abort', closeOnAbort);
+    await browser.close().catch(() => undefined);
   }
 
   return pages;
@@ -138,7 +145,10 @@ export async function runWebCrawl(opts: {
   startUrl: string;
   maxPages?: number;
   allowLocalhost?: boolean;
+  /** Stop signal of the run (stop button, deadline, app exit). */
+  signal?: AbortSignal;
 }): Promise<WebCrawlResult> {
+  opts.signal?.throwIfAborted();
   const maxPages = Math.min(30, Math.max(1, opts.maxPages ?? DEFAULT_MAX_PAGES));
 
   let pages: CrawlPageResult[] = [];
@@ -150,8 +160,10 @@ export async function runWebCrawl(opts: {
         startUrl: opts.startUrl,
         maxPages,
         allowLocalhost: opts.allowLocalhost === true,
+        signal: opts.signal,
       });
     } catch (e: unknown) {
+      opts.signal?.throwIfAborted();
       const detail = e instanceof Error ? e.message : String(e);
       return {
         ok: false,

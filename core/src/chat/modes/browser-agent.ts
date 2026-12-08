@@ -12,8 +12,9 @@ export async function handleBrowserAgentMode(opts: {
   sessionId: string;
   message: string;
   routing: RouteDecision;
+  signal?: AbortSignal;
 }): Promise<ChatResponse> {
-  const { cqrRoot, configPath, sessionStore, sessionId, message, routing } = opts;
+  const { cqrRoot, configPath, sessionStore, sessionId, message, routing, signal } = opts;
   const run = () =>
     runBrowserVisionAgent({
       cqrRoot,
@@ -21,6 +22,7 @@ export async function handleBrowserAgentMode(opts: {
       providerStore: opts.providerStore,
       sessionId,
       message,
+      signal,
     });
 
   let result = await run();

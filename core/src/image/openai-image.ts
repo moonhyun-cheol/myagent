@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { runBoundTimeoutSignal } from '../chat/chat-runs.js';
 import type { ImageGenRequest, ImageGenResult } from './types.js';
 import type { IImageBackend } from './types.js';
 
@@ -34,7 +35,8 @@ export class OpenAiImageBackend implements IImageBackend {
         size: '1024x1024',
         response_format: 'b64_json',
       }),
-      signal: AbortSignal.timeout(120_000),
+      // 120 s request timeout, also ended by the run's stop (stop button, deadline, app exit).
+      signal: runBoundTimeoutSignal(120_000),
     });
 
     const text = await res.text();

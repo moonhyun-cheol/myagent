@@ -10,7 +10,11 @@ const MAX_TOOL_OUTPUT_CHARS = 2_000;
 const MAX_TOOL_ROWS_PER_MESSAGE = 200;
 
 export type SchedulerTraceEntry =
-  | { type: 'run'; event: 'start' | 'end'; at: string; ok?: boolean; error?: string; duration_ms?: number }
+  | {
+    type: 'run'; event: 'start' | 'end'; at: string; ok?: boolean; error?: string; duration_ms?: number;
+    /** Set when the run was stopped (stop button, whole-task deadline, app exit). */
+    stop_reason?: 'user' | 'deadline' | 'shutdown';
+  }
   | {
     type: 'message';
     role: SessionMessage['role'];

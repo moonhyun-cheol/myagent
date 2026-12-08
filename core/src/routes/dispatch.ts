@@ -106,11 +106,13 @@ import {
   chatRunStopDetail,
   executeChatRun,
   ChatRunConflict,
+  listActiveChatRuns,
   listActiveChatSessionIds,
   stopAllChatRuns,
   stoppedRunNotice,
   validChatRunId,
 } from '../chat/chat-runs.js';
+import { stopRunningSchedulerRun } from '../scheduler/scheduler-chat-executor.js';
 import { RUN_LIMITS } from '../runtime/limits-ledger.js';
 import { sseEvent } from '../chat/sse.js';
 import { ProjectStoreError } from '../projects/project-store.js';
@@ -373,10 +375,13 @@ export async function dispatchApiRequest(
         }));
       }
 
-      // Shell exit (redesign step 5): how many chat runs are live, and stop them all before exit.
+      // Shell exit (redesign step 5/6): how many runs are live (chat, scheduled, other API
+      // paths), and stop them all before exit.
       if (method === 'GET' && url.pathname === '/system/runs/active') {
-        const sessions = listActiveChatSessionIds();
-        return sendJson(res, 200, { count: sessions.length, sessions });
+        const rows = listActiveChatRuns();
+        const kinds = { chat: 0, automation: 0, api: 0 };
+        for (const row of rows) kinds[row.kind] += 1;
+        return sendJson(res, 200, { count: rows.length, sessions: rows.map((row) => row.session_id), kinds });
       }
 
       if (method === 'POST' && url.pathname === '/system/runs/stop-all') {
@@ -458,6 +463,10 @@ export async function dispatchApiRequest(
         const result = personalScheduler.cancelRun(decodeURIComponent(automationRunCancelMatch[1]));
         if (result.ok) return sendJson(res, 200, result.run);
         if (result.reason === 'not_found') return sendJson(res, 404, { error: 'scheduler_run_not_found' });
+        // Already executing: stop it like the chat stop button; the run then finishes as
+        // 'cancelled' (warning) with the stop reason once the executor returns.
+        const runningId = decodeURIComponent(automationRunCancelMatch[1]);
+        if (stopRunningSchedulerRun(runningId)) return sendJson(res, 202, { id: runningId, status: 'running', stopping: true });
         return sendJson(res, 409, { error: 'scheduler_run_not_cancellable' });
       }
 
@@ -3432,8 +3441,18 @@ export async function dispatchApiRequest(
           project_id: null,
           execution_policy: source.execution_policy,
         });
+        // Runs inside a ChatRun (redesign step 6): a client disconnect, app exit or the
+        // whole-task deadline stops the summary model call.
+        const summarySignal = clientAbortSignal(req, res);
+        let summaryRun;
+        try { summaryRun = beginChatRun(targetId, randomUUID(), summarySignal, { kind: 'api' }); }
+        catch (error) {
+          sessionStore.delete(targetId);
+          if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+          throw error;
+        }
         try {
-          const result = await orchestrator.handle({
+          const result = await executeChatRun(summaryRun, summarySignal, (runSignal) => orchestrator.handle({
             mode: 'chat',
             model: body.model || 'auto',
             message: [
@@ -3444,7 +3463,11 @@ export async function dispatchApiRequest(
               '',
               transcript,
             ].join('\n'),
-          }, targetId);
+          }, targetId, { signal: runSignal }), (stopped) => sessionStore.finalizeStoppedRun(stopped));
+          if (!result) {
+            sessionStore.delete(targetId);
+            return sendJson(res, 409, { error: 'RUN_STOPPED', reason: summaryRun.stopReason ?? 'user' });
+          }
           const summary = result.content.trim();
           if (body.create_session) {
             // Generated media is carried by code (not by the model's summary text) so it stays
@@ -3682,7 +3705,7 @@ export async function dispatchApiRequest(
           throw error;
         }
         const result = await executeChatRun(run, signal,
-          () => orchestrator.handle(reqDoc, session),
+          (runSignal) => orchestrator.handle(reqDoc, session, { signal: runSignal }),
           (stopped) => sessionStore.finalizeStoppedRun(stopped));
         return sendJson(res, 200, result);
       }
@@ -3691,10 +3714,17 @@ export async function dispatchApiRequest(
         license.assertFeature('image_generation');
         const session = sessionFromReq(req);
         const body = JSON.parse(await readBody(req)) as { prompt: string };
-        const result = await orchestrator.handle(
-          { message: body.prompt, mode: 'image_gen', attachments: [] },
-          session,
-        );
+        const signal = clientAbortSignal(req, res);
+        let run;
+        try { run = beginChatRun(session, randomUUID(), signal, { kind: 'api' }); }
+        catch (error) {
+          if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+          throw error;
+        }
+        const result = await executeChatRun(run, signal,
+          (runSignal) => orchestrator.handle({ message: body.prompt, mode: 'image_gen', attachments: [] }, session, { signal: runSignal }),
+          (stopped) => sessionStore.finalizeStoppedRun(stopped));
+        if (!result) return sendJson(res, 409, { error: 'RUN_STOPPED', reason: run.stopReason ?? 'user' });
         return sendJson(res, 200, result);
       }
 
@@ -3702,10 +3732,17 @@ export async function dispatchApiRequest(
         license.assertFeature('deep_research');
         const session = sessionFromReq(req);
         const body = JSON.parse(await readBody(req)) as { query: string };
-        const result = await orchestrator.handle(
-          { message: body.query, mode: 'deep_research', attachments: [] },
-          session,
-        );
+        const signal = clientAbortSignal(req, res);
+        let run;
+        try { run = beginChatRun(session, randomUUID(), signal, { kind: 'api' }); }
+        catch (error) {
+          if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+          throw error;
+        }
+        const result = await executeChatRun(run, signal,
+          (runSignal) => orchestrator.handle({ message: body.query, mode: 'deep_research', attachments: [] }, session, { signal: runSignal }),
+          (stopped) => sessionStore.finalizeStoppedRun(stopped));
+        if (!result) return sendJson(res, 409, { error: 'RUN_STOPPED', reason: run.stopReason ?? 'user' });
         return sendJson(res, 200, result);
       }
 

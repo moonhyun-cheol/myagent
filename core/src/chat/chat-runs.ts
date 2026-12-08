@@ -7,9 +7,12 @@ import { taskDeadline, taskDeadlineGrace } from '../runtime/limits-ledger.js';
 export type ChatRunState = 'running' | 'cancelling' | 'stopped' | 'completed' | 'failed';
 /** Why a run was stopped: the user's stop button, the whole-task deadline, or app exit. */
 export type ChatRunStopReason = 'user' | 'deadline' | 'shutdown';
+/** Who started the run: a chat turn, a scheduled task, or another HTTP API path. */
+export type ChatRunKind = 'chat' | 'automation' | 'api';
 export interface ChatRun {
   sessionId: string;
   runId: string;
+  kind?: ChatRunKind;
   state: ChatRunState;
   controller: AbortController;
   partial: string;
@@ -251,6 +254,26 @@ export function listActiveChatSessionIds(): string[] {
   return [...active.keys()];
 }
 
+export interface ActiveChatRunRow { session_id: string; run_id: string; kind: ChatRunKind }
+/** Every run holding an admission lock, with its kind (shell exit prompt, /system/runs/active). */
+export function listActiveChatRuns(): ActiveChatRunRow[] {
+  return [...active.values()].map((run) => ({ session_id: run.sessionId, run_id: run.runId, kind: run.kind ?? 'chat' }));
+}
+
+/**
+ * A timeout signal that also fires when the current ChatRun is stopped (stop button, deadline,
+ * app exit). Outside a run it is the plain timeout.
+ */
+export function runBoundTimeoutSignal(timeoutMs: number, run = context.getStore()): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return run ? AbortSignal.any([timeout, run.controller.signal]) : timeout;
+}
+
+/** The current ChatRun's stop signal (undefined outside a run). */
+export function currentRunSignal(run = context.getStore()): AbortSignal | undefined {
+  return run?.controller.signal;
+}
+
 export class ChatRunConflict extends Error {
   constructor(public readonly code: string) { super(code); }
 }
@@ -274,13 +297,13 @@ export function assertChatRunWritable(sessionId?: string): void {
   }
 }
 
-export function beginChatRun(sessionId: string, runId: string, signal?: AbortSignal): ChatRun {
+export function beginChatRun(sessionId: string, runId: string, signal?: AbortSignal, opts?: { kind?: ChatRunKind }): ChatRun {
   if (!validChatRunId(runId)) throw new ChatRunConflict('INVALID_RUN_ID');
   if (runs.has(key(sessionId, runId))) throw new ChatRunConflict('CHAT_RUN_ALREADY_USED');
   if (active.has(sessionId)) throw new ChatRunConflict('CHAT_RUN_BUSY');
   const now = Date.now();
-  const run: ChatRun = { sessionId, runId, state: 'running', controller: new AbortController(), partial: '', updatedAt: now,
-    clock: createRunClock(now) };
+  const run: ChatRun = { sessionId, runId, kind: opts?.kind ?? 'chat', state: 'running', controller: new AbortController(), partial: '',
+    updatedAt: now, clock: createRunClock(now) };
   run.settled = new Promise<void>((resolve) => { run.settle = resolve; });
   if (process.env.MY_AGENT_CHAT_RUN_DIAGNOSTICS === '1') run.diagnosticStart = performance.now();
   reserve(run);
