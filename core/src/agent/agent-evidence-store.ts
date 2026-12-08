@@ -171,7 +171,7 @@ const EVIDENCE_INDEX_SKIP_TOOLS = new Set(['active_task', 'todo_update', 'memory
  * Turn-start index of evidence stored by earlier runs of this session (ids only).
  * Bodies are not replayed: the model opens what it needs with evidence_read.
  */
-export function formatPriorEvidenceTurnNote(records: EvidenceRecord[] | undefined, max = 12): string {
+export function formatPriorEvidenceTurnNote(records: EvidenceRecord[] | undefined, max = 8): string {
   const usable = (records ?? [])
     .filter((r) => r.ok && r.complete && !EVIDENCE_INDEX_SKIP_TOOLS.has(r.tool))
     .sort((a, b) => a.at.localeCompare(b.at));

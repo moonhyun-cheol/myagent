@@ -47,7 +47,7 @@ try {
   assert.equal(resolveWorkspaceRootForSession(sessions, projects, 'c-solo'), null);
 
   // Knowledge inheritance: nearest scope wins the budget, global cannot crowd it out.
-  for (let i = 0; i < 20; i++) memory.add({ scope: 'global', text: `global filler ${i} ${'x'.repeat(150)}` });
+  for (let i = 0; i < 20; i++) memory.add({ scope: 'global', text: `global filler ${i} ${'x'.repeat(450)}` });
   memory.add({ scope: 'project', project_id: b.id, text: 'B-only knowledge' });
   memory.add({ scope: 'project', project_id: ws.id, text: 'root knowledge' });
   const scopes = projects.ancestorChain(b.id).map((p) => ({ id: p.id, title: projects.pathLabel(p.id) }));
@@ -56,7 +56,7 @@ try {
   assert.match(block, /root knowledge/);
   assert.match(block, /상위 위치 메모리/);
   assert.match(block, /분량 제한으로 \d+개 생략/);
-  assert.ok(block.length <= 3_300, `prompt block too long: ${block.length}`);
+  assert.ok(block.length <= 9_100, `prompt block too long: ${block.length}`);
   // Legacy string call still works.
   assert.match(memory.formatForPrompt(b.id), /B-only knowledge/);
 

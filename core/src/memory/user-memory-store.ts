@@ -68,9 +68,10 @@ export class UserMemoryStoreError extends Error {
 const MAX_TEXT_CHARS = 500;
 const MAX_ENTRIES_PER_SCOPE = 100;
 const PROMPT_MAX_ENTRIES = 20;
-const PROMPT_MAX_CHARS = 3_200;
+/** Lives in the stable (cached) workspace context; sized so a full scope is not cut off. */
+const PROMPT_MAX_CHARS = 9_000;
 /** One scope can never crowd the others out of the prompt budget. */
-const PROMPT_SECTION_MAX_CHARS = 1_400;
+const PROMPT_SECTION_MAX_CHARS = 6_000;
 
 export interface MemoryScopeRef {
   id: string;

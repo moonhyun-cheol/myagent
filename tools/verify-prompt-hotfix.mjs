@@ -93,9 +93,9 @@ try {
   assert.doesNotMatch(note, /ev_r_2|ev_r_3/, 'failed and bookkeeping records are not listed');
   assert.match(note, /evidence_read/);
   const many = formatPriorEvidenceTurnNote(Array.from({ length: 30 }, (_, i) => rec(i + 1)));
-  assert.equal(many.split('\n').filter((l) => l.startsWith('- ')).length, 12, 'index is capped');
+  assert.equal(many.split('\n').filter((l) => l.startsWith('- ')).length, 8, 'index is capped');
   assert.match(many, /ev_r_30/);
-  assert.match(many, /18 older entries not listed/);
+  assert.match(many, /22 older entries not listed/);
 
   // 5) Auto pre-search: plain Korean sentence words are not queries; quoted text and identifiers are.
   assert.deepEqual(indexQueryCandidatesFromMessage('이런거 왜에도 제품으 답변 퀄리티에 영향을 주는 이슈들을 점검해줘'), []);

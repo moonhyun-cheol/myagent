@@ -26,8 +26,12 @@ export type TurnContextRecord = {
 type TurnContextDoc = { version: 1; entries: TurnContextRecord[] };
 
 const MAX_ENTRIES = 80;
-/** Very large snapshots are not replayed: keeping them would crowd the history budget. */
-export const MAX_REPLAY_CONTEXT_CHARS = 48_000;
+/**
+ * Very large snapshots are not replayed: every stored context is resent with each later
+ * question, so one oversized turn would cost its full size on every following request.
+ * Typical turn contexts are 2–8K chars; skipping a bigger one only loses that turn's cache.
+ */
+export const MAX_REPLAY_CONTEXT_CHARS = 16_000;
 
 function sanitizeSessionKey(sessionId: string): string {
   return String(sessionId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'default';

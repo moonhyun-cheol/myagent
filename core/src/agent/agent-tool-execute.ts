@@ -88,7 +88,7 @@ import {
   setSessionTodoLedger,
   type SessionActiveTask,
 } from './agent-run-meta.js';
-import { mergeTodoLedgerUpdate } from './agent-todo-ledger.js';
+import { mergeTodoLedgerUpdate, openTodoItems } from './agent-todo-ledger.js';
 import type { TodoLedgerUpdate } from './agent-todo-types.js';
 import { normalizeToolCall, parseToolArgs } from './agent-tool-normalize.js';
 import type { AgentToolCall, AgentToolContext } from './agent-tool-types.js';
@@ -488,6 +488,16 @@ async function executeAgentToolInner(
           };
         }
         const previous = loadAgentRunMeta(ctx.cqrRoot, ctx.sessionId).activeTask ?? null;
+        // Closing a task does not close its TODOs (they are model-authored). Name the open
+        // ones so the model marks finished items done instead of replaying them every turn.
+        const openTodoReminder = (): Record<string, unknown> => {
+          const open = openTodoItems(loadAgentRunMeta(ctx.cqrRoot!, ctx.sessionId!).todoLedger);
+          if (!open.length) return {};
+          return {
+            openTodos: open.map((todo) => `${todo.id} (${todo.status})`),
+            todoNote: 'These TODOs are still open. Mark finished ones done (or blocked) with todo_update in this run.',
+          };
+        };
         if (action === 'set') {
           const objective = String(args.objective || '').trim();
           const acceptance = String(args.acceptance || '').trim();
@@ -549,7 +559,7 @@ async function executeAgentToolInner(
             relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
-          return { label: 'active task complete', output: JSON.stringify({ ok: true, activeTask: task }) };
+          return { label: 'active task complete', output: JSON.stringify({ ok: true, activeTask: task, ...openTodoReminder() }) };
         }
         if (action === 'cancel') {
           const reason = String(args.reason || '').trim();
@@ -562,7 +572,7 @@ async function executeAgentToolInner(
             closeReason: reason,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
-          return { label: 'active task cancelled', output: JSON.stringify({ ok: true, activeTask: task }) };
+          return { label: 'active task cancelled', output: JSON.stringify({ ok: true, activeTask: task, ...openTodoReminder() }) };
         }
         return { label: 'active task', output: `ERROR: unsupported active_task action: ${action}` };
       }

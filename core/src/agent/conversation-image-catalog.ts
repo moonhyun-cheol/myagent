@@ -113,17 +113,9 @@ export function formatConversationImageCatalogNote(
   );
   return [
     '## Conversation image catalog (metadata only — not pixels)',
-    'These images were supplied earlier in THIS conversation. The list is metadata,',
-    'not the image contents. Do not claim to see or describe a specific image unless',
-    'you fetch it: call `conversation_image_get` with its id to load one original as',
-    'a multimodal image for your next step. Retrieval is limited to this session and',
-    'rejects SVG, oversized, missing, or foreign attachments. No automatic reattachment',
-    'or keyword matching is performed — choose by id when a past image is relevant.',
-    'Earlier messages marked "[Image attached to this message …]" are text-only replays:',
-    'the image is NOT in your context now, even if that turn was analyzed before. When the',
-    'latest request refers to, follows up on, or needs details of an earlier image, fetch it',
-    'with `conversation_image_get` BEFORE answering. Do not answer visual details from',
-    'earlier replies alone, and never say no image was provided when it is listed here.',
+    'Images supplied earlier in THIS conversation; pixels are not in your context now (marked history turns are text-only).',
+    'When the request needs an earlier image, call `conversation_image_get` with its id BEFORE answering; do not describe it from earlier replies alone, and never say no image was provided when it is listed here.',
+    'No automatic reattachment or keyword matching — choose by id.',
     ...lines,
   ].join('\n');
 }

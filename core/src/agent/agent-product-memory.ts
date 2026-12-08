@@ -118,13 +118,49 @@ export function loadProductFacts(cqrRoot: string): ProductFacts | null {
   return null;
 }
 
-export function loadAgentsMd(root: string, maxChars = 3500): string {
+/** Longest line kept verbatim in an AGENTS.md digest (bullets/rules are cut at a sentence). */
+const AGENTS_MD_DIGEST_LINE_MAX = 200;
+
+function digestLine(line: string): string {
+  if (line.length <= AGENTS_MD_DIGEST_LINE_MAX) return line;
+  // Prefer a sentence end ("." / "다." / "。" followed by space) between 80 and the cap.
+  const window = line.slice(0, AGENTS_MD_DIGEST_LINE_MAX);
+  let cut = -1;
+  for (const m of window.matchAll(/[.。](?=\s)/g)) {
+    if ((m.index ?? 0) >= 80) cut = (m.index ?? 0) + 1;
+  }
+  return cut > 0 ? `${line.slice(0, cut)} …` : `${window.trimEnd()}…`;
+}
+
+/**
+ * Digest of a long Markdown memory file: every heading and line stays (structure and later
+ * sections such as rules survive), long lines are shortened to their first sentences, and
+ * a whole-line cut applies only when the digest is still over `maxChars`.
+ */
+export function digestMarkdownMemory(raw: string, maxChars: number, fileLabel = 'AGENTS.md'): string {
+  if (raw.length <= maxChars) return raw;
+  const footer = `(${fileLabel} 요약본 — 원문 ${raw.length}자, 긴 줄은 앞부분만. 전문은 read_file ${fileLabel})`;
+  const budget = Math.max(0, maxChars - footer.length - 1);
+  const out: string[] = [];
+  let used = 0;
+  let cut = false;
+  for (const line of raw.split(/\r?\n/).map(digestLine)) {
+    if (used + line.length + 1 > budget) { cut = true; break; }
+    out.push(line);
+    used += line.length + 1;
+  }
+  if (cut) out.push('…');
+  out.push(footer);
+  return out.join('\n');
+}
+
+export function loadAgentsMd(root: string, maxChars = 7_500): string {
   const p = path.join(root, 'AGENTS.md');
   if (!existsSync(p)) return '';
   try {
     const raw = readFileSync(p, 'utf8').trim();
     if (!raw) return '';
-    return raw.length > maxChars ? `${raw.slice(0, maxChars)}\n…` : raw;
+    return digestMarkdownMemory(raw, maxChars);
   } catch {
     return '';
   }

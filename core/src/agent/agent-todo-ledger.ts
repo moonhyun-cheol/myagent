@@ -138,8 +138,61 @@ export function formatTodoLifecycleSystemNote(_ledger?: TodoLedger | null): stri
   ].join('\n');
 }
 
-/** Ledger snapshot for the per-turn context message (dynamic, outside the system prefix). */
+const TURN_NOTE_DONE_ID_MAX = 40;
+
+function isOpenTodo(todo: TodoItem): boolean {
+  return todo.status !== 'done';
+}
+
+/** Open (pending/doing/blocked) items, in ledger order. */
+export function openTodoItems(ledger?: TodoLedger | null): TodoItem[] {
+  return (ledger?.todos ?? []).filter(isOpenTodo);
+}
+
+/**
+ * Ledger snapshot for the per-turn context message (dynamic, outside the system prefix).
+ * Every turn context is replayed verbatim with later questions (prompt cache prefix), so
+ * done items are listed by id only: their text/evidence stay in the stored ledger, which
+ * todo_update merges into (omitted items are kept) and returns in full.
+ */
 export function formatTodoLedgerTurnNote(ledger?: TodoLedger | null): string {
   if (!ledger) return '';
-  return ['### TODO ledger (turn start)', JSON.stringify(ledger)].join('\n');
+  const open = openTodoItems(ledger);
+  const done = ledger.todos.filter((todo) => !isOpenTodo(todo));
+  const doneIds = new Set(done.map((todo) => todo.id));
+  const lines = ['### TODO ledger (turn start)'];
+  if (!ledger.todos.length) lines.push('(no TODO items)');
+  if (open.length) {
+    lines.push(`Open (${open.length}):`);
+    for (const todo of open) {
+      lines.push([
+        `- [${todo.status}] ${todo.id}: ${todo.text}`,
+        todo.acceptance ? `acceptance: ${todo.acceptance}` : '',
+        todo.nextAction ? `next: ${todo.nextAction}` : '',
+        todo.evidenceRefs.length ? `evidence: ${todo.evidenceRefs.join(', ')}` : '',
+      ].filter(Boolean).join(' | '));
+    }
+  }
+  if (done.length) {
+    const shown = done.slice(-TURN_NOTE_DONE_ID_MAX).map((todo) => todo.id);
+    const hidden = done.length - shown.length;
+    lines.push(`Done (${done.length}): ${hidden > 0 ? `(${hidden} older) ` : ''}${shown.join(', ')}`);
+  }
+  const retain = ledger.retainEvidence.filter((hint) => !hint.todoId || !doneIds.has(hint.todoId));
+  if (retain.length) {
+    lines.push('Retained evidence:');
+    for (const hint of retain) {
+      lines.push(`- ${hint.evidenceId} (${hint.form}${hint.todoId ? `, ${hint.todoId}` : ''})${hint.reason ? ` ${hint.reason}` : ''}`);
+    }
+  }
+  const notes = ledger.workingNotes.filter((note) => !note.todoId || !doneIds.has(note.todoId));
+  if (notes.length) {
+    lines.push('Working notes:');
+    for (const note of notes) {
+      lines.push(`- ${note.todoId ? `[${note.todoId}] ` : ''}${note.text}${note.supports.length ? ` (supports: ${note.supports.join(', ')})` : ''}`);
+    }
+  }
+  const hiddenNotes = ledger.workingNotes.length - notes.length + ledger.retainEvidence.length - retain.length;
+  if (hiddenNotes > 0) lines.push(`(${hiddenNotes} notes/retain hints of done items not shown)`);
+  return lines.join('\n');
 }
