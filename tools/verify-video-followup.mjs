@@ -15,6 +15,7 @@ const load = (p) => import(new URL(p, dist));
 const ctxMod = await load('chat/modes/image-edit-context.js');
 const { handleVideoGenMode } = await load('chat/modes/video-gen.js');
 const { generateVideo } = await load('video/video-generation.js');
+const { fetchWithUsage } = await load('providers/llm-usage-log.js');
 
 let pass = 0;
 const fails = [];
@@ -52,7 +53,8 @@ const providerStore = { getDefinition: () => ({ base_url: base }), getSecret: ()
 const resolved = { route: { type: 'provider', providerId: 'or', modelId: 'test/vid', baseUrl: base }, display: 'test/vid' };
 const contract = (frames) => ({ kind: 'video', source: 'openrouter', options: [], ...(frames ? { frame_images: frames } : {}) });
 
-async function runVideoTurn({ messages, message, frames = ['first_frame'], decision, throwDecision = false, attachmentIds = [], attachmentMime = 'image/png' }) {
+let jobSeq = 0;
+async function runVideoTurn({ messages, message, frames = ['first_frame'], decision, throwDecision = false, attachmentIds = [], attachmentMime = 'image/png', interpreterHttp = false }) {
   const posts = [];
   const interpreterCalls = [];
   const realFetch = globalThis.fetch;
@@ -60,14 +62,23 @@ async function runVideoTurn({ messages, message, frames = ['first_frame'], decis
     const u = String(url);
     if (u === `${base}/videos` && init.method === 'POST') {
       posts.push(JSON.parse(init.body));
-      return Response.json({ id: `job-${posts.length}`, status: 'completed', usage: { cost: 0.1 } });
+      // Unique per turn: the video usage row is written once per job id.
+      return Response.json({ id: `job-${(jobSeq += 1)}`, status: 'completed', usage: { cost: 0.1 } });
     }
     if (u.startsWith(`${base}/videos/`) && u.includes('/content')) return new Response(mp4);
+    if (u === `${base}/chat/completions`) {
+      return Response.json({ model: 'google/gemini-2.5-flash-lite', choices: [{ message: { content: 'x' } }], usage: { prompt_tokens: 330, completion_tokens: 31, cost: 0.00004 } });
+    }
     throw new Error(`Unexpected fetch: ${u}`);
   };
   const cloudChat = { complete: async (_p, user, _a, _h, system) => {
     interpreterCalls.push({ user, system });
     if (throwDecision) throw new Error('interpreter down');
+    // Real interpreter calls go through the usage logger (tokens + cost reach the collector).
+    if (interpreterHttp) {
+      const res = await fetchWithUsage(`${base}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'google/gemini-2.5-flash-lite' }) });
+      await res.text();
+    }
     return { content: JSON.stringify(decision ?? { mode: 'new', prompt: 'x' }) };
   } };
   const appended = [];
@@ -180,6 +191,15 @@ await check('V2-f unsupported attachment type (GIF): fails before submit', async
   const r = await runVideoTurn({ messages: [], message: '영상', attachmentIds: ['att1'], attachmentMime: 'image/gif' });
   assert.equal(r.posts.length, 0);
   assert.match(r.res.content, /PNG·JPEG·WebP/);
+});
+
+await check('V3 video bubble usage: billed cost includes the interpreter, but no interpreter tokens shown as video tokens', async () => {
+  const r = await runVideoTurn({ messages: afterVideo, message: '더 밝게', decision: { mode: 'edit', prompt: '밝은 아침의 텐트' }, interpreterHttp: true });
+  assert.equal(r.interpreterCalls.length, 1);
+  assert.equal(r.stored.usage?.input_tokens, undefined);
+  assert.equal(r.stored.usage?.output_tokens, undefined);
+  assert.ok(Math.abs((r.stored.usage?.cost_usd ?? 0) - 0.10004) < 1e-9, `cost ${r.stored.usage?.cost_usd}`);
+  assert.equal(r.res.usage?.input_tokens, undefined);
 });
 
 try { rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }

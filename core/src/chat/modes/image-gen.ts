@@ -302,7 +302,10 @@ export async function handleImageGenMode(opts: {
           const bytes = attachments.readBytes(id, sessionId);
           return bytes?.length && bytes.length <= 20 * 1024 * 1024 ? [`data:${mime};base64,${bytes.toString('base64')}`] : [];
         }).slice(0, 4);
-        const owui = await withLlmUsageContext({ collect: usageCollector.collect }, async () => {
+        const owui = await withLlmUsageContext({
+          cqrRoot, sessionId, purpose: 'image', collect: usageCollector.collect,
+          ...(resolved.route.type === 'provider' ? { providerId: resolved.route.providerId } : {}),
+        }, async () => {
           const followUp = await resolveImageFollowUp({
             hasImageAttachment: attachedImages.length > 0, canReference: true, sessionStore, cloudChat,
             providerId: resolved.route.type === 'provider' ? resolved.route.providerId : '',

@@ -252,7 +252,10 @@ export async function handleVideoGenMode(opts: {
   // Prompt actually sent; stored with the video so a later follow-up keeps the full subject.
   let sentPrompt = message;
   const reply = (content: string, modelLabel: string, video?: MediaRecord, job?: VideoJobRecord): ChatResponse => {
-    const usage = usageCollector.result();
+    // Video jobs report no tokens; the only tokens collected here belong to the small
+    // interpreter calls, so the bubble keeps the billed cost (which includes them) only.
+    const cost = usageCollector.result()?.cost_usd;
+    const usage = cost !== undefined ? { cost_usd: cost } : undefined;
     const stored = appendAssistantReply(sessionStore, sessionId, {
       ...(usage ? { usage } : {}),
       content,

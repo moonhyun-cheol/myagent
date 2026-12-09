@@ -12,6 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 
+process.env.MY_AGENT_LLM_USAGE_STORE = 'jsonl'; // Windows must not hold a SQLite handle during cleanup.
+const usageDir = mkdtempSync(path.join(os.tmpdir(), 'verify-image-followup-usage-'));
+process.env.MY_AGENT_LLM_USAGE_LOG_DIR = usageDir;
 const dist = new URL('../core/dist/', import.meta.url);
 const load = (p) => import(new URL(p, dist));
 const ctxMod = await load('chat/modes/image-edit-context.js');
@@ -21,6 +24,7 @@ const { executeAgentTool } = await load('agent/agent-tool-execute.js');
 const shrink = await load('agent/model-image-shrink.js');
 const usage = await load('agent/agent-context-usage.js');
 const compaction = await load('sessions/session-compaction.js');
+const { fetchWithUsage } = await load('providers/llm-usage-log.js');
 
 let pass = 0;
 const fails = [];
@@ -93,6 +97,33 @@ async function runImageTurn({ decision, throwDecision = false, attachmentIds = [
   } finally { globalThis.fetch = realFetch; }
 }
 
+await check('E1-h chat-image (custom) connection: interpreter call is logged as image generation, not chat', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ model: 'google/gemini-2.5-flash-lite', choices: [{ message: { content: 'x' } }], usage: { prompt_tokens: 300, completion_tokens: 30, cost: 0.00004 } });
+  const calls = [];
+  const cloudChat = { complete: async (_p, user) => {
+    calls.push(user);
+    const res = await fetchWithUsage('https://example.test/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'google/gemini-2.5-flash-lite' }) });
+    await res.text();
+    if (calls.length === 1) return { content: JSON.stringify({ mode: 'edit', prompt: '배경만 빨간색' }) };
+    throw new Error('image backend down');
+  } };
+  const customStore = { getDefinition: () => ({ base_url: 'https://example.test/v1', custom: true }), getSecret: () => ({ api_key: 'sk-test' }) };
+  try {
+    await handleImageGenMode({
+      attachments: { get: () => null, readBytes: () => null }, cloudChat, imageBackend: {}, providerStore: customStore,
+      sessionStore: sessionStore(history), cqrRoot: root, imageOut, sessionId, message: history.at(-1).content,
+      routing: { mode: 'image_gen' }, resolved: { route: { type: 'provider', providerId: 'owui', modelId: 'chat-image' }, display: 'chat-image' }, attachmentIds: [],
+    });
+  } catch { /* the failed image call may surface; only the usage rows matter here */ }
+  finally { globalThis.fetch = realFetch; }
+  assert.ok(calls.length >= 1, 'interpreter was not called');
+  const finish = readdirSync(usageDir).flatMap((f) => readFileSync(path.join(usageDir, f), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)).filter((r) => r.event === 'finish');
+  assert.ok(finish.length >= 1, 'no usage rows');
+  assert.deepEqual([...new Set(finish.map((r) => r.purpose))], ['image']);
+  assert.equal(finish[0].session_id, sessionId);
+});
 await check('E1-a previous image found with stored media_prompt; foreign segment rejected', () => {
   const prev = ctxMod.findPreviousGeneratedImage(history, imageOut, sessionId);
   assert.equal(prev?.url, prevUrl);
@@ -201,5 +232,6 @@ await check('I3 finished replay chain with images is dropped; without images unt
 
 // The usage log DB may still hold a handle on Windows; a leftover temp dir is harmless.
 try { rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
+try { rmSync(usageDir, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(`\n${pass}/${pass + fails.length} passed`);
 if (fails.length) process.exit(1);

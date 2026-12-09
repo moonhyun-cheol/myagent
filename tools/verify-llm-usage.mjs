@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -29,7 +29,8 @@ try {
   server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    received.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const raw = Buffer.concat(chunks).toString();
+    received.push(raw ? JSON.parse(raw) : null);
     res.writeHead(reply.status ?? 200, { 'content-type': reply.frames ? 'text/event-stream' : 'application/json', ...reply.headers });
     const data = reply.frames ?? reply.raw ?? JSON.stringify(reply.doc ?? {});
     if (reply.cut) { res.write(data); setTimeout(() => res.destroy(), 20); }
@@ -50,6 +51,14 @@ try {
     const res = await fetchWithUsage(`${base}/${wire}`, { method: 'POST', body: JSON.stringify({ model: 'model', ...opts }), headers: { authorization: key } });
     await res.text();
   };
+  await test('Provider /models listing (GET) is not a model request: no usage row', async () => {
+    reply.doc = { data: [{ id: 'listed-model', context_length: 1000 }] };
+    const count = () => existsSync(process.env.MY_AGENT_LLM_USAGE_LOG_DIR) ? rows().length : 0;
+    const before = count();
+    const models = await chat.listRemoteModelsDetailed(base, key);
+    assert.equal(models[0].id, 'listed-model');
+    assert.equal(count(), before);
+  });
   await test('Chat JSON real provider entry; raw nested usage', async () => {
     reply.doc = { model: 'model', choices: [{ message: { content: 'PRIVATE_REPLY_SENTINEL' } }], usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 60 }, completion_tokens_details: { reasoning_tokens: 5 } } };
     await chat.chatCompletion(base, key, 'model', input);

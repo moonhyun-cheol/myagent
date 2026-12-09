@@ -409,6 +409,10 @@ export function recordLlmUsageEvent(event: {
 /** Same fetch contract; observes bytes only while the caller consumes them. No tee/background drain. */
 export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1): Promise<Response> {
   if (/^(0|off|false|no)$/i.test(process.env.MY_AGENT_LLM_USAGE_LOG ?? '')) return fetch(url, init);
+  // Model calls are POSTs. A GET (provider `/models` listing) is no model request: logging it
+  // added free, model-less "chat" rows and inflated request counts.
+  const method = String(init.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return fetch(url, init);
   const ctx = context.getStore();
   const started = Date.now();
   let body: Record<string, unknown> = {};
