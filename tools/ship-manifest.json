@@ -104,6 +104,7 @@
       "MYAgent.exe",
       "MYAgent.Updater.exe",
       "bin/my-agent/MYAgent.Updater.exe",
+      "bin/node-update",
       "node_modules/ssh2",
       "VERSION.txt",
       "update-payload.json"

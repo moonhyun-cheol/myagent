@@ -4,7 +4,9 @@
  * Includes: core/dist, core/config/defaults, UI, shell (MYAgent.exe + bin/my-agent),
  * manifest. Rulebook stays outside the product tree (ADR-RE-008). Legacy local-only
  * brand sources are never put in a public secure-update package.
- * Preserves data/ + runtime/ on apply. Large binaries (ffmpeg/node/playwright) stay runtime-bootstrap.
+ * Preserves data/ + runtime/ on apply. Large binaries (ffmpeg/playwright) stay runtime-bootstrap.
+ * The pinned Node rides in bin/node-update (runtime/ is protected for every updater);
+ * the shell swaps it into runtime/node on the next start.
  */
 import { readFileSync, mkdirSync, cpSync, existsSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +16,7 @@ import { publishShell } from './shell-publish.mjs';
 import { publishUpdater } from './updater-publish.mjs';
 import { bundleRuntimePackage } from './bundle-runtime-package.mjs';
 import { copyShipFiles, loadShipManifest, previousArtifact, verifyShipArtifact } from './ship-manifest.mjs';
+import { stageNodeUpdate } from './node-update-stage.mjs';
 import {
   buildPayloadManifest,
   createSignedEnvelope,
@@ -94,6 +97,14 @@ if (!preflightDone) {
   for (const m of shipped.missingOptional) console.warn('publish-delta: optional missing:', m);
   console.log(`publish-delta: copied ${shipped.files.length} allowlisted files`);
 }
+{
+  const node = stageNodeUpdate(root, stageDir);
+  if (!node.ok) {
+    console.error(`publish-delta: cannot stage Node for the update: ${node.reason}`);
+    process.exit(1);
+  }
+  console.log(`publish-delta: staged Node ${node.version} -> bin/node-update (${node.files.length} files + npm tar of ${node.tarFiles} files)`);
+}
 const publishedExe = path.join(shellOut, 'MYAgent.exe');
 if (!existsSync(publishedExe)) {
   console.error('publish-delta: shell executable missing after publish');
@@ -131,7 +142,8 @@ writeFileSync(
     `MY Agent delta v${ver}`,
     'components: desktop shell, updater, core/dist, core/config/defaults, ui/workspace/dist, manifest.json, update/bootstrap tools',
     'data/ NOT included — local skills/plugins/MCP/vault stay on disk after apply-delta',
-    'runtime/ NOT included — oss-sidecars/ffmpeg/playwright/node stay local; START/apply-delta re-bootstraps if missing',
+    'runtime/ NOT included — oss-sidecars/ffmpeg/playwright stay local; START/apply-delta re-bootstraps if missing',
+    'bin/node-update — pinned Node.js + npm; MYAgent.exe moves it into runtime/node on the next start',
     'same-experience: no token-gated MCP in shipped defaults; secrets never required for parity features',
     'optional backup: node tools/personal-pack-export.mjs --export  (see tools/lab/PERSONAL_PACK.md)',
     '',

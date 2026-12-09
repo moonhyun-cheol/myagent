@@ -201,6 +201,7 @@ try {
     'MYAgent.exe',
     'MYAgent.Updater.exe',
     'bin\my-agent',
+    'bin\node-update',
     'manifest.json',
     'VERSION.txt',
     'rulebook',

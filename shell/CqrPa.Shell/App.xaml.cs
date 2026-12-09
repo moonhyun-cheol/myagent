@@ -69,6 +69,14 @@ public partial class App : Application
             return;
         }
 
+        if (args.Contains(NodeRuntimeUpdate.CommandLineFlag, StringComparer.OrdinalIgnoreCase))
+        {
+            // Test/repair hook: run only the staged-Node swap (no window, no API).
+            var outcome = NodeRuntimeUpdate.TryApply(root);
+            Shutdown(outcome is NodeRuntimeUpdate.Outcome.Failed or NodeRuntimeUpdate.Outcome.GaveUp ? 1 : 0);
+            return;
+        }
+
         ShellStartupLog.Write($"startup: root={root} source={rootSource} {ShellStartupLog.DescribeProcess()}");
 
         if (!TryBecomePrimaryOrExplain(root))

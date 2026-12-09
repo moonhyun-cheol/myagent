@@ -49,6 +49,7 @@
     "verify-plugin-e2e.mjs",
     "verify-ui-ux-browser.mjs",
     "verify-update-acceptance.mjs",
-    "verify-no-nas-paths.mjs"
+    "verify-no-nas-paths.mjs",
+    "verify-node-runtime-update.mjs"
   ]
 }

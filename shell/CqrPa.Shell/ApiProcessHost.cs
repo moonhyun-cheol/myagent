@@ -88,6 +88,10 @@ public sealed class ApiProcessHost : IDisposable
             WaitForPortFree(Port, TimeSpan.FromSeconds(5));
         }
 
+        // A core update stages the pinned Node in bin\node-update (the updater cannot write
+        // runtime\). Swap it in now, while no node from this install is running.
+        NodeRuntimeUpdate.TryApply(_root);
+
         var nodePath = Path.Combine(_root, "runtime", "node", "node.exe");
         if (!File.Exists(nodePath))
         {
