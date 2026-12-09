@@ -141,8 +141,8 @@ export const SESSION_LIMITS = {
   largeConversationBytes: 10 * 1024 * 1024,
   /** Per tool-activity row output kept in storage; same cap as live rows (MAX_TOOL_ACTIVITY_OUTPUT_CHARS). */
   toolActivityOutputChars: 200_000,
-  /** Run ledger (N3): events kept per run; later events are counted on the end row, not stored. */
-  runEventsPerRun: 400,
+  /** Run ledger (N3): events kept per run; later events are counted (total + per type) on the end row, not stored. */
+  runEventsPerRun: 1000,
   /** Run ledger: finished runs older than this are pruned at start. */
   runRetentionDays: 180,
 } as const;

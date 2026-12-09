@@ -70,7 +70,7 @@ export interface ChatRun {
   /** Whole-run clock (redesign step 3); step 5 enforces its deadline and keeps the step budget on it. */
   clock?: RunClock;
   /** Run ledger counters; present only for runs admitted by beginChatRun. */
-  ledger?: { seq: number; dropped: number };
+  ledger?: { seq: number; dropped: number; droppedByType: Partial<Record<RunLedgerEventType, number>> };
   result?: ChatRunResult;
   /** Short error of a failed run (name + message, bounded). */
   error?: string;
@@ -151,7 +151,11 @@ export function noteRunClockRetry(kind: RunClockRetryKind, run = context.getStor
 export function recordChatRunEvent(type: RunLedgerEventType, data?: Record<string, unknown>, run = context.getStore()): void {
   const counters = run?.ledger;
   if (!run || !counters) return;
-  if (counters.seq >= SESSION_LIMITS.runEventsPerRun) { counters.dropped += 1; return; }
+  if (counters.seq >= SESSION_LIMITS.runEventsPerRun) {
+    counters.dropped += 1;
+    counters.droppedByType[type] = (counters.droppedByType[type] ?? 0) + 1;
+    return;
+  }
   const seq = ++counters.seq;
   ledgerWrite((sink) => sink.appendEvent({ session_id: run.sessionId, run_id: run.runId, seq, at: new Date().toISOString(), type,
     ...(data ? { data } : {}) }));
@@ -181,7 +185,7 @@ function ledgerEnd(run: ChatRun): void {
     ...(run.cancelRequestedAt ? { cancelling_ms: Math.max(0, run.updatedAt - run.cancelRequestedAt) } : {}),
     ...(run.error ? { error: run.error } : {}),
     events: run.ledger.seq,
-    ...(run.ledger.dropped ? { events_dropped: run.ledger.dropped } : {}),
+    ...(run.ledger.dropped ? { events_dropped: run.ledger.dropped, events_dropped_by_type: { ...run.ledger.droppedByType } } : {}),
   };
   ledgerWrite((sink) => sink.endRun({ session_id: run.sessionId, run_id: run.runId, ended_at: new Date(run.updatedAt).toISOString(),
     state: run.state, ...(run.stopReason ? { stop_reason: run.stopReason } : {}), ...(run.result ? { result: run.result } : {}), body }));
@@ -403,7 +407,7 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   reserve(run);
   active.set(sessionId, run);
   beginActiveWork(workKey(sessionId), `chat run ${runId}`);
-  run.ledger = { seq: 0, dropped: 0 };
+  run.ledger = { seq: 0, dropped: 0, droppedByType: {} };
   ledgerWrite((sink) => sink.startRun({ session_id: sessionId, run_id: runId, kind: run.kind ?? 'chat',
     started_at: new Date(now).toISOString() }));
   if (signal?.aborted) cancelChatRun(sessionId, runId);

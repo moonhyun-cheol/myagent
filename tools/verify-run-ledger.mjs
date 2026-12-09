@@ -179,15 +179,18 @@ await check('R7', 'process died mid-run: interrupted at next start; a live owner
   assert.equal(runRow(sid, 'r-live').state, 'completed');
 });
 
-await check('R8', 'events per run are capped; dropped count is kept on the end row', async () => {
+await check('R8', 'events per run are capped; dropped count (total + per type) is kept on the end row', async () => {
   const cap = ledger.SESSION_LIMITS.runEventsPerRun;
+  assert.equal(cap, 1000);
   const sid = ensure('s-cap');
   const run = beginChatRun(sid, 'r-cap');
   await executeChatRun(run, undefined, async () => {
     for (let i = 0; i < cap + 25; i++) runsMod.recordChatRunEvent('retry', { kind: 'provider' });
+    for (let i = 0; i < 3; i++) runsMod.recordChatRunEvent('tool_start', { tool: 'read_file' });
   }, () => {});
   assert.equal(store.runEvents(sid, 'r-cap').length, cap);
-  assert.equal(runRow(sid, 'r-cap').events_dropped, 25);
+  assert.equal(runRow(sid, 'r-cap').events_dropped, 28);
+  assert.deepEqual(runRow(sid, 'r-cap').events_dropped_by_type, { retry: 25, tool_start: 3 });
 });
 
 await check('R9', 'a ledger error never changes the run result', async () => {
