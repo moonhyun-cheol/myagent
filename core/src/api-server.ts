@@ -25,6 +25,8 @@ import { sweepCheckpoints } from './agent/agent-checkpoint.js';
 import { sweepSessionTemp } from './sessions/session-temp-gc.js';
 import type { ApiContext } from './http/api-context.js';
 import { handleApiError } from './http/api-error-handler.js';
+import { RequestBodyTooLargeError, declaredContentLength } from './http/json.js';
+import { HTTP_LIMITS } from './runtime/limits-ledger.js';
 import { dispatchApiRequest } from './routes/dispatch.js';
 import { PersonalSchedulerService } from './scheduler/personal-scheduler-service.js';
 import { PersonalSchedulerRuntime } from './scheduler/personal-scheduler-runtime.js';
@@ -334,6 +336,16 @@ export async function createApiServer(port: number) {
     trackSlowRequest(paths.logsDir, req, res, url.pathname);
 
     try {
+      // B35: an oversized JSON/text body is refused before any route reads it, so routes that
+      // map their own parse errors to 400 still answer 413. Multipart and binary uploads keep
+      // their own streaming size checks.
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      const declared = declaredContentLength(req);
+      if (declared !== null && declared > HTTP_LIMITS.jsonBodyMaxBytes
+        && (contentType.includes('json') || contentType.startsWith('text/'))) {
+        req.resume();
+        throw new RequestBodyTooLargeError(HTTP_LIMITS.jsonBodyMaxBytes, declared);
+      }
       await dispatchApiRequest(ctx, req, res, url, method);
     } catch (e: unknown) {
       handleApiError(res, e);

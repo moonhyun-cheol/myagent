@@ -4,6 +4,7 @@ import { runTerminalCommandAsync, killProcessTree, type RunTerminalResult } from
 import { detectTestRunner, resolvePytestCandidates, runWorkspaceTests } from './run-tests.js';
 import { detectDiagnostics, runWorkspaceDiagnostics } from './run-diagnostics.js';
 import { HeadTailCapture, limitHeadTail } from './output-head-tail.js';
+import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 
 const MAX_VERIFY_OUTPUT_BYTES = 100_000;
 
@@ -21,7 +22,8 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
   if (opts.signal?.aborted) return { ok: false, cancelled: true, command, cwd, exit_code: null, stdout: '', stderr: 'cancelled', truncated: false };
   return new Promise((resolve) => {
     const caps = { stdout: new HeadTailCapture(MAX_VERIFY_OUTPUT_BYTES), stderr: new HeadTailCapture(MAX_VERIFY_OUTPUT_BYTES) };
-    let settled = false, timedOut = false;
+    let settled = false, timedOut = false, pipeHeld = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const child = spawn(file, args, { cwd, windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
     const stop = () => { killProcessTree(child); };
     const timer = setTimeout(() => { timedOut = true; stop(); }, opts.timeoutMs ?? 180_000);
@@ -29,6 +31,7 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
     const finish = (code: number | null, error?: string) => {
       if (settled) return;
       settled = true; clearTimeout(timer); opts.signal?.removeEventListener('abort', stop);
+      if (drainTimer) clearTimeout(drainTimer);
       const cancelled = opts.signal?.aborted === true;
       const out = caps.stdout.result();
       const err = caps.stderr.result();
@@ -37,8 +40,9 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
       const truncated = out.truncated || err.truncated;
       resolve({ ok: code === 0 && !error && !timedOut && !cancelled,
         exit_code: timedOut || cancelled ? null : code, command, cwd, stdout,
-        stderr: [stderr, error, timedOut ? 'ERROR: timed out' : '', cancelled ? 'ERROR: cancelled' : ''].filter(Boolean).join('\n'),
-        truncated, cancelled });
+        stderr: [stderr, error, timedOut ? 'ERROR: timed out' : '', cancelled ? 'ERROR: cancelled' : '',
+          pipeHeld ? `NOTE: process exited but a background process still holds the output; stopped waiting after ${TOOL_LIMITS.terminalPipeDrainAfterExitMs}ms.` : ''].filter(Boolean).join('\n'),
+        truncated, cancelled, output_pipe_held: pipeHeld || undefined });
     };
     for (const stream of ['stdout', 'stderr'] as const) {
       child[stream].setEncoding('utf8');
@@ -48,6 +52,16 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
       });
     }
     child.on('error', (error) => finish(1, error.message));
+    // B28: do not wait for a background grandchild that inherited the pipes.
+    child.on('exit', (code) => {
+      if (settled) return;
+      drainTimer = setTimeout(() => {
+        if (settled) return;
+        pipeHeld = true;
+        child.stdout.destroy(); child.stderr.destroy();
+        finish(code);
+      }, TOOL_LIMITS.terminalPipeDrainAfterExitMs);
+    });
     child.on('close', (code) => finish(code));
   });
 }

@@ -2,9 +2,10 @@
  * Append-only local agent audit ledger + optional enterprise shipper.
  * Policy: see ADR-002. Shipping is opt-in via deploy/user overrides.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { SESSION_LIMITS } from '../runtime/limits-ledger.js';
 import { summarizeAgentToolResult } from './agent-tool-result.js';
 
 export type AgentAuditEventType =
@@ -86,6 +87,89 @@ export function hashPath(relPath: string): string {
   return createHash('sha256').update(relPath.replace(/\\/g, '/')).digest('hex').slice(0, 16);
 }
 
+const SHIP_POLICY_CACHE_MS = 60_000;
+const shipEnabledCache = new Map<string, { enabled: boolean; at: number }>();
+
+/** Whether the ship queue is in use (deploy-defaults audit_ship.enabled + endpoint), cached briefly. */
+function shipQueueEnabled(cqrRoot: string): boolean {
+  const key = path.resolve(cqrRoot);
+  const hit = shipEnabledCache.get(key);
+  if (hit && Date.now() - hit.at < SHIP_POLICY_CACHE_MS) return hit.enabled;
+  const policy = loadAuditShipPolicy(cqrRoot);
+  const enabled = policy.enabled && Boolean(policy.endpoint);
+  shipEnabledCache.set(key, { enabled, at: Date.now() });
+  return enabled;
+}
+
+const lastPruneAt = new Map<string, number>();
+
+/** `at` of the first (oldest) line, read from the file head only. */
+function firstEventAt(fp: string): number | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(fp, 'r');
+    const buf = Buffer.alloc(1024);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const m = /"at":"([^"]+)"/.exec(buf.subarray(0, n).toString('utf8'));
+    const t = m ? Date.parse(m[1]) : NaN;
+    return Number.isFinite(t) ? t : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+/** Drop lines whose `at` is before `cutoffMs`; unparsable lines are dropped too. Returns removed count. */
+function pruneJsonlBefore(fp: string, cutoffMs: number): number {
+  if (!existsSync(fp)) return 0;
+  const oldest = firstEventAt(fp);
+  if (oldest !== null && oldest >= cutoffMs) return 0;
+  const lines = readFileSync(fp, 'utf8').split(/\r?\n/).filter(Boolean);
+  const kept = lines.filter((line) => {
+    const m = /"at":"([^"]+)"/.exec(line);
+    const t = m ? Date.parse(m[1]) : NaN;
+    return Number.isFinite(t) && t >= cutoffMs;
+  });
+  if (kept.length === lines.length) return 0;
+  const tmp = `${fp}.${process.pid}.prune.tmp`;
+  writeFileSync(tmp, kept.length ? `${kept.join('\n')}\n` : '', 'utf8');
+  renameSync(tmp, fp);
+  return lines.length - kept.length;
+}
+
+/**
+ * B36 retention: the local ledger keeps the last `auditRetentionDays` (14) days; older events
+ * are deleted. The ship queue follows the same window, and is removed entirely while shipping
+ * is off (nothing would ever read it).
+ */
+export function pruneAgentAuditLedger(
+  cqrRoot: string,
+  opts?: { now?: number; retentionDays?: number },
+): { ledgerRemoved: number; queueRemoved: number; queueDeleted: boolean } {
+  const now = opts?.now ?? Date.now();
+  const cutoff = now - (opts?.retentionDays ?? SESSION_LIMITS.auditRetentionDays) * 86_400_000;
+  const out = { ledgerRemoved: 0, queueRemoved: 0, queueDeleted: false };
+  try { out.ledgerRemoved = pruneJsonlBefore(ledgerPath(cqrRoot), cutoff); } catch { /* best effort */ }
+  const q = queuePath(cqrRoot);
+  try {
+    if (!shipQueueEnabled(cqrRoot)) {
+      if (existsSync(q)) { rmSync(q, { force: true }); out.queueDeleted = true; }
+    } else {
+      out.queueRemoved = pruneJsonlBefore(q, cutoff);
+    }
+  } catch { /* best effort */ }
+  lastPruneAt.set(path.resolve(cqrRoot), now);
+  return out;
+}
+
+function pruneIfDue(cqrRoot: string): void {
+  const key = path.resolve(cqrRoot);
+  const last = lastPruneAt.get(key) ?? 0;
+  if (Date.now() - last < SESSION_LIMITS.auditPruneIntervalMs) return;
+  pruneAgentAuditLedger(cqrRoot);
+}
+
 export function appendAgentAuditEvent(cqrRoot: string, partial: Omit<AgentAuditEvent, 'id' | 'at'> & { id?: string; at?: string }): AgentAuditEvent {
   const event: AgentAuditEvent = {
     id: partial.id ?? randomUUID(),
@@ -107,8 +191,12 @@ export function appendAgentAuditEvent(cqrRoot: string, partial: Omit<AgentAuditE
   };
   const dir = ledgerDir(cqrRoot);
   mkdirSync(dir, { recursive: true });
-  appendFileSync(ledgerPath(cqrRoot), `${JSON.stringify(event)}\n`, 'utf8');
-  appendFileSync(queuePath(cqrRoot), `${JSON.stringify(event)}\n`, 'utf8');
+  // First event after start, then every auditPruneIntervalMs: drop events past retention.
+  pruneIfDue(cqrRoot);
+  const line = `${JSON.stringify(event)}\n`;
+  appendFileSync(ledgerPath(cqrRoot), line, 'utf8');
+  // B36: the ship queue only grows while shipping is configured.
+  if (shipQueueEnabled(cqrRoot)) appendFileSync(queuePath(cqrRoot), line, 'utf8');
   return event;
 }
 

@@ -64,6 +64,8 @@ const expectedLedger = {
     budgetConvergeFraction: 0.7, budgetFinalizeFraction: 0.9, taskDeadlineMs: 7_200_000,
     // Step 5 (run manager) additions; no d6d24c8 counterpart.
     taskDeadlineGraceMs: 300_000, shutdownConfirmedStopWaitMs: 10_000, shutdownUnattendedStopWaitMs: 3_000,
+    // Residual fix B43: whole step-budget review budget.
+    stepBudgetReviewTotalMs: 150_000,
   },
   PROVIDER_LIMITS: {
     agentStepTimeoutMs: 600_000, retryTotalWaitCapMs: 300_000, retryMaxSingleDelayMs: 300_000,
@@ -85,6 +87,8 @@ const expectedLedger = {
     webCrawlPageTimeoutMs: 25_000, sshDefaultTimeoutMs: 30_000, sshMaxTimeoutMs: 600_000,
     sshConnectTimeoutMs: 15_000, sshIdleConnectionMs: 60_000, webAssetFetchTimeoutMs: 30_000,
     datasetReadTimeoutMs: 8_000, datasetDefaultRowLimit: 50, datasetMaxRowLimit: 200,
+    // Residual fixes B28 / B24.
+    terminalPipeDrainAfterExitMs: 3_000, userMcpResultTextBytes: 100_000, userMcpToolListCacheMs: 60_000,
   },
   INDEX_LIMITS: {
     embedPromptSyncBudgetMs: 500, embedColdWaitMs: 120_000, cloudEmbeddingTimeoutMs: 45_000,

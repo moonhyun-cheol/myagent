@@ -304,22 +304,37 @@ export async function reviewStepBudget(input: {
   signal?: AbortSignal;
   complete?: StepBudgetComplete;
   reviewers?: readonly string[];
+  /** Whole review budget across candidates (default RUN_LIMITS.stepBudgetReviewTotalMs, B43). */
+  totalTimeoutMs?: number;
 }): Promise<StepBudgetReview> {
   const started = Date.now();
+  const totalMs = input.totalTimeoutMs ?? RUN_LIMITS.stepBudgetReviewTotalMs;
+  const deadline = started + totalMs;
   const complete = input.complete ?? defaultComplete();
   const messages: ChatMessage[] = [
     { role: 'system', content: buildStepBudgetSystemPrompt() },
     { role: 'user', content: buildStepBudgetFactsText(input.facts) },
   ];
   const failures: string[] = [];
+  let overBudget = false;
   for (const modelId of input.reviewers ?? pickStepBudgetReviewers(input.workingModelId)) {
     if (input.signal?.aborted) break;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      overBudget = true;
+      break;
+    }
     const provider = input.providerStore.resolveProvider(APPROVAL_REVIEW_PROVIDER_ID, modelId);
     if (!provider || (provider.wireApi !== 'responses' && provider.wireApi !== 'chat_completions')) {
       failures.push(`${modelId}: unavailable`);
       continue;
     }
     const label = `${provider.def.name}/${provider.modelId}`;
+    // The candidate gets min(its own call timeout, what is left of the whole review).
+    const budget = new AbortController();
+    const onParentAbort = () => budget.abort();
+    input.signal?.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => budget.abort(), remaining);
     try {
       const response = await complete({
         baseUrl: provider.baseUrl,
@@ -327,7 +342,7 @@ export async function reviewStepBudget(input: {
         model: modelId,
         messages,
         wireApi: provider.wireApi,
-        signal: input.signal,
+        signal: budget.signal,
       });
       const parsed = parseStepBudgetReview(response.content);
       if (!parsed) {
@@ -338,9 +353,18 @@ export async function reviewStepBudget(input: {
       audit(input.cqrRoot, input.sessionId, true, Date.now() - started, `${label}:${result.verdict}:${result.confidence}:${result.reason}`, input.facts.stepsUsed);
       return result;
     } catch (error) {
+      if (budget.signal.aborted && !input.signal?.aborted) {
+        failures.push(`${label}: 검토 전체 시간 ${Math.round(totalMs / 1000)}초 초과`);
+        overBudget = true;
+        break;
+      }
       failures.push(redact(`${label}: ${error instanceof Error ? error.message : String(error)}`).slice(0, 200));
+    } finally {
+      clearTimeout(timer);
+      input.signal?.removeEventListener('abort', onParentAbort);
     }
   }
+  if (overBudget && !failures.some((f) => f.includes('초과'))) failures.push(`검토 전체 시간 ${Math.round(totalMs / 1000)}초 초과`);
   const reason = `검토 모델을 쓸 수 없습니다 (${failures.join(' | ') || 'aborted'})`.slice(0, 480);
   audit(input.cqrRoot, input.sessionId, false, Date.now() - started, reason, input.facts.stepsUsed);
   return { verdict: 'stop_ask_user', confidence: 0, reason, instruction: '', reviewer: 'unavailable' };

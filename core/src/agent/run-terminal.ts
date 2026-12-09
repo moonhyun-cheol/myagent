@@ -26,6 +26,11 @@ export interface RunTerminalResult {
   termination_unconfirmed?: boolean;
   /** Process could not be started / runner error (tool-call failure, not a code miss). */
   spawn_error?: boolean;
+  /**
+   * The command exited but a background process it started still held the output pipe, so the
+   * result was returned TOOL_LIMITS.terminalPipeDrainAfterExitMs after exit (B28).
+   */
+  output_pipe_held?: boolean;
 }
 
 /** Active long-running terminal children (agent + UI) for cancel. */
@@ -285,6 +290,8 @@ export function runTerminalCommandAsync(
     let cancelled = false;
     let stopping = false;
     let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
+    let pipeHeld = false;
     let terminationUnconfirmed = false;
 
     const child = spawn(
@@ -312,10 +319,14 @@ export function runTerminalCommandAsync(
       activeJobs.delete(jobId);
       clearTimeout(timer);
       if (stopTimer) clearTimeout(stopTimer);
+      if (drainTimer) clearTimeout(drainTimer);
       opts?.signal?.removeEventListener('abort', onAbort);
       const out = stdoutCap.result();
       const err = stderrCap.result();
-      const combined = [out.text, err.text, errMsg].filter(Boolean).join('\n');
+      const pipeNote = pipeHeld
+        ? `NOTE: the command exited (code ${exitCode}) but a background process it started still holds the output; stopped waiting after ${TOOL_LIMITS.terminalPipeDrainAfterExitMs}ms. That process may still be running.`
+        : '';
+      const combined = [out.text, err.text, errMsg, pipeNote].filter(Boolean).join('\n');
       const limited = truncateOutput(combined);
       const combinedOut = limited.text;
       const truncated = limited.truncated || out.truncated || err.truncated;
@@ -330,6 +341,7 @@ export function runTerminalCommandAsync(
         cancelled: cancelled || undefined,
         termination_unconfirmed: terminationUnconfirmed || undefined,
         spawn_error: errMsg ? true : undefined,
+        output_pipe_held: pipeHeld || undefined,
       });
     };
 
@@ -374,6 +386,18 @@ export function runTerminalCommandAsync(
       stderrCap.push(chunk);
     });
     child.on('error', (err) => finish(1, err.message));
+    // B28: 'close' waits for every holder of the stdio pipes. When the shell itself has exited,
+    // give the pipes a short drain window, then report with the shell's exit code.
+    child.on('exit', (code) => {
+      if (settled || stopping) return;
+      drainTimer = setTimeout(() => {
+        if (settled) return;
+        pipeHeld = true;
+        try { child.stdout.destroy(); } catch { /* ignore */ }
+        try { child.stderr.destroy(); } catch { /* ignore */ }
+        finish(code);
+      }, TOOL_LIMITS.terminalPipeDrainAfterExitMs);
+    });
     child.on('close', (code) => finish(code));
   });
 }

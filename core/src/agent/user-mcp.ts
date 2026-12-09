@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { AgentToolDefinition } from './agent-tool-types.js';
 import { TOOL_IMAGE_MAX_BYTES, TOOL_IMAGE_MAX_COUNT, toolImageFromBase64 } from './tool-image.js';
+import { limitHeadTail } from './output-head-tail.js';
 import { formatUntrustedMcpDescription, rememberUserMcpServerIds } from './untrusted-content.js';
 import {
   LAZY_MCP_CALL,
@@ -45,6 +46,24 @@ export type UserMcpConfigFile = {
 };
 
 const sessions = new Map<string, { client: Client; transport: StreamableHTTPClientTransport }>();
+
+type ListedTools = Awaited<ReturnType<Client['listTools']>>['tools'];
+/** Per-connection tool list reused between calls (B24); dropped with the connection. */
+const toolListCache = new Map<string, { tools: ListedTools; at: number }>();
+
+function rememberToolList(key: string, tools: ListedTools): void {
+  toolListCache.set(key, { tools, at: Date.now() });
+}
+
+async function cachedToolList(cqrRoot: string, server: UserMcpServerConfig, client: Client, opts?: { refresh?: boolean }): Promise<ListedTools> {
+  const key = sessionKey(cqrRoot, server);
+  const hit = toolListCache.get(key);
+  if (!opts?.refresh && hit && Date.now() - hit.at < TOOL_LIMITS.userMcpToolListCacheMs) return hit.tools;
+  const listed = await client.listTools();
+  const tools = listed.tools ?? [];
+  rememberToolList(key, tools);
+  return tools;
+}
 
 function configPath(cqrRoot: string): string {
   return path.join(path.resolve(cqrRoot), 'data', 'config', 'user-mcp-servers.json');
@@ -133,6 +152,7 @@ export async function closeUserMcpServer(cqrRoot: string, serverId: string): Pro
       /* ignore */
     }
     sessions.delete(key);
+    toolListCache.delete(key);
   }
   clearLazyMcpServer(cqrRoot, serverId);
 }
@@ -153,6 +173,7 @@ export async function listUserMcpToolDefinitions(
     try {
       const client = await connectUserMcpServer(cqrRoot, server);
       const listed = await client.listTools();
+      rememberToolList(sessionKey(cqrRoot, server), listed.tools ?? []);
       const defs: AgentToolDefinition[] = [];
       const lazy: LazyMcpTool[] = [];
       for (const t of listed.tools ?? []) {
@@ -303,9 +324,19 @@ export function normalizeUserMcpResult(result: Record<string, unknown>): UserMcp
     } else warnings.push(`지원하지 않는 MCP 결과 블록: ${String(block?.type ?? 'unknown')}`);
   }
   const text = texts.join('\n');
-  if (result.isError) return { output: JSON.stringify({ ok: false, error: text || 'mcp tool error', warnings }) };
-  if (!images.length && !warnings.length) return { output: text || JSON.stringify({ ok: true, note: '(empty mcp result)' }) };
-  return { output: JSON.stringify({ ok: true, text, image_count: images.length, warnings,
+  // B24: a server can return any amount of text; keep its start and end within the tool limit.
+  const limited = limitHeadTail(text, TOOL_LIMITS.userMcpResultTextBytes);
+  const keptText = limited.text;
+  if (limited.truncated) {
+    warnings.push(`MCP 결과 글이 ${TOOL_LIMITS.userMcpResultTextBytes.toLocaleString('en-US')}바이트를 넘어 가운데 ${limited.omittedBytes.toLocaleString('en-US')}바이트를 생략했습니다.`);
+  }
+  if (result.isError) return { output: JSON.stringify({ ok: false, error: keptText || 'mcp tool error', warnings }) };
+  if (!images.length && !warnings.length) return { output: keptText || JSON.stringify({ ok: true, note: '(empty mcp result)' }) };
+  if (!images.length && limited.truncated && warnings.length === 1) {
+    return { output: JSON.stringify({ ok: true, text: keptText, truncated: true, warnings }) };
+  }
+  return { output: JSON.stringify({ ok: true, text: keptText, image_count: images.length, warnings,
+    ...(limited.truncated ? { truncated: true } : {}),
     note: images.length ? '이미지는 다음 모델 요청에 전달합니다. 이미지 미지원 모델에서는 지원 모델로 변경하세요.'
       : '전달된 이미지가 없습니다. 경고를 확인하고 이미지 내용을 봤다고 판단하지 마세요.' }), followUpImages: images };
 }
@@ -363,11 +394,13 @@ export async function callUserMcpToolWithImages(
 
   try {
     const client = await connectUserMcpServer(cqrRoot, server);
-    const listed = await client.listTools();
-    const match =
-      listed.tools.find((t) => toolName(serverId, t.name) === toolNameFull)
-      || listed.tools.find((t) => t.name.replace(/[^a-zA-Z0-9_]/g, '_') === rawTool)
-      || listed.tools.find((t) => t.name === rawTool);
+    const findIn = (tools: ListedTools) =>
+      tools.find((t) => toolName(serverId, t.name) === toolNameFull)
+      || tools.find((t) => t.name.replace(/[^a-zA-Z0-9_]/g, '_') === rawTool)
+      || tools.find((t) => t.name === rawTool);
+    // B24: reuse the run-start / recent tool list; refresh once when the tool is not in it.
+    let match = findIn(await cachedToolList(cqrRoot, server, client));
+    if (!match) match = findIn(await cachedToolList(cqrRoot, server, client, { refresh: true }));
     if (!match) {
       return { output: JSON.stringify({ ok: false, error: `tool not on server ${serverId}: ${rawTool}` }) };
     }

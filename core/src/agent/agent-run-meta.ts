@@ -2,7 +2,8 @@
  * Session-scoped agent run metadata (mutated paths across turns).
  * Stored under data/agent-run-meta/<sessionId>.json
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { AgentPerfSnapshot } from './agent-perf-metrics.js';
 import type { AgentProgressCheckpoint } from './agent-progress-checkpoint.js';
@@ -286,10 +287,60 @@ export function loadAgentRunMeta(
   if (!sessionId?.trim()) return normalizeMeta(null);
   const fp = agentRunMetaPath(cqrRoot, sessionId);
   if (!existsSync(fp)) return normalizeMeta(null);
+  let text: string;
   try {
-    return normalizeMeta(JSON.parse(readFileSync(fp, 'utf8')) as AgentRunMeta);
+    text = readFileSync(fp, 'utf8');
   } catch {
     return normalizeMeta(null);
+  }
+  try {
+    return normalizeMeta(JSON.parse(text) as AgentRunMeta);
+  } catch {
+    // B20: keep the unreadable file before the next save replaces it with an empty state.
+    preserveCorruptMeta(fp);
+    return normalizeMeta(null);
+  }
+}
+
+/** Copy an unparsable meta file aside once (`<file>.corrupt`), so its TODO/evidence can be recovered by hand. */
+function preserveCorruptMeta(fp: string): void {
+  const target = `${fp}.corrupt`;
+  if (existsSync(target)) return;
+  try { copyFileSync(fp, target); } catch { /* best effort */ }
+}
+
+/**
+ * Last text written per file (hash + file stamp): an unchanged state is not rewritten (B20).
+ * The stamp check makes any outside change to the file count as "changed".
+ */
+const lastWritten = new Map<string, { hash: string; stamp: string }>();
+
+function textHash(text: string): string {
+  return createHash('sha1').update(text).digest('hex');
+}
+
+function fileStamp(fp: string): string {
+  try {
+    const st = statSync(fp);
+    return `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Write via a sibling temp file + rename, so a crash or a concurrent reader never sees a
+ * half-written file (B20). Windows may refuse the rename while another handle has the file
+ * open; then a direct write keeps the previous behavior.
+ */
+export function writeFileReplacing(fp: string, text: string): void {
+  const tmp = `${fp}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  try {
+    writeFileSync(tmp, text, 'utf8');
+    renameSync(tmp, fp);
+  } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    writeFileSync(fp, text, 'utf8');
   }
 }
 
@@ -301,7 +352,12 @@ export function saveAgentRunMeta(
   if (!sessionId?.trim()) return;
   mkdirSync(metaDir(cqrRoot), { recursive: true });
   const fp = agentRunMetaPath(cqrRoot, sessionId);
-  writeFileSync(fp, `${JSON.stringify(normalizeMeta(meta), null, 2)}\n`, 'utf8');
+  const text = `${JSON.stringify(normalizeMeta(meta), null, 2)}\n`;
+  const hash = textHash(text);
+  const prev = lastWritten.get(fp);
+  if (prev && prev.hash === hash && prev.stamp && prev.stamp === fileStamp(fp)) return;
+  writeFileReplacing(fp, text);
+  lastWritten.set(fp, { hash, stamp: fileStamp(fp) });
 }
 
 /** Merge newly mutated paths into session meta (newest first). */

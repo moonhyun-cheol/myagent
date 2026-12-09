@@ -26,6 +26,11 @@ export const RUN_LIMITS = {
   stepBudgetAutoGrantMaxElapsedMs: 60 * MINUTE_MS,
   /** Step-budget review model call. */
   stepBudgetReviewTimeoutMs: 90_000,
+  /**
+   * Whole step-budget review, every reviewer candidate included (B43). Candidates are still
+   * tried in order; a later one only gets the time left, so one review never waits 3 × 90 s.
+   */
+  stepBudgetReviewTotalMs: 150_000,
   /** Default resumes of one continuation chain (env MY_AGENT_MAX_CONTINUATION_RESUMES). */
   maxContinuationResumes: 5,
   /** Budget band fractions of the per-run step budget (env MY_AGENT_BUDGET_*_FRACTION). */
@@ -81,6 +86,12 @@ export const APPROVAL_LIMITS = {
 /** 5. Tool execution. */
 export const TOOL_LIMITS = {
   runTerminalTimeoutMs: 120_000,
+  /**
+   * After the terminal child exits, wait at most this long for its output pipes to close (B28).
+   * A detached grandchild that inherited stdout keeps the pipe open; the command result no
+   * longer waits for the whole tool timeout because of it.
+   */
+  terminalPipeDrainAfterExitMs: 3_000,
   /** Internal helpers (git command default, git init). */
   terminalHelperTimeoutMs: 30_000,
   /** taskkill and the stop watchdog. */
@@ -93,6 +104,10 @@ export const TOOL_LIMITS = {
   ripgrepSearchTimeoutMs: 30_000,
   queryHintWalkBudgetMs: 500,
   userMcpToolTimeoutMs: 120_000,
+  /** Text of one user MCP tool result kept for the model (UTF-8 bytes, head + tail, B24). */
+  userMcpResultTextBytes: 100_000,
+  /** A server's tool list is reused this long between tool calls (B24). */
+  userMcpToolListCacheMs: 60_000,
   pluginRunnerTimeoutMs: 60_000,
   automatonMcpDefaultTimeoutMs: 3_600_000,
   automatonMcpReconnectAttempts: 3,
@@ -145,6 +160,19 @@ export const SESSION_LIMITS = {
   runEventsPerRun: 1000,
   /** Run ledger: finished runs older than this are pruned at start. */
   runRetentionDays: 180,
+  /** Local agent audit ledger (data/audit): events older than this are deleted (B36). */
+  auditRetentionDays: 14,
+  /** How often the audit ledger is checked for expired events. */
+  auditPruneIntervalMs: 6 * 60 * MINUTE_MS,
+} as const;
+
+/** 8. Local HTTP API. */
+export const HTTP_LIMITS = {
+  /**
+   * JSON / text request body read through `readBody` (B35). Multipart uploads and model
+   * uploads stream through their own size checks and are not affected.
+   */
+  jsonBodyMaxBytes: 32 * 1024 * 1024,
 } as const;
 
 // ---------------------------------------------------------------------------

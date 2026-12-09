@@ -3,9 +3,13 @@ import { ProviderError } from '../providers/types.js';
 import { ModelUploadError } from '../models/model-upload.js';
 import { UploadError } from '../attachments/attachment-service.js';
 import { SetupError } from '../setup/setup-service.js';
-import { sendJson } from './json.js';
+import { RequestBodyTooLargeError, sendJson } from './json.js';
 
 export function handleApiError(res: ServerResponse, e: unknown): void {
+  if (e instanceof RequestBodyTooLargeError) {
+    sendJson(res, 413, { error: e.code, message: `요청 본문이 너무 큽니다 (최대 ${Math.round(e.limitBytes / 1048576)}MB).`, limit_bytes: e.limitBytes });
+    return;
+  }
   if (e instanceof SetupError) {
     sendJson(res, 400, { error: e.code, message: e.message });
     return;
