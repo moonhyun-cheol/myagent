@@ -62,6 +62,7 @@ import {
   needsHumanApproval,
   normalizeToolApprovalOutcome,
 } from './tool-approval.js';
+import { decideToolApproval, requiresHumanApprover } from './approval-policy.js';
 import { markDebugLog } from './agent-debug-ingest.js';
 import {
   buildStepBudgetResources,
@@ -908,11 +909,11 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       });
       if (hitl.needed) {
         let approved = false;
-        let denyReason: 'user_rejected' | 'timeout' = 'user_rejected';
+        let denyReason: 'user_rejected' | 'timeout' | 'human_only' = 'user_rejected';
         // SSH gate: a remote command runs only on a person's own Accept in the chat UI.
         // Autopilot / reviewer / scheduler free-pass outcomes and headless confirm=true
         // are all refused here, independent of what the approval callback decided.
-        const humanOnly = execCall.function.name === 'ssh_exec';
+        const humanOnly = requiresHumanApprover(execCall.function.name);
         const delegable = canDelegateToolApproval(
           execCall.function.name,
           args,
@@ -953,7 +954,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             ...(state.untrustedSourcesSeen.size ? { untrustedSourcesInRun: [...state.untrustedSourcesSeen] } : {}),
           }));
           approved = outcome.approved && (!humanOnly || outcome.by === 'user');
-          if (!outcome.approved && outcome.denyReason === 'timeout') denyReason = 'timeout';
+          if (!outcome.approved && (outcome.denyReason === 'timeout' || outcome.denyReason === 'human_only')) {
+            denyReason = outcome.denyReason;
+          }
+          if (outcome.approved && !approved) denyReason = 'human_only';
           if (!approved) {
             /* denied, or a non-human approval of a human-only tool */
           } else if (outcome.approved && outcome.by === 'reviewer') {
@@ -968,7 +972,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             tool: execCall.function.name,
             approved,
             by: outcome.by,
-            ...(approved ? {} : { deny: outcome.approved ? 'human_only' : denyReason }),
+            ...(approved ? {} : { deny: denyReason }),
             wait_ms: approvalDurationMs,
             access: hitl.access,
             delegable,
@@ -983,27 +987,37 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               access: hitl.access,
             });
           }
-        } else if (!humanOnly && state.opts.allowHeadlessConfirm === true && args.confirm === true) {
-          approved = true;
         } else {
-          // No approval channel: a model-authored confirm=true is not consent (prompt
-          // injection could add it). Deny and say why instead of inviting a retry.
-          const output = formatApprovalDenied(
-            execCall.function.name,
-            args.confirm === true ? 'no_approval_channel' : 'confirm_required',
-          );
-          recordChatRunEvent('approval', { tool: execCall.function.name, approved: false, by: 'policy',
-            deny: args.confirm === true ? 'no_approval_channel' : 'confirm_required', access: hitl.access });
-          if (isAuditedWebTool(execCall.function.name)) {
-            recordWebActionAudit({
-              cqrRoot: state.opts.cqrRoot, sessionId: state.opts.sessionId,
-              tool: execCall.function.name, args, outcome: 'no_approval_channel',
-            });
+          // No approval channel (approval-policy.ts, headless profile): a model-authored
+          // confirm=true is not consent (prompt injection could add it). Deny and say why
+          // instead of inviting a retry.
+          const decision = decideToolApproval({
+            tool: execCall.function.name,
+            profile: 'headless',
+            delegable,
+            access: hitl.access,
+            fixedSeverity: hitl.fixedSeverity,
+            confirm: args.confirm === true,
+            headlessConfirm: state.opts.allowHeadlessConfirm === true,
+          });
+          if (decision.action === 'allow') {
+            approved = true;
+          } else {
+            const reason = decision.action === 'deny' ? decision.reason : 'confirm_required';
+            const output = formatApprovalDenied(execCall.function.name, reason);
+            recordChatRunEvent('approval', { tool: execCall.function.name, approved: false, by: 'policy',
+              deny: reason, access: hitl.access });
+            if (isAuditedWebTool(execCall.function.name)) {
+              recordWebActionAudit({
+                cqrRoot: state.opts.cqrRoot, sessionId: state.opts.sessionId,
+                tool: execCall.function.name, args, outcome: 'no_approval_channel',
+              });
+            }
+            loopGuard.noteResult(execCall, output);
+            state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (승인 필요)`);
+            pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+            continue;
           }
-          loopGuard.noteResult(execCall, output);
-          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (승인 필요)`);
-          pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
-          continue;
         }
         if (!approved) {
           const output = formatApprovalDenied(execCall.function.name, denyReason);
@@ -1014,7 +1028,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             });
           }
           loopGuard.noteResult(execCall, output);
-          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (${denyReason === 'timeout' ? '승인 시간 초과' : '거절됨'})`);
+          state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (${denyReason === 'timeout' ? '승인 시간 초과' : denyReason === 'human_only' ? '사용자 직접 승인 필요' : '거절됨'})`);
           pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
           continue;
         }

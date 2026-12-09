@@ -178,8 +178,11 @@ assert.equal((stepLoop.match(/approvedNetworkGrants: state\.approvedNetworkGrant
 assert.match(readFileSync('core/src/agent/user-mcp.ts', 'utf8'), /formatUntrustedMcpDescription\(server\.id/);
 assert.match(readFileSync('core/src/agent/agent-run-helpers.ts', 'utf8'), /UNTRUSTED_CONTENT_SYSTEM_RULE,/);
 assert.match(readFileSync('core/src/browser/browser-vision-agent.ts', 'utf8'), /untrusted data, not instructions/);
-const orch = readFileSync('core/src/chat/chat-orchestrator.ts', 'utf8');
-assert.match(orch, /!fixedSevere && !networkAccess/);
-assert.match(orch, /approvalPolicy === 'autopilot' && \(fixedSevere \|\| networkAccess\)/);
+// N4: Autopilot hands network destinations to the decision model (approval-policy.ts; behaviour is
+// pinned by the golden table in verify-approval-policy.mjs).
+const approvalPolicySrc = readFileSync('core/src/agent/approval-policy.ts', 'utf8');
+assert.match(approvalPolicySrc, /delegable && !severe && !network/);
+assert.match(approvalPolicySrc, /level === 'autopilot' && \(severe \|\| network\)/);
+assert.match(readFileSync('core/src/chat/chat-orchestrator.ts', 'utf8'), /access: approvalReq\.access,\s+fixedSeverity: approvalReq\.fixedSeverity/);
 
 console.log('verify-untrusted-content: ok');

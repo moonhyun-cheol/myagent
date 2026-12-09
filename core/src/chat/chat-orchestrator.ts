@@ -31,7 +31,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone, sseStopped } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
-import { chatRunCanPublish, currentRunSignal, noteChatRunResult, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
+import { chatRunCanPublish, currentRunSignal, noteChatRunResult, noteRunClockRetry, recordChatRunEvent, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import {
@@ -62,6 +62,7 @@ import {
   toMessageUsage,
 } from '../agent/agent-usage-carry.js';
 import { reviewToolApproval } from '../agent/approval-auto-review.js';
+import { decideToolApproval } from '../agent/approval-policy.js';
 import { appendAgentAuditEvent } from '../agent/agent-audit-ledger.js';
 import { queueAutoErrorReport } from '../support/error-report-service.js';
 import { resolveRequestedModelForSession } from './session-context.js';
@@ -74,7 +75,12 @@ import {
 import { applyHistoryContentBudget, getHistoryTurns } from './history-budget.js';
 import { buildSessionHistoryBudgetOpts } from './session-history-budget.js';
 import type { ResolvedModelRoute } from '../providers/types.js';
-import { normalizeExecutionPolicy } from '../execution-policy.js';
+import {
+  approvalLevelLabel,
+  defaultExecutionPolicyFromConfig,
+  resolveRunExecutionPolicy,
+  type ExecutionPolicy,
+} from '../execution-policy.js';
 import { resolveSessionReasoningEffort } from '../providers/harness-policy.js';
 import { AUTOMATON_UNCONFIGURED_MESSAGE, dispatchAutomatonTool } from '../automaton/adapter.js';
 import {
@@ -442,6 +448,30 @@ export class ChatOrchestrator {
    * there is no approval card, so the host decides approvals and step-budget checkpoints.
    * Never populated from an HTTP request body.
    */
+  /**
+   * Decision 26: the run's policy. A request body may lower the approval level but never raise it
+   * above the conversation's stored level (or the Settings default for a new conversation).
+   */
+  private resolveTurnExecutionPolicy(
+    req: ChatRequest,
+    sessionId: string,
+    onNotice?: (text: string) => void,
+  ): ExecutionPolicy {
+    const resolved = resolveRunExecutionPolicy(
+      req.execution_policy,
+      this.sessionStore.loadMeta(sessionId)?.execution_policy,
+      defaultExecutionPolicyFromConfig(loadUserOverrides(this.configPath)),
+    );
+    if (resolved.approvalClamped) {
+      recordChatRunEvent('policy', {
+        approval_requested: resolved.requestedApproval,
+        approval_applied: resolved.policy.approval,
+      });
+      onNotice?.(`승인 수준 · 요청한 「${approvalLevelLabel(resolved.requestedApproval)}」 대신 이 대화에 저장된 「${approvalLevelLabel(resolved.policy.approval)}」로 실행합니다`);
+    }
+    return resolved.policy;
+  }
+
   async handle(req: ChatRequest, sessionId: string, hooks?: ChatHandleHooks): Promise<ChatResponse> {
     // Model resolution happens inside; errors carry the running model for failure copy.
     let runningModel: string | undefined;
@@ -504,10 +534,7 @@ export class ChatOrchestrator {
     if (routing.mode === 'web_dev' && !workspaceAgentAvailable) {
       routing = { ...routing, mode: 'chat', matched_tool: 'chat' };
     }
-    const requestedExecutionPolicy = normalizeExecutionPolicy(
-      req.execution_policy,
-      this.sessionStore.loadMeta(sessionId)?.execution_policy,
-    );
+    const requestedExecutionPolicy = this.resolveTurnExecutionPolicy(req, sessionId);
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
 
@@ -869,10 +896,7 @@ export class ChatOrchestrator {
     if (routing.mode === 'web_dev' && !workspaceAgentAvailable) {
       routing = { ...routing, mode: 'chat', matched_tool: 'chat' };
     }
-    const requestedExecutionPolicy = normalizeExecutionPolicy(
-      req.execution_policy,
-      this.sessionStore.loadMeta(sessionId)?.execution_policy,
-    );
+    const requestedExecutionPolicy = this.resolveTurnExecutionPolicy(req, sessionId, (text) => sseEvent(res, { type: 'status', text }));
     this.sessionStore.setExecutionPolicy(sessionId, requestedExecutionPolicy);
     req = { ...req, execution_policy: requestedExecutionPolicy };
 
@@ -1157,27 +1181,27 @@ export class ChatOrchestrator {
               // Final-only UX: do not stream partial answer tokens for code agent.
               onAnswer: undefined,
               onToolApproval: async (approvalReq) => {
-                const approvalPolicy = requestedExecutionPolicy.approval;
-                const fixedSevere = approvalReq.fixedSeverity === 'severe';
-                // Network destinations (unrequested site / first user-MCP call) are where web
-                // injection exfiltrates data, so Autopilot hands them to the decision model.
-                const networkAccess = approvalReq.access === 'network';
-                if (approvalPolicy === 'autopilot' && approvalReq.delegable === true && !fixedSevere && !networkAccess) {
-                  sseEvent(res, { type: 'status', text: `Autopilot 승인 · 워크스페이스 안전 범위 — ${approvalReq.summary}` });
-                  return { approved: true, by: 'policy' };
-                }
-                // 「나 대신 승인」: read-only tools (external reads, NAS included) cannot
-                // damage anything, so they run without spending a decision-model call.
-                if (approvalPolicy === 'delegate' && approvalReq.delegable === true && approvalReq.access === 'external_read') {
-                  sseEvent(res, { type: 'status', text: `나 대신 승인 · 읽기 전용 — ${approvalReq.summary}` });
-                  return { approved: true, by: 'policy' };
-                }
+                // N4: the decision is made in one place (approval-policy.ts); this callback only
+                // carries it out — status line, decision-model call, or the card.
                 const approvalOverrides = loadUserOverrides(this.configPath);
-                // Autopilot still asks the decision model for folder wipes / DB destruction.
-                const reviewMode = approvalPolicy === 'delegate' || (approvalPolicy === 'autopilot' && (fixedSevere || networkAccess))
-                  ? 'delegate'
-                  : approvalPolicy === 'ask' && approvalOverrides.approval_card_triage === true ? 'triage' : null;
-                if (reviewMode && approvalReq.delegable === true) {
+                const decision = decideToolApproval({
+                  tool: approvalReq.tool,
+                  profile: 'interactive',
+                  level: requestedExecutionPolicy.approval,
+                  delegable: approvalReq.delegable === true,
+                  access: approvalReq.access,
+                  fixedSeverity: approvalReq.fixedSeverity,
+                  cardTriage: approvalOverrides.approval_card_triage === true,
+                });
+                if (decision.action === 'allow') {
+                  sseEvent(res, { type: 'status', text: decision.rule === 'delegate_read'
+                    ? `나 대신 승인 · 읽기 전용 — ${approvalReq.summary}`
+                    : `Autopilot 승인 · 워크스페이스 안전 범위 — ${approvalReq.summary}` });
+                  return { approved: true, by: 'policy' };
+                }
+                if (decision.action === 'deny') return { approved: false, by: 'policy', denyReason: decision.reason };
+                if (decision.action === 'review') {
+                  const reviewMode = decision.mode;
                   const modeLabel = reviewMode === 'delegate' ? '나 대신 승인' : '승인 카드 선별';
                   sseEvent(res, { type: 'status', text: `${modeLabel} · 판단 모델 검토 중 — ${approvalReq.summary}` });
                   const review = await reviewToolApproval({

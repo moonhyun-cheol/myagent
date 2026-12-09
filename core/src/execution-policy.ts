@@ -58,6 +58,40 @@ export function normalizeExecutionPolicy(
   };
 }
 
+const APPROVAL_RANK: Record<ApprovalLevel, number> = { ask: 0, delegate: 1, autopilot: 2 };
+
+/** The stricter of two approval levels (ask < delegate < autopilot). */
+export function stricterApprovalLevel(a: ApprovalLevel, b: ApprovalLevel): ApprovalLevel {
+  return APPROVAL_RANK[a] <= APPROVAL_RANK[b] ? a : b;
+}
+
+/**
+ * Decision 26 (O1): the policy one run uses. Fields the request leaves out come from the stored
+ * conversation policy. The approval level can only be lowered by a request body: it never goes
+ * above what the conversation has stored (the chat picker saves it with PUT
+ * /sessions/:id/execution-policy) or, for a conversation without a stored policy, above the
+ * Settings default. A lowered level is stored like any other field (safe direction, e.g. the
+ * picker's save still in flight); a raised one is not.
+ */
+export function resolveRunExecutionPolicy(
+  requested: Partial<ExecutionPolicy> | null | undefined,
+  stored: ExecutionPolicy | null | undefined,
+  configDefault: ExecutionPolicy,
+): { policy: ExecutionPolicy; requestedApproval: ApprovalLevel; approvalClamped: boolean } {
+  const merged = normalizeExecutionPolicy(requested, stored ?? DEFAULT_EXECUTION_POLICY);
+  const ceiling = stored?.approval ?? configDefault.approval;
+  const approval = stricterApprovalLevel(merged.approval, ceiling);
+  return {
+    policy: { ...merged, approval },
+    requestedApproval: merged.approval,
+    approvalClamped: approval !== merged.approval,
+  };
+}
+
+export function approvalLevelLabel(level: ApprovalLevel): string {
+  return level === 'autopilot' ? 'Autopilot' : level === 'delegate' ? '나 대신 승인' : '작업 시 승인 요청';
+}
+
 export function defaultExecutionPolicyFromConfig(
   config: {
     agent_reasoning?: ReasoningLevel;

@@ -11,6 +11,7 @@
     "verify-plugin-loop-audit.mjs": "84s audit that re-runs verify-plugin-e2e and verify-agent-plugins"
   },
   "slow": [
+    "verify-approval-policy.mjs",
     "verify-tool-activity-ui.mjs",
     "verify-install-zip-isolated.mjs",
     "verify-release-critical-ui-journeys.mjs",

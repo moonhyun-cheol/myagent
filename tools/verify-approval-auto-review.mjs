@@ -399,7 +399,10 @@ try {
   assert.match(ui, /data-testid="settings-approval-reviewer-reset"/);
   assert.match(client, /\/config\/approval-reviewer\/test/);
   assert.match(dispatch, /url\.pathname === '\/config\/approval-reviewer'/);
-  assert.match(orchestrator, /approval_card_triage === true \? 'triage'/);
+  // N4: the decision lives in approval-policy.ts; the orchestrator passes the triage setting in.
+  const approvalPolicySrc = readFileSync(path.join(root, 'core/src/agent/approval-policy.ts'), 'utf8');
+  assert.match(approvalPolicySrc, /input\.cardTriage === true \? 'triage'/);
+  assert.match(orchestrator, /cardTriage: approvalOverrides\.approval_card_triage === true/);
   assert.match(orchestrator, /by: 'reviewer'/);
   assert.match(stepLoop, /before-model-approval:/);
   assert.match(ui, /작업에 필요한 외부 읽기와 안전한 터미널 실행은 대신 승인/);
@@ -410,7 +413,8 @@ try {
   assert.match(dispatch, /body\.preset !== 'delegate'/);
   assert.match(dispatch, /agent_autopilot: true, approval_delegation: 'auto_review'/);
   assert.match(orchestrator, /review\.decision === 'allow'/);
-  assert.match(orchestrator, /approvalPolicy === 'delegate' && approvalReq\.delegable === true && approvalReq\.access === 'external_read'/);
+  assert.match(approvalPolicySrc, /level === 'delegate' && delegable && input\.access === 'external_read'/);
+  assert.match(orchestrator, /decideToolApproval\(\{/);
   assert.doesNotMatch(orchestrator, /providerId: resolved\.route\.providerId/);
   assert.match(orchestrator, /const wait = waitForToolApproval/);
   assert.match(orchestrator, /access: approvalReq\.access/);

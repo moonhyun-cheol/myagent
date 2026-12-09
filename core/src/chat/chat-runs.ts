@@ -11,7 +11,7 @@ export type ChatRunState = 'running' | 'cancelling' | 'stopped' | 'completed' | 
  */
 export type ChatRunResult = 'answer' | 'continuation' | 'agent-failure' | 'refused' | 'stopped';
 /** Payload-free run ledger events (N3). Data holds names, counts, reasons and times only. */
-export type RunLedgerEventType = 'tool_start' | 'tool_end' | 'cancel' | 'retry' | 'approval' | 'budget' | 'limit_stop';
+export type RunLedgerEventType = 'tool_start' | 'tool_end' | 'cancel' | 'retry' | 'approval' | 'budget' | 'limit_stop' | 'policy';
 
 /**
  * Durable run ledger (N3): one start row, append-only events, exactly one end row per run.

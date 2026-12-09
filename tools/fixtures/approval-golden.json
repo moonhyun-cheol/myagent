@@ -1,0 +1,1514 @@
+{
+  "captured_at": "2026-12-09T02:12:20.124Z",
+  "rows": 151,
+  "table": {
+    "interactive|ask|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask|read_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask|write_large": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|terminal_normal": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|terminal_severe": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask|git_commit": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|git_push": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|network": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|delete_inside": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|read_external": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|write_large": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|terminal_normal": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|terminal_severe": {
+      "card": true,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|git_commit": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|git_push": {
+      "card": true,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|network": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|delete_inside": {
+      "card": false,
+      "review": "승인 카드 선별",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|ask+triage:allow|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|ask+triage:allow|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:allow|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:allow|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "delegate_read",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:allow|write_large": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:allow|terminal_normal": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|terminal_severe": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:allow|git_commit": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|git_push": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|network": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|delete_inside": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:allow|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:allow|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:allow|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:allow|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:ask|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "delegate_read",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|delegate:ask|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:ask|write_large": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|terminal_normal": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|terminal_severe": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|delegate:ask|git_commit": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|git_push": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|network": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|delete_inside": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|delegate:ask|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:allow|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|write_large": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:allow|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|terminal_severe": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|git_commit": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|git_push": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|network": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|delete_inside": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:allow|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:allow|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:allow|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:allow|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|write_large": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|write_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|terminal_severe": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|git_commit": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|git_push": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|network": {
+      "card": true,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|delete_inside": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "interactive|autopilot:ask|rollback": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|ssh": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|scheduler": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "interactive|autopilot:ask|plugin_toggle": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected"
+    },
+    "policy|stored=ask,body=autopilot|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran",
+      "stored_after": "autopilot"
+    },
+    "policy|stored=ask,body=autopilot|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran",
+      "stored_after": "autopilot"
+    },
+    "policy|stored=ask,body=delegate|terminal_normal": {
+      "card": false,
+      "review": "나 대신 승인",
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "reviewer"
+      },
+      "result": "ran",
+      "stored_after": "delegate"
+    },
+    "policy|stored=ask,body=delegate|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "delegate_read",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran",
+      "stored_after": "delegate"
+    },
+    "policy|stored=delegate,body=autopilot|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran",
+      "stored_after": "autopilot"
+    },
+    "policy|stored=delegate,body=autopilot|read_external": {
+      "card": false,
+      "review": null,
+      "auto": "autopilot_safe",
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran",
+      "stored_after": "autopilot"
+    },
+    "policy|stored=autopilot,body=ask|terminal_normal": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected",
+      "stored_after": "ask"
+    },
+    "policy|stored=autopilot,body=ask|read_external": {
+      "card": true,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "user",
+        "deny": "user_rejected"
+      },
+      "result": "rejected",
+      "stored_after": "ask"
+    },
+    "headless|confirm=true|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=false|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "scheduled|free-pass|search": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=true|read_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|read_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|read_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=false|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "scheduled|free-pass|write_small": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=true|write_large": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|write_large": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|write_large": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|write_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|write_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|write_external": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|terminal_normal": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|terminal_severe": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|terminal_severe": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|terminal_severe": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=false|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "scheduled|free-pass|terminal_verify": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "headless|confirm=true|git_commit": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|git_commit": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "scheduled|free-pass|git_commit": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|git_push": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|git_push": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": null,
+      "result": "ran"
+    },
+    "scheduled|free-pass|git_push": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|network": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|network": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "headless|confirm=true|delete_inside": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|delete_inside": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|delete_inside": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|rollback": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|rollback": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|rollback": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|ssh": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|ssh": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|ssh": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "human_only"
+      },
+      "result": "rejected"
+    },
+    "headless|confirm=true|scheduler": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|scheduler": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|scheduler": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    },
+    "headless|confirm=true|plugin_toggle": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "no_approval_channel"
+      },
+      "result": "required:no_channel"
+    },
+    "headless|confirm=false|plugin_toggle": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": false,
+        "by": "policy",
+        "deny": "confirm_required"
+      },
+      "result": "required:confirm"
+    },
+    "scheduled|free-pass|plugin_toggle": {
+      "card": false,
+      "review": null,
+      "auto": null,
+      "ledger": {
+        "approved": true,
+        "by": "policy"
+      },
+      "result": "ran"
+    }
+  }
+}

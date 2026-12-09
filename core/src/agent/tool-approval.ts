@@ -69,8 +69,11 @@ export type ToolApprovalOutcome =
      * snapshot does not block execution.
      */
     snapshot?: 'best_effort';
-    /** Why a user approval did not happen (B42): no answer before the card expired vs. rejected. */
-    denyReason?: 'user_rejected' | 'timeout';
+    /**
+     * Why the call was not approved: the user rejected it, the card expired (B42), or the
+     * decision (approval-policy.ts) refused it outright.
+     */
+    denyReason?: 'user_rejected' | 'timeout' | 'human_only' | 'no_approval_channel' | 'confirm_required';
   };
 
 export function normalizeToolApprovalOutcome(
@@ -665,8 +668,16 @@ export function needsHumanApproval(
 
 export function formatApprovalDenied(
   toolName: string,
-  reason: 'user_rejected' | 'timeout' | 'confirm_required' | 'no_approval_channel',
+  reason: 'user_rejected' | 'timeout' | 'confirm_required' | 'no_approval_channel' | 'human_only',
 ): string {
+  if (reason === 'human_only') {
+    return [
+      'ERROR: human_only_tool',
+      `tool: ${toolName}`,
+      'Only the person at the chat UI can approve this tool, and this run has nobody to ask (scheduled or background run).',
+      'Do not retry this tool in this run. Tell the user which action needs their approval so they can run it from a chat.',
+    ].join('\n');
+  }
   if (reason === 'no_approval_channel') {
     return [
       'ERROR: human_approval_required',

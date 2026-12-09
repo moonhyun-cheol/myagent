@@ -67,8 +67,12 @@ try {
   assert.match(workspace, /basePolicy = \{ \.\.\.get\(\)\.activeExecutionPolicy \}/);
   assert.match(workspace, /execution_policy: job\.executionPolicy/);
   assert.match(orchestrator, /type: 'execution_policy'/);
-  assert.match(orchestrator, /approvalPolicy === 'autopilot'/);
-  assert.match(orchestrator, /approvalPolicy === 'delegate'/);
+  // N4: the stored/requested level reaches the one decision (approval-policy.ts) and the budget grant.
+  const approvalPolicySrc = readFileSync(path.join(root, 'core/src/agent/approval-policy.ts'), 'utf8');
+  assert.match(orchestrator, /level: requestedExecutionPolicy\.approval/);
+  assert.match(orchestrator, /resolveRunExecutionPolicy\(/);
+  assert.match(approvalPolicySrc, /level === 'autopilot'/);
+  assert.match(approvalPolicySrc, /level === 'delegate'/);
   assert.match(anthropic, /body\.output_config = \{ effort \}/);
   assert.match(anthropic, /body\.thinking = \{ type: 'adaptive' \}/);
   console.log('session execution policy: PASS');

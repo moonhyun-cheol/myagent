@@ -8,6 +8,7 @@ import {
   type StepBudgetExhaustedHandler,
 } from '../agent/step-budget-review.js';
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../agent/tool-approval.js';
+import { decideToolApproval } from '../agent/approval-policy.js';
 import type { ProviderStore } from '../providers/provider-store.js';
 
 /** Decision trail for trace.jsonl: who decided what during an unattended run. */
@@ -52,6 +53,26 @@ export function createSchedulerDecisionHooks(input: {
   };
 
   const onToolApproval = async (req: ToolApprovalRequest): Promise<ToolApprovalOutcome> => {
+    // One decision for every profile (approval-policy.ts); human-only tools never pass here.
+    const decision = decideToolApproval({
+      tool: req.tool,
+      profile: 'scheduled',
+      delegable: req.delegable === true,
+      access: req.access,
+      fixedSeverity: req.fixedSeverity,
+    });
+    if (decision.action !== 'allow') {
+      const denyReason = decision.action === 'deny' ? decision.reason : 'human_only';
+      note({
+        kind: 'tool_approval',
+        tool: req.tool,
+        summary: req.summary,
+        decision: 'deny',
+        reviewer: 'policy',
+        reason: '사용자가 채팅 화면에서 직접 승인해야 하는 작업이라 예약 실행에서는 실행하지 않습니다',
+      });
+      return { approved: false, by: 'policy', denyReason };
+    }
     note({
       kind: 'tool_approval',
       tool: req.tool,
