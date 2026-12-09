@@ -1,3 +1,3 @@
-MY Agent stable v1.1.29
-update_sequence: 77
+MY Agent stable v1.1.30
+update_sequence: 78
 channel: stable
