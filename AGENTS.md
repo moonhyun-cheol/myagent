@@ -31,7 +31,7 @@ RULEBOOK 본문을 제품 repo에 복사하거나 `rulebook/` 디렉터리를 �
 - **Skills:** user-facing activation is only the composer `+` picker backed by `/skills/selectable`; selecting the active skill again turns it off. Work-kit catalog/install internals have no Settings surface.
 - **Updates (3 streams — do not merge):** core `channels/stable.json` + idle gate + `MYAgent.Updater`; org module folder swap; work-kit catalog refresh. The former launcher stream is retired. Only the core stream checks automatically at app startup; work-kit catalog and skill/org-module updates are not polled or applied on startup/Settings entry. Idle gate defers core update Yes/No while chat session turns are alive (`session_busy`) or UI reports work (`workspace_busy`). See R-605/R-618 and the WorkKit integration ADR.
 - **Org module / Features:** base overlay in company repo; Automaton slash via Organization Feature (`data/organization-features/`) after ops Work Kit apply (ADR-RE-011 / R-625). Organization-module API/install contracts remain available, but opening Settings → 스킬 does not automatically check or apply them.
-- **Workspace behavior:** `execution_policy.workspace_behavior` = `agent`|`plan`|`ask`. No regex re-judging from message text. Folder bind does not rewrite `chat`→`web_dev` (RC-013). Default project chat is a soft agent plane (RC-014).
+- **Workspace behavior:** `execution_policy.workspace_behavior` = `agent`|`plan`|`ask`|`debug`. No regex re-judging from message text. Folder bind does not rewrite `chat`→`web_dev` (RC-013). Default project chat is a soft agent plane (RC-014).
 - **Reasoning UI:** Korean 자동/최소/낮음/중간/높음/매우 높음/최고 → wire `auto|minimal|low|medium|high|xhigh|max`; options filtered to the selected model’s supported efforts.
 - **Unified Document surface:** Preview「문서」하나에서 읽기·렌더링 편집·원문 편집·diff를 제공한다. 현재 열린 프로젝트 Markdown이 AI 공동편집 대상이며, 선택→composer 확인→requestId 결속 제안→비교→명시 적용/거절 순서다. 적용 전 tab/revision/baseContent/diskConflict 불일치는 자동 적용을 차단한다. AI 메모는 비수정 질의이고, 타챗 공유·첨부·이전 SQLite 문서는 더보기의 별도 이식 기능이다. 프로젝트 Markdown이 본문 SSOT다 (ADR-RE-014).
 - **Document status strip (update 37):** path + source badge + editable/dirty + dump hint; views `읽기`/`렌더링 편집`/`원문 편집`/`변경 비교`; default open view = `preview`.
@@ -46,7 +46,7 @@ RULEBOOK 본문을 제품 repo에 복사하거나 `rulebook/` 디렉터리를 �
 - **Update 42:** Organization Features; idle gate `session_busy`/`workspace_busy`; Automaton progress-only status text.
 - **Update 41:** strip debug telemetry; model-aware Responses summary; sidebar N/D shortcuts; auto follows visible default provider; tools-plane cleanup.
 - **Sidebar tree icons (update 39):** 개인 작업=`ChatTeardropText`, 워크스페이스=`HardDrives`, 프로젝트=`TreeStructure`, 하위 폴더=`FolderSimple`.
-- **Agent runtime (CQR SSOT):** `MAX_AGENT_STEPS = 100` sole logical cap (no progressive 30-segment auto-chain). Tool results → Evidence Store; model retains via `todo_update`/`retainEvidence`; Context Assembler before each LLM call; Continuation Snapshot for resume (not chat-message injection). Tools: `todo_update`, `evidence_read` under `active_task`.
+- **Agent runtime (CQR SSOT):** `MAX_AGENT_STEPS = 100` base step cap; the step-budget review may grant +50 steps (2 automatic grants, then the user is asked), plus a 120-minute whole-task deadline (no progressive 30-segment auto-chain). Tool results → Evidence Store; model retains via `todo_update`/`retainEvidence`; Context Assembler before each LLM call; Continuation Snapshot for resume (not chat-message injection). Tools: `todo_update`, `evidence_read` under `active_task`.
 
 ## Hard rules (P0)
 

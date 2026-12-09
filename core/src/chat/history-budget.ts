@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { loadHarnessPolicy } from '../providers/harness-policy.js';
+import { reportPromptCut } from '../agent/prompt-ledger.js';
 import {
   buildContextBudgetSnapshot,
   resolveContextBudgets,
@@ -286,16 +287,21 @@ export function applyHistoryContentBudget<T extends { role: string; content: str
   opts?: HistoryBudgetOpts,
 ): T[] {
   const compressed = applyHistoryContextCompress(messages, env, opts);
+  if (compressed !== messages) reportPromptCut('history', { original: messages.length, kept: compressed.length });
   const maxChars = getHistoryAssistantMaxChars(env, opts);
-  return compressed.map((m) => {
+  let cutAssistant = 0;
+  const out = compressed.map((m) => {
     if (m.role !== 'assistant') return m;
     const c = m.content ?? '';
     if (c.length <= maxChars) return m;
+    cutAssistant += 1;
     return {
       ...m,
       content: `${c.slice(0, maxChars)}\n…(history truncated ${c.length.toLocaleString()}→${maxChars.toLocaleString()} chars)`,
     };
   });
+  if (cutAssistant) reportPromptCut('history_assistant', { kept: maxChars, detail: `${cutAssistant} messages` });
+  return out;
 }
 
 export type { ContextBudgetSnapshot, BudgetDebitOpts };

@@ -405,7 +405,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'search_files',
       description:
-        'Search files under a directory (ripgrep if available, else FTS token index). Default dir is workspace context root; absolute/UNC path allowed.',
+        'Search files under a directory. Uses ripgrep when `rg` is on PATH (not bundled); otherwise a token index of up to 20,000 files plus a time-capped walk of the rest (regex=true always walks). The result says partial when coverage is incomplete. Default dir is workspace context root; absolute/UNC path allowed.',
       parameters: {
         type: 'object',
         properties: {

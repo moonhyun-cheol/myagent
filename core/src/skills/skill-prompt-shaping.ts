@@ -10,8 +10,10 @@
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { promptCutMarker, promptLimit, reportPromptCut } from '../agent/prompt-ledger.js';
 
-export const SKILL_PROMPT_MAX_CHARS = 120_000;
+/** Limit lives in the prompt fragment ledger (N6). */
+export const SKILL_PROMPT_MAX_CHARS = promptLimit('skill_prompt');
 /** Above this a skill is reported as large in the size scan (no runtime effect). */
 export const SKILL_PROMPT_LARGE_CHARS = 40_000;
 export const SKILL_PART_SEPARATOR = '\n\n---\n\n';
@@ -230,8 +232,10 @@ export function shapeSkillPrompt(
   const inlineText = inlineParts.join(SKILL_PART_SEPARATOR);
   const body = parts.join(SKILL_PART_SEPARATOR);
   const pkg = packageDir ? listSkillPackageFiles(packageDir) : { files: [], total: 0 };
-  let text = body.length > maxChars ? body.slice(0, maxChars) : body;
   const truncatedChars = Math.max(0, body.length - maxChars);
+  // N6: a cut skill says so in the prompt instead of ending mid-sentence.
+  let text = truncatedChars > 0 ? `${body.slice(0, maxChars)}\n${promptCutMarker(body.length, maxChars)}` : body;
+  if (truncatedChars > 0) reportPromptCut('skill_prompt', { original: body.length, kept: maxChars, detail: used[0] ? path.basename(used[0]) : undefined });
   if (mode === 'pointer' && packageDir && pkg.files.length) {
     text = `${text}\n\n${formatSkillPackageFilesBlock(packageDir, pkg.files, pkg.total)}`;
     readRoots.add(packageDir);

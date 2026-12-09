@@ -21,6 +21,7 @@ import {
   type AgentToolDefinition,
 } from './tools.js';
 import { appendClientToolProtocol } from './agent-tool-protocol.js';
+import { recordPromptRequest } from './prompt-ledger.js';
 import { scrubAgentChannelLeak } from '../chat/chat-filters.js';
 import type { ProviderWireApi } from '../providers/types.js';
 import type { ResponsesContinuationState } from '../sessions/types.js';
@@ -161,6 +162,7 @@ export async function completeAgentAnswerStep(
   // The caller supplies a phase=final Context View. Do not mechanically truncate
   // evidence here; final prose must be authored by the model from selected evidence.
   const plainMessages = buildPlainChatMessages(messages);
+  recordPromptRequest(plainMessages, [], 'answer');
 
   const deliver = (
     text: string,
@@ -319,6 +321,8 @@ export async function completeAgentStepWithProtocol(
   stepOpts?: Parameters<typeof completeAgentStep>[6],
   protocolCacheKey?: string,
 ): Promise<{ result: ToolCompletionResult; protocol: AgentToolProtocol }> {
+  // Client protocol carries the tool list inside the messages, so tools count as 0 there.
+  recordPromptRequest(messages, protocol === 'client' ? [] : agentTools);
   if (protocol === 'client') {
     return {
       protocol: 'client',

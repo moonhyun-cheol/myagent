@@ -109,7 +109,8 @@ const facts = {
     source: ROUTES_DIR_REL,
     roots: apiRoots,
     route_count: routes.length,
-    routes: routes.slice(0, 120),
+    // N6 (B1): every route; the prompt sample is cut and noted by the prompt ledger instead.
+    routes,
   },
 };
 

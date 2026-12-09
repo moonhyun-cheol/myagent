@@ -184,6 +184,7 @@
     "note": "tools/ paths that shipped scripts mention but which must NOT ship. Each needs a reason.",
     "paths": {
       "tools/build-smart.mjs": "cqr-admin.mjs rebuilds only in a source checkout; installs already have core/dist",
+      "tools/verify-route-table.mjs": "core/dist routes/workspace-ui-assets.js names it in a developer comment; tests do not ship",
       "tools/build.mjs": "mcp-playwright.mjs builds only when run by hand; the core always passes --skip-build",
       "tools/commands/dev-run.bat": "install.bat prints it as a developer hint",
       "tools/dev-run.mjs": "developer runner",

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-09T02:47:26.666Z",
+  "generated_at": "2026-12-09T03:27:34.917Z",
   "note": "Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs",
   "layout": {
     "primary_ui": "ui/workspace",
@@ -658,6 +658,76 @@
         "method": "GET",
         "path": "/ssh/servers",
         "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/system/runs/active",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/system/runs/stop-all",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/system/ui-busy",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/system/update-gate",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/system/work-environment/pending",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/workspace",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/workspace/checkpoint/preview",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/workspace/checkpoint/rollback",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/workspace/documents",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/workspace/documents",
+        "match": "exact"
+      },
+      {
+        "method": "PUT",
+        "path": "/workspace/documents",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/workspace/documents/",
+        "match": "prefix"
+      },
+      {
+        "method": "POST",
+        "path": "/workspace/documents/",
+        "match": "prefix"
+      },
+      {
+        "method": "PUT",
+        "path": "/workspace/documents/",
+        "match": "prefix"
       }
     ]
   }

@@ -214,7 +214,9 @@ try {
     assert.equal(MAX_PROMPT_CHARS, SKILL_PROMPT_MAX_CHARS);
     const shaped = getShapedSkillPromptByMode('user:big', root);
     assert.ok(shaped);
-    assert.equal(shaped.text.length, SKILL_PROMPT_MAX_CHARS);
+    // N6: the cut text keeps the limit and ends with a cut note instead of stopping mid-text.
+    assert.ok(shaped.text.startsWith(bigBody.slice(0, SKILL_PROMPT_MAX_CHARS)));
+    assert.match(shaped.text.slice(SKILL_PROMPT_MAX_CHARS), /^\n… \(한도 [\d,]+자를 넘어 뒤 [\d,]+자 생략\)$/);
     assert.equal(shaped.truncatedChars, bigBody.length - SKILL_PROMPT_MAX_CHARS);
     getShapedSkillPromptByMode('user:big', root);
     assert.equal(warnings.filter((w) => w.includes('user:big')).length, 1);

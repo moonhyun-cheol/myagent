@@ -4,6 +4,7 @@
  */
 import { readdirSync, statSync } from 'node:fs';
 import { TOOL_LIMITS } from '../../runtime/limits-ledger.js';
+import { promptLimit, reportPromptCut } from '../prompt-ledger.js';
 import path from 'node:path';
 import { focusTokensFromMessage, buildRepoMapContext, requestSearchSeeds } from './repo-map.js';
 import { buildSymbolChunkContext } from './agent-symbol-chunks.js';
@@ -14,7 +15,7 @@ import {
   type SearchHit,
 } from '../workspace-search.js';
 
-const MAX_QUERY_CHARS = 3_500;
+const MAX_QUERY_CHARS = promptLimit('query_hits');
 const MAX_HITS_PER_QUERY = 8;
 const MAX_QUERIES = 3;
 const MAX_SYMBOL_CHARS = 7_000;
@@ -139,6 +140,7 @@ export function buildQuerySearchContext(
     if (!block) continue;
     if (used + block.length + 2 > maxChars) {
       sections.push('… (query search truncated)');
+      reportPromptCut('query_hits', { kept: used });
       break;
     }
     sections.push(block);
@@ -176,9 +178,10 @@ export function enrichWorkspaceIndexContext(
   if (!hasMap) {
     try {
       const map = buildRepoMapContext(workspaceRoot, {
-        maxChars: opts?.repoMapMaxChars ?? 6_000,
+        maxChars: opts?.repoMapMaxChars ?? promptLimit('repo_map'),
         focusTokens: focusTokensFromMessage(focusMessage),
       });
+      if (map.includes('(repo map truncated)')) reportPromptCut('repo_map', { kept: map.length });
       if (map.trim()) parts.push(map);
     } catch {
       /* ignore */

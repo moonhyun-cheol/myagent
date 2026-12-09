@@ -318,6 +318,13 @@ await check('R13', 'end to end: agent turn rows + GET /sessions/:id/runs routes'
     assert.ok(row.steps >= 2, `steps=${row.steps}`);
     const events = store.runEvents('e2e', 'run-e2e-ok');
     assert.ok(events.some((e) => e.type === 'tool_end' && e.data.tool === 'search_files' && e.data.outcome === 'ok'), JSON.stringify(events));
+    // N6: one size row per model request, numbered in order, sections measured.
+    const prompts = events.filter((e) => e.type === 'prompt');
+    assert.ok(prompts.length >= 2, `prompt events=${prompts.length}`);
+    assert.deepEqual(prompts.map((e) => e.data.n), prompts.map((_, i) => i + 1));
+    assert.ok(prompts.every((e) => e.data.system > 0 && e.data.user > 0 && e.data.total >= e.data.system + e.data.user));
+    assert.ok(prompts[0].data.tools > 0, 'native tool schemas are counted');
+    assert.ok(prompts.at(-1).data.run > 0, 'the second request carries the tool call and result');
     kind = 'fail';
     await turn('e2e', 'run-e2e-fail');
     const failRow = runRow('e2e', 'run-e2e-fail');

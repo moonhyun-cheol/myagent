@@ -4,6 +4,7 @@ import type { SessionStore } from '../sessions/session-store.js';
 import type { ProjectStore } from '../projects/project-store.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import { buildDevWorkspaceContext } from '../agent/dev-workspace-fs.js';
+import { promptLimit } from '../agent/prompt-ledger.js';
 import { buildEditorContextSnippet } from './editor-context.js';
 import { isSkillChatMode } from '../skills/chat-skill-flow.js';
 import { isUserSkillMode } from '../skills/user-skill-store.js';
@@ -284,7 +285,7 @@ function buildWorkspaceTreeContext(
     root ? buildDevWorkspaceContext(root, {}, {
       tier: 'agent',
       includeRepoMap: true,
-      repoMapMaxChars: 6_000,
+      repoMapMaxChars: promptLimit('repo_map'),
       focusMessage,
     }) : '',
   ];
@@ -381,7 +382,7 @@ export function buildWorkspaceContextParts(
   }
   const executionRoot = resolveWorkspaceRootForSession(sessionStore, projectStore, sessionId);
   if (scope !== 'workspace_tree' && executionRoot) {
-    parts.push(buildDevWorkspaceContext(executionRoot, {}, { tier: 'agent', includeRepoMap: true, repoMapMaxChars: 6_000, focusMessage }));
+    parts.push(buildDevWorkspaceContext(executionRoot, {}, { tier: 'agent', includeRepoMap: true, repoMapMaxChars: promptLimit('repo_map'), focusMessage }));
   }
   if (scope === 'workspace_tree') {
     const wsCtx = buildWorkspaceTreeContext(sessionStore, projectStore, sessionId, focusMessage);
@@ -393,7 +394,7 @@ export function buildWorkspaceContextParts(
     const base = buildDevWorkspaceContext(root, {}, {
       tier: 'agent',
       includeRepoMap: true,
-      repoMapMaxChars: 6_000,
+      repoMapMaxChars: promptLimit('repo_map'),
       focusMessage,
     });
     if (base.trim()) parts.push(base);

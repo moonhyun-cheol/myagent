@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { promptLimit, reportPromptCut } from '../agent/prompt-ledger.js';
 
 export type MemoryScope = 'global' | 'project' | 'session';
 export type MemorySource = 'user' | 'auto';
@@ -67,11 +68,12 @@ export class UserMemoryStoreError extends Error {
 
 const MAX_TEXT_CHARS = 500;
 const MAX_ENTRIES_PER_SCOPE = 100;
-const PROMPT_MAX_ENTRIES = 20;
+/** Limits live in the prompt fragment ledger (N6); every drop is counted in the prompt. */
+const PROMPT_MAX_ENTRIES = promptLimit('user_memory_entries');
 /** Lives in the stable (cached) workspace context; sized so a full scope is not cut off. */
-const PROMPT_MAX_CHARS = 9_000;
+const PROMPT_MAX_CHARS = promptLimit('user_memory');
 /** One scope can never crowd the others out of the prompt budget. */
-const PROMPT_SECTION_MAX_CHARS = 6_000;
+const PROMPT_SECTION_MAX_CHARS = promptLimit('user_memory_section');
 
 export interface MemoryScopeRef {
   id: string;
@@ -529,11 +531,11 @@ export class UserMemoryStore {
       ? [{ id: scopeInput }]
       : scopeInput ?? [];
     const index = this.loadIndex();
+    // Newest first; the entry limit is applied below so dropped entries are counted (N6).
     const pick = (entries: MemoryEntry[]) =>
       entries
         .filter((e) => isPromptEligible(e))
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-        .slice(0, PROMPT_MAX_ENTRIES);
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     type Section = { heading: string; entries: MemoryEntry[]; order: number };
     const sections: Section[] = [];
     if (sessionId) {
@@ -568,20 +570,28 @@ export class UserMemoryStore {
       if (!section.entries.length) continue;
       const lines = [section.heading];
       let used = section.heading.length + 1;
-      const cap = Math.min(PROMPT_SECTION_MAX_CHARS, remaining);
-      let dropped = 0;
+      const cap = Math.min(PROMPT_SECTION_MAX_CHARS, Math.max(0, remaining));
+      let droppedByCount = 0;
+      let droppedBySize = 0;
       for (const e of section.entries) {
+        if (lines.length - 1 >= PROMPT_MAX_ENTRIES) { droppedByCount++; continue; }
         const line = `- ${e.text}`;
-        if (used + line.length + 1 > cap) { dropped++; continue; }
+        if (used + line.length + 1 > cap) { droppedBySize++; continue; }
         lines.push(line);
         used += line.length + 1;
       }
-      if (lines.length === 1) continue;
+      const dropped = droppedByCount + droppedBySize;
+      const kept = lines.length - 1;
+      if (droppedByCount) reportPromptCut('user_memory_entries', { original: section.entries.length, kept, detail: section.heading });
+      if (droppedBySize) {
+        reportPromptCut(cap < PROMPT_SECTION_MAX_CHARS ? 'user_memory' : 'user_memory_section',
+          { original: section.entries.length, kept, detail: section.heading });
+      }
+      // A scope left with no room still shows that its entries were dropped (was skipped silently).
       if (dropped) lines.push(`- (분량 제한으로 ${dropped}개 생략)`);
       const text = lines.join('\n');
       remaining -= text.length + 1;
       rendered.push({ order: section.order, text });
-      if (remaining <= 0) break;
     }
     if (!rendered.length) return '';
     // Display general → specific; selection above already protected the specific scopes.

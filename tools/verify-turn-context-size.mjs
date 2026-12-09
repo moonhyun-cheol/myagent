@@ -139,9 +139,10 @@ check('lazy MCP helper results name the server', () => {
 });
 
 check('memory prompt fits a full project scope', () => {
-  const src = readFileSync(path.join(root, 'core', 'src', 'memory', 'user-memory-store.ts'), 'utf8');
-  assert.match(src, /PROMPT_MAX_CHARS = 9_000/);
-  assert.match(src, /PROMPT_SECTION_MAX_CHARS = 6_000/);
+  // N6: the limits live in the prompt fragment ledger.
+  const src = readFileSync(path.join(root, 'core', 'src', 'agent', 'prompt-ledger.ts'), 'utf8');
+  assert.match(src, /id: 'user_memory',[^}]*limit: 9_000/);
+  assert.match(src, /id: 'user_memory_section',[^}]*limit: 6_000/);
 });
 
 // Closing a task names the TODOs that are still open (they are not auto-closed).

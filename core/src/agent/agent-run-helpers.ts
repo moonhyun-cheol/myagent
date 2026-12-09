@@ -29,6 +29,7 @@ import { formatEvidenceEnvelope } from './agent-evidence-store.js';
 import { TOKEN_EFFICIENCY_PRINCIPLES } from './agent-token-efficiency.js';
 import { UNTRUSTED_CONTENT_SYSTEM_RULE } from './untrusted-content.js';
 import { formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
+import { promptLimit } from './prompt-ledger.js';
 import { loadTurnContextRecords, turnContextKey } from './agent-turn-context-store.js';
 import type { SessionMessage } from '../sessions/types.js';
 import { isRetryableHttpStatus, providerErrorStatus, providerRetriesExhausted } from '../providers/retry-policy.js';
@@ -96,8 +97,8 @@ export function workspaceSnapshot(
       fullContext,
       focus,
       {
-        repoMapMaxChars: 6_000,
-        queryMaxChars: 3_500,
+        repoMapMaxChars: promptLimit('repo_map'),
+        queryMaxChars: promptLimit('query_hits'),
         cqrRoot,
         presentContext,
       },

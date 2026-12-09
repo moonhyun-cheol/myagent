@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { promptLimit, reportPromptCut } from './prompt-ledger.js';
 
 export type ProductRouteFact = {
   method: string;
@@ -154,13 +155,15 @@ export function digestMarkdownMemory(raw: string, maxChars: number, fileLabel = 
   return out.join('\n');
 }
 
-export function loadAgentsMd(root: string, maxChars = 7_500): string {
+export function loadAgentsMd(root: string, maxChars = promptLimit('agents_md')): string {
   const p = path.join(root, 'AGENTS.md');
   if (!existsSync(p)) return '';
   try {
     const raw = readFileSync(p, 'utf8').trim();
     if (!raw) return '';
-    return digestMarkdownMemory(raw, maxChars);
+    const digest = digestMarkdownMemory(raw, maxChars);
+    if (digest !== raw) reportPromptCut('agents_md', { original: raw.length, kept: digest.length });
+    return digest;
   } catch {
     return '';
   }
@@ -189,21 +192,24 @@ export function formatProductMemoryForPrompt(
     );
   }
 
-  const roots = facts?.api?.roots?.slice(0, 24) ?? [];
+  const allRoots = facts?.api?.roots ?? [];
+  const rootLimit = promptLimit('product_api_roots');
+  const roots = allRoots.slice(0, rootLimit);
   if (roots.length) {
-    lines.push(`api_roots: ${roots.join(' ')}`);
+    // N6: a cut root list ends with … like the route sample (was a silent cut).
+    lines.push(`api_roots: ${roots.join(' ')}${allRoots.length > rootLimit ? ' …' : ''}`);
+    if (allRoots.length > rootLimit) reportPromptCut('product_api_roots', { original: allRoots.length, kept: rootLimit });
   }
   const routes = facts?.api?.routes ?? [];
   if (routes.length) {
+    const routeLimit = promptLimit('product_api_routes');
+    const total = facts?.api?.route_count ?? routes.length;
     const sample = routes
-      .slice(0, 28)
+      .slice(0, routeLimit)
       .map((r) => `${r.method} ${r.path}${r.match === 'prefix' ? '*' : ''}`)
       .join(', ');
-    lines.push(
-      `api_routes (${facts?.api?.route_count ?? routes.length}): ${sample}${
-        (facts?.api?.route_count ?? routes.length) > 28 ? ', …' : ''
-      }`,
-    );
+    lines.push(`api_routes (${total}): ${sample}${total > routeLimit ? ', …' : ''}`);
+    if (total > routeLimit) reportPromptCut('product_api_routes', { original: total, kept: Math.min(routeLimit, routes.length) });
   }
 
   lines.push(
