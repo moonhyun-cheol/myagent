@@ -78,5 +78,12 @@ try {
   await new Promise((r) => srv.close(r));
   if (existsSync(lic)) unlinkSync(lic);
   if (existsSync(keys)) unlinkSync(keys);
-  if (existsSync(sessionsDir)) rmSync(sessionsDir, { recursive: true, force: true });
+  // The in-process server keeps its SQLite session store (and run ledger) open until exit;
+  // on Windows the folder cannot be removed then. Assertions already passed above.
+  try {
+    if (existsSync(sessionsDir)) rmSync(sessionsDir, { recursive: true, force: true });
+  } catch (error) {
+    if (!['EPERM', 'EBUSY'].includes(error?.code)) throw error;
+    console.warn(`cleanup skipped (store still open): ${sessionsDir}`);
+  }
 }
