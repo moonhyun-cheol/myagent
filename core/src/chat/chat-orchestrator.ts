@@ -1120,7 +1120,13 @@ export class ChatOrchestrator {
           return '';
         })();
 
-        const runAgentOnce = async (attempt = 1) =>
+        let answerStreamed = false;
+        let answerAttemptFresh = true;
+        const runAgentOnce = async (attempt = 1) => {
+          answerAttemptFresh = true;
+          return runWorkspaceCodeAgentTurn(attempt);
+        };
+        const runWorkspaceCodeAgentTurn = async (attempt: number) =>
           runWorkspaceCodeAgent({
             cqrRoot: this.cqrRoot,
             configPath: this.configPath,
@@ -1178,8 +1184,16 @@ export class ChatOrchestrator {
               },
               onToolComplete: (event) => sseEvent(res, { type: 'tool_complete', ...event }),
               onExecutionPolicy: (policy) => sseEvent(res, { type: 'execution_policy', ...policy }),
-              // Final-only UX: do not stream partial answer tokens for code agent.
-              onAnswer: undefined,
+              // N7 (decision 19, B32): forward the model's text while it streams. A later step's
+              // (or a retry's) first text replaces what was shown; the final answer still arrives
+              // as content_replace, and a stop keeps the text received so far (run.partial).
+              onAnswer: (delta, meta) => {
+                if (!delta) return;
+                const reset = answerStreamed && (meta?.reset === true || answerAttemptFresh);
+                answerAttemptFresh = false;
+                answerStreamed = true;
+                sseEvent(res, { type: 'token', text: delta, ...(reset ? { reset: true } : {}) });
+              },
               onToolApproval: async (approvalReq) => {
                 // N4: the decision is made in one place (approval-policy.ts); this callback only
                 // carries it out — status line, decision-model call, or the card.
@@ -1414,14 +1428,20 @@ export class ChatOrchestrator {
               ? sumAgentUsage(carriedUsage, loadAgentRunMeta(this.cqrRoot, sessionId).lastPerf?.usage)
               : carriedUsage,
           );
-          if (userAppended) {
-            this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
-              formattedError: '(중지됨)',
-              kind: 'stopped',
-              model: runModel,
-              selected_model: composerSelectionRef(req.model),
-            });
-            if (stoppedUsage) this.sessionStore.setLastAssistantUsage(sessionId, stoppedUsage);
+          try {
+            if (userAppended) {
+              this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
+                formattedError: '(중지됨)',
+                kind: 'stopped',
+                model: runModel,
+                selected_model: composerSelectionRef(req.model),
+              });
+              if (stoppedUsage) this.sessionStore.setLastAssistantUsage(sessionId, stoppedUsage);
+            }
+          } catch (error) {
+            // A stopped run refuses ordinary writes; finalizeStoppedRun saves the reply with the
+            // text received so far. The stream must still end with `stopped` (N7).
+            if (!isAbortError(error)) throw error;
           }
           this.emitStopped(res, undefined, stoppedUsage);
           return;
@@ -1526,14 +1546,18 @@ export class ChatOrchestrator {
         const thrownUsage = toMessageUsage(agentUsageFromError(e));
         if (isAbortError(e) || signal?.aborted) {
           noteChatRunResult('stopped');
-          if (userAppended) {
-            this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
-              formattedError: '(중지됨)',
-              kind: 'stopped',
-              model: runModel,
-              selected_model: composerSelectionRef(req.model),
-            });
-            if (thrownUsage) this.sessionStore.setLastAssistantUsage(sessionId, thrownUsage);
+          try {
+            if (userAppended) {
+              this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
+                formattedError: '(중지됨)',
+                kind: 'stopped',
+                model: runModel,
+                selected_model: composerSelectionRef(req.model),
+              });
+              if (thrownUsage) this.sessionStore.setLastAssistantUsage(sessionId, thrownUsage);
+            }
+          } catch (error) {
+            if (!isAbortError(error)) throw error;
           }
           this.emitStopped(res, undefined, thrownUsage);
           return;

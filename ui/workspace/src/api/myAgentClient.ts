@@ -216,6 +216,79 @@ export interface SessionActiveRun {
   active_tools: { name: string; elapsed_ms: number }[];
   /** Uncommitted in-flight assistant reply; never part of `messages`. */
   draft?: SessionMessage;
+  /** N7: last progress line, run clock and the approval card the run waits on. */
+  status?: string;
+  started_at?: number;
+  deadline_at?: number;
+  pending_approval?: PendingRunApproval;
+}
+
+/** An approval card of a run this view does not stream (reopened mid-run). */
+export interface PendingRunApproval {
+  id: string;
+  tool: string;
+  summary: string;
+  kind?: string;
+  danger?: boolean;
+  access?: string;
+  targets?: string[];
+  expires?: string;
+  budget_trigger?: string;
+  session_title?: string;
+  timeout_ms?: number;
+  expires_at: number;
+}
+
+/** Live runs on the server (chat, scheduled, API) — a reloaded view re-adopts its chat runs. */
+export async function fetchActiveChatRuns(): Promise<Array<{ session_id: string; run_id: string; kind: string }>> {
+  const res = await fetch('/system/runs/active', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`실행 중 작업 조회 실패 (${res.status})`);
+  const data = await res.json().catch(() => ({})) as { runs?: unknown };
+  if (!Array.isArray(data.runs)) return [];
+  return data.runs.flatMap((row) => {
+    const r = row as { session_id?: unknown; run_id?: unknown; kind?: unknown };
+    return typeof r.session_id === 'string' && typeof r.run_id === 'string'
+      ? [{ session_id: r.session_id, run_id: r.run_id, kind: typeof r.kind === 'string' ? r.kind : 'chat' }]
+      : [];
+  });
+}
+
+/**
+ * Show the card of a run this view reopened (N7) and send the answer. Same card and wording as
+ * the stream path; closes shortly before the server stops waiting. Returns the status line.
+ */
+export async function answerPendingRunApproval(card: PendingRunApproval, signal?: AbortSignal): Promise<string> {
+  const access = ['operation', 'external_read', 'external_write', 'network', 'remote_exec'].includes(String(card.access))
+    ? card.access as ToolApprovalAccess : undefined;
+  const budgetKind = card.tool === 'step_budget'
+    ? (card.budget_trigger === 'time' ? 'budget-time' as const : 'budget-steps' as const) : undefined;
+  const kind = budgetKind ?? (card.kind === 'repro' ? 'repro' as const : undefined);
+  const remaining = Math.max(0, card.expires_at - Date.now());
+  const ctl = new AbortController();
+  const forward = () => ctl.abort();
+  signal?.addEventListener('abort', forward, { once: true });
+  let timedOut = false;
+  const timer = window.setTimeout(() => { timedOut = true; ctl.abort(); }, Math.max(1_000, remaining - 2_000));
+  let approved = false;
+  try {
+    approved = await askToolApprovalDecision(card.summary || card.tool, Boolean(card.danger), {
+      access, targets: card.targets, expires: card.expires === 'run' || card.expires === 'once' ? card.expires : undefined,
+      sessionTitle: card.session_title, kind, timeoutMs: remaining || undefined,
+    }, ctl.signal);
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
+  }
+  if (signal?.aborted) return '';
+  const ack = await fetch('/chat/tool-approval', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: card.id, approved }),
+  }).catch(() => null);
+  const expired = timedOut || ack?.status === 404;
+  if (kind === 'repro') return expired ? '재현 대기 시간이 지나 취소됨' : approved ? '재현 완료 · 기록 분석 중…' : '재현 취소됨';
+  if (budgetKind) return expired ? '점검 응답 시간이 지났습니다' : approved ? '계속 진행합니다…' : '여기서 멈춥니다';
+  return expired ? '승인 대기 시간이 지나 거절됨' : approved ? '승인됨 · 계속…' : '거절됨';
 }
 
 export type ReasoningLevel = 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -479,7 +552,8 @@ export interface StreamHandlers {
   onStatus?: (text: string) => void;
   /** Structured run state (`run_state`): the server accepted the run and its whole-task clock. */
   onRunState?: (state: RunStateEvent) => void;
-  onToken?: (text: string) => void;
+  /** `reset`: first text of a later agent step — replaces the previous step's text (N7). */
+  onToken?: (text: string, reset?: boolean) => void;
   onContentReplace?: (text: string) => void;
   onImage?: (url: string) => void;
   /** Provider video job stored with the reply (「결과 다시 받기」 when pending). */
@@ -2421,7 +2495,7 @@ export async function streamChat(
           ...(typeof evt.deadline_at === 'number' ? { deadlineAt: evt.deadline_at } : {}),
         });
       }
-      else if (type === 'token' && typeof evt.text === 'string') handlers.onToken?.(evt.text);
+      else if (type === 'token' && typeof evt.text === 'string') handlers.onToken?.(evt.text, evt.reset === true);
       else if (type === 'content_replace' && typeof evt.text === 'string') {
         handlers.onContentReplace?.(evt.text);
       } else if (type === 'thought' && typeof evt.text === 'string') handlers.onThought?.(evt.text);

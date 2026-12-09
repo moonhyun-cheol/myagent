@@ -1167,6 +1167,8 @@ export function ChatPane() {
         if (existing) {
           await loadChatSession(existing);
         }
+        // N7: runs keep going after a reload; mark and follow the other conversations' runs too.
+        void useWorkspaceStore.getState().adoptLiveRuns();
         // No auto-create: empty state is valid; send / 「새 채팅」이 세션을 만듦.
       } catch {
         if (cancelled) return;

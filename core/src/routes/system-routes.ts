@@ -62,7 +62,8 @@ export async function handleSystemRoutes(rc: RouteContext): Promise<RouteOutcome
     const rows = listActiveChatRuns();
     const kinds = { chat: 0, automation: 0, api: 0 };
     for (const row of rows) kinds[row.kind] += 1;
-    return sendJson(res, 200, { count: rows.length, sessions: rows.map((row) => row.session_id), kinds });
+    // N7: `runs` (additive) lets a reloaded screen re-adopt the runs it no longer streams.
+    return sendJson(res, 200, { count: rows.length, sessions: rows.map((row) => row.session_id), kinds, runs: rows });
   }
 
   if (method === 'POST' && url.pathname === '/system/runs/stop-all') {

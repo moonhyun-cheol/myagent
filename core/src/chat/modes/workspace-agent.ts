@@ -197,7 +197,7 @@ export async function runWorkspaceCodeAgent(opts: {
     onWorkspaceMutate?: (paths: string[]) => void;
     onStatus?: (text: string) => void;
     onToolComplete?: (event: { tool: string; ok: boolean; durationMs: number }) => void;
-    onAnswer?: (text: string) => void;
+    onAnswer?: (text: string, meta?: { reset?: boolean }) => void;
     onToolApproval?: (req: import('../../agent/tool-approval.js').ToolApprovalRequest) => Promise<import('../../agent/tool-approval.js').ToolApprovalOutcome>;
     onStepBudgetExhausted?: import('../../agent/step-budget-review.js').StepBudgetExhaustedHandler;
     onExecutionPolicy?: (policy: {

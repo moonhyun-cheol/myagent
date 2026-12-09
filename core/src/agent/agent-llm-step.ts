@@ -168,9 +168,11 @@ export async function completeAgentAnswerStep(
     text: string,
     model: string,
     usage?: ToolCompletionResult['usage'],
+    alreadyStreamed = false,
   ): ToolCompletionResult => {
     const cleaned = scrubAgentChannelLeak(text.trim());
-    if (cleaned && streamHandlers?.onContent) streamHandlers.onContent(cleaned);
+    // A streamed answer was already published delta by delta; publishing it again doubled it.
+    if (cleaned && !alreadyStreamed && streamHandlers?.onContent) streamHandlers.onContent(cleaned);
     return { content: cleaned, tool_calls: [], model, finish_reason: 'stop', ...(usage ? { usage } : {}) };
   };
 
@@ -197,7 +199,7 @@ export async function completeAgentAnswerStep(
           (delta) => streamHandlers.onContent?.(delta),
           { timeoutMs: AGENT_STEP_TIMEOUT_MS, signal: opts.signal, ...llmExtras(opts, modelId) },
         );
-        if (streamed.content?.trim()) return deliver(streamed.content, streamed.model, streamed.usage);
+        if (streamed.content?.trim()) return deliver(streamed.content, streamed.model, streamed.usage, true);
       } catch {
         /* synthesize below */
       }

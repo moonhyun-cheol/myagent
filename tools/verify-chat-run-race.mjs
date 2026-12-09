@@ -349,14 +349,16 @@ try {
   }
   await aStarted;
 
-  // Closing the response transport must reach the server's run signal.
+  // N7 (decision 28): closing the response transport (reload, transport loss) leaves the run
+  // going; only the explicit, run-scoped /chat/cancel stops it.
   abortA.abort();
   await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(aSignal?.aborted, true, 'response close did not abort server run');
+  assert.notEqual(aSignal?.aborted, true, 'response close must not abort the server run');
 
   const cancelling = await post(base, '/chat/cancel', 'run-a');
   assert.equal(cancelling.status, 200);
   assert.equal((await cancelling.json()).state, 'cancelling');
+  assert.equal(aSignal?.aborted, true, '/chat/cancel did not reach the server run');
 
   // A second run cannot enter while A is still unwinding/persisting its stopped record.
   const busy = await post(base, '/chat/stream', 'run-b-busy', 'B');

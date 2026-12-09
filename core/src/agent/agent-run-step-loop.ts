@@ -584,8 +584,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       state.publishThoughtPanel();
     };
     const publishModelAnswer = (delta: string) => {
+      if (!delta) return;
+      // N7 (B32): the first text of a later step replaces what an earlier step showed.
+      const reset = !state.answerBuf && state.answerPublished === true;
       state.answerBuf += delta;
-      if (streamAnswer) state.opts.onAnswer?.(delta);
+      state.answerPublished = true;
+      if (streamAnswer) state.opts.onAnswer?.(delta, reset ? { reset: true } : undefined);
     };
     // Always mirror Open WebUI content into the thought panel (even on tool-first state.steps).
     const streamHandlers = {

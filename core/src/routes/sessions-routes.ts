@@ -12,6 +12,7 @@ import { loadUserOverrides } from '../config/user-overrides.js';
 import { validateScopeAllowedPaths } from '../sessions/scope-path-validation.js';
 import { clientAbortSignal } from '../chat/abort.js';
 import { activeChatRunInfo, beginChatRun, executeChatRun, ChatRunConflict } from '../chat/chat-runs.js';
+import { isToolApprovalPending } from '../agent/tool-approval.js';
 import { sendJson, readBody } from '../http/json.js';
 import { collectSessionMediaUrls } from '../sessions/session-media-urls.js';
 import {
@@ -306,7 +307,10 @@ export async function handleSessionRoutes(rc: RouteContext): Promise<RouteOutcom
     const info = activeChatRunInfo(sessionId);
     if (!info) return null;
     const draft = sessionStore.liveDraft(sessionId, info.run_id);
-    return { ...info, ...(draft ? { draft } : {}) };
+    // N7: an answered or expired card is not offered to a reopened view again.
+    const { pending_approval: card, ...rest } = info;
+    const open = card && isToolApprovalPending(card.id) ? { pending_approval: card } : {};
+    return { ...rest, ...open, ...(draft ? { draft } : {}) };
   };
 
   const messagePageMatch = url.pathname.match(/^\/sessions\/([^/]+)\/messages$/);

@@ -88,7 +88,7 @@ try {
   await check('first group still answers (GET /system/runs/active)', async () => {
     const res = await request('GET', '/system/runs/active');
     assert.equal(res.status, 200);
-    assert.deepEqual(Object.keys(JSON.parse(res.body)).sort(), ['count', 'kinds', 'sessions']);
+    assert.deepEqual(Object.keys(JSON.parse(res.body)).sort(), ['count', 'kinds', 'runs', 'sessions']);
   });
 
   await check('workspace UI: SPA fallback serves index.html, removed and API paths do not', async () => {

@@ -67,6 +67,9 @@ import {
   cancelRunTerminalJob,
   ChatStreamDisconnectedError,
   confirmChatRunStopped,
+  answerPendingRunApproval,
+  fetchActiveChatRuns,
+  type PendingRunApproval,
   type ChatRunStopProgress,
   type ConversationStorage,
   type PickerModel,
@@ -739,6 +742,8 @@ interface WorkspaceState {
     opts: { model: string; reasoning: ExecutionPolicy['reasoning'] },
   ) => Promise<void>;
   stopAiMessage: () => void;
+  /** N7: after a reload, follow chat runs still going on the server (sidebar phase, completion). */
+  adoptLiveRuns: () => Promise<void>;
 }
 
 const STOP_WATCH_INTERVAL_MS = 2_500;
@@ -765,6 +770,8 @@ const liveJobs = new Map<string, LiveJob>();
  */
 const detachedRuns = new Map<string, { runId: string; statusText: string }>();
 const DETACHED_RUN_POLL_MS = 1_500;
+/** N7: approval cards of reopened runs already shown here (asked once per card). */
+const detachedApprovalCards = new Set<string>();
 const DETACHED_RUN_MAX_FAILURES = 20;
 
 function describeDetachedRun(run: SessionActiveRun): string {
@@ -773,7 +780,9 @@ function describeDetachedRun(run: SessionActiveRun): string {
     .join(', ');
   const base = run.state === 'stopping'
     ? `중지 처리 중…${typeof run.cancelling_ms === 'number' ? ` · ${Math.round(run.cancelling_ms / 1000)}초째` : ''}`
-    : '이전 화면에서 시작한 작업이 진행 중…';
+    : run.pending_approval
+      ? '승인 대기 중…'
+      : run.status?.trim() || '이전 화면에서 시작한 작업이 진행 중…';
   return tools ? `${base} · 실행 중: ${tools}` : base;
 }
 
@@ -790,6 +799,7 @@ function chatWithRunDraft(messages: SessionMessage[], run: SessionActiveRun, has
     text: last.text?.trim() ? last.text : '작업 중…',
     completedAt: undefined,
     planBuildOffer: false,
+    ...(typeof run.deadline_at === 'number' ? { runDeadlineAt: run.deadline_at } : {}),
   };
   return chat;
 }
@@ -1227,6 +1237,46 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     }
     if (get().activeSessionId === sid) syncViewBusy();
     if (previous?.runId !== run.run_id) watchDetachedRun(sid, run.run_id);
+    if (run.pending_approval && run.state === 'running') answerDetachedApproval(sid, run.run_id, run.pending_approval);
+  };
+
+  /**
+   * N7: the run kept going after this view reloaded and now waits on an approval card. Ask the
+   * same question here; the server keeps waiting until the card's own time limit.
+   */
+  const answerDetachedApproval = (sid: string, runId: string, card: PendingRunApproval) => {
+    if (detachedApprovalCards.has(card.id)) return;
+    detachedApprovalCards.add(card.id);
+    void (async () => {
+      const status = await answerPendingRunApproval(card).catch(() => '');
+      const detached = detachedRuns.get(sid);
+      if (!status || detached?.runId !== runId) return;
+      detached.statusText = status;
+      if (get().activeSessionId === sid) syncViewBusy();
+    })();
+  };
+
+  /**
+   * N7: the stream broke but the server run goes on (it is no longer stopped by a closed
+   * connection). Follow it like a reopened view instead of cancelling it. Returns false when the
+   * service cannot be reached or the run is no longer live — the caller then keeps the old
+   * stop-confirmation path.
+   */
+  const adoptDetachedRun = async (sid: string, job: LiveJob): Promise<boolean> => {
+    let rec: Awaited<ReturnType<typeof fetchSession>>;
+    try { rec = await fetchSession(sid); } catch { return false; }
+    if (liveJobs.get(sid) !== job) return true;
+    const run = rec.active_run;
+    // Only a confirmed live run of this job is followed. Otherwise the old path confirms the end
+    // through /chat/cancel (a no-op for an ended run) and keeps the text already shown.
+    if (run?.run_id !== job.runId) return false;
+    liveJobs.delete(sid);
+    if (get().activeSessionId === sid) set({ streamAbort: null });
+    const messages = rec.messages ?? [];
+    rememberFullHistory(sid, messages);
+    showSessionChat(sid, chatWithRunDraft(messages, run));
+    applyDetachedRun(sid, run);
+    return true;
   };
 
   const onStopProgress = (sid: string, job: LiveJob, progress: ChatRunStopProgress) => {
@@ -1512,18 +1562,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
                 });
               }
             },
-            onToken: (t) => {
+            onToken: (t, reset) => {
               // Code/tool-plane: main bubble stays “작업 중…” until content_replace.
               // Intermediate model tokens go to streamPreview only (P1.1 UI split).
+              // `reset` (N7): a later agent step's text replaces the previous step's.
               if (finalOnly) {
-                streamPreview = (streamPreview + t).slice(-STREAM_PREVIEW_MAX);
+                streamPreview = ((reset ? '' : streamPreview) + t).slice(-STREAM_PREVIEW_MAX);
                 patchAssistant({
                   text: content.trim() ? content : '작업 중…',
                   streamPreview,
                 });
                 return;
               }
-              content += t;
+              content = reset ? t : content + t;
               patchAssistant({ text: content });
             },
             onContentReplace: (t) => {
@@ -1808,6 +1859,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
       const rawMessage = err instanceof Error ? err.message : String(err);
       const message = humanizeStreamError(rawMessage);
+      if (err instanceof ChatStreamDisconnectedError && !job.abort.signal.aborted
+        && await adoptDetachedRun(sid, job)) {
+        return;
+      }
       if (err instanceof ChatStreamDisconnectedError) {
         job.transportLost = true;
         job.statusText = message;
@@ -3898,6 +3953,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       setStoredSessionId(handoff.rec.id);
       activateCreatedSession(handoff.rec, handoff.workspaceRootProjectId, handoff.rec.project_id ?? null);
       await get().sendAiMessage(handoff.buildMessage);
+    },
+
+    adoptLiveRuns: async () => {
+      let runs: Awaited<ReturnType<typeof fetchActiveChatRuns>>;
+      try { runs = await fetchActiveChatRuns(); } catch { return; }
+      for (const row of runs) {
+        if (row.kind !== 'chat' || liveJobs.has(row.session_id) || detachedRuns.has(row.session_id)) continue;
+        // The watcher reads the real state (draft, status, card) on its first poll.
+        applyDetachedRun(row.session_id, { run_id: row.run_id, state: 'running', active_tools: [] });
+      }
     },
 
     stopAiMessage: () => {

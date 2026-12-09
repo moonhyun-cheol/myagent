@@ -394,6 +394,11 @@ export function resolveToolApproval(id: string, approved: boolean): boolean {
   return true;
 }
 
+/** N7: true while the server still waits for this card's answer. */
+export function isToolApprovalPending(id: string): boolean {
+  return pending.has(id);
+}
+
 export function countPendingToolApprovals(): number {
   return pending.size;
 }

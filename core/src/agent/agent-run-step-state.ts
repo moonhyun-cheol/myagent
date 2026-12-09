@@ -18,6 +18,8 @@ export interface AgentRunStepState {
   steps: number;
   thoughtBuf: string;
   answerBuf: string;
+  /** N7: some step of this attempt already streamed answer text to the screen. */
+  answerPublished?: boolean;
   thoughtLog: string[];
   messages: ChatMessage[];
   toolProtocol: AgentToolProtocol;

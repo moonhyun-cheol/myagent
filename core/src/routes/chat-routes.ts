@@ -11,6 +11,7 @@ import {
   chatRunStopDetail,
   executeChatRun,
   ChatRunConflict,
+  noteChatRunStreamDetached,
   validChatRunId,
 } from '../chat/chat-runs.js';
 import { sseStopped } from '../chat/sse.js';
@@ -61,21 +62,26 @@ export async function handleChatRoutes(rc: RouteContext): Promise<RouteOutcome> 
     if (reqDoc.mode === 'browser_automation') license.assertFeature('browser_automation');
     if (reqDoc.mode === 'browser_agent') license.assertFeature('browser_automation');
     if (reqDoc.mode === 'web_crawl') license.assertFeature('deep_research');
-    const signal = clientAbortSignal(req, res);
-    let run;
-    try { run = beginChatRun(session, reqDoc.runId ?? randomUUID(), signal); }
+    // N7 (decision 28): the run's life is not tied to this connection. A reload, window recovery
+    // or transport loss leaves it running; only /chat/cancel, the deadline or app exit stop it.
+    // The reopened view follows it through GET /sessions/:id (active_run).
+    let run: ReturnType<typeof beginChatRun>;
+    try { run = beginChatRun(session, reqDoc.runId ?? randomUUID()); }
     catch (error) {
       if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
       throw error;
     }
+    const admitted = run;
+    res.once('close', () => { if (!res.writableFinished) noteChatRunStreamDetached(admitted); });
     try {
-      await executeChatRun(run, signal,
+      await executeChatRun(run, undefined,
         (runSignal) => orchestrator.handleStream(reqDoc, session, res, runSignal),
         (stopped) => sessionStore.finalizeStoppedRun(stopped));
     } finally {
       // A deadline or app-exit stop is not requested by this client: end its stream with a
       // terminal `stopped` event (the saved reply carries the reason) instead of a bare close.
-      if ((run.stopReason === 'deadline' || run.stopReason === 'shutdown') && !res.writableEnded) {
+      // N7: a user stop whose handler unwound before emitting it gets the same terminal event.
+      if ((run.state === 'stopped' || run.stopReason === 'deadline' || run.stopReason === 'shutdown') && !res.writableEnded) {
         sseStopped(res, { run });
       }
       if (!res.writableEnded) res.end();

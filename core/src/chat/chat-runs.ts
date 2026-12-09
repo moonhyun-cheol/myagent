@@ -13,7 +13,9 @@ export type ChatRunResult = 'answer' | 'continuation' | 'agent-failure' | 'refus
 /** Payload-free run ledger events (N3). Data holds names, counts, reasons and times only. */
 export type RunLedgerEventType = 'tool_start' | 'tool_end' | 'cancel' | 'retry' | 'approval' | 'budget' | 'limit_stop' | 'policy'
   /** N6: per-section size of one model request / a prompt fragment cut at its limit. */
-  | 'prompt' | 'prompt_cut';
+  | 'prompt' | 'prompt_cut'
+  /** N7: the screen's stream connection closed while the run kept going. */
+  | 'stream';
 
 /**
  * Durable run ledger (N3): one start row, append-only events, exactly one end row per run.
@@ -76,6 +78,27 @@ export interface ChatRun {
   result?: ChatRunResult;
   /** Short error of a failed run (name + message, bounded). */
   error?: string;
+  /** N7: last progress line sent to the screen, for a view that reopens mid-run. */
+  lastStatus?: string;
+  /** N7: approval card the run waits on (sent as `tool_approval`), for a reopened view. */
+  pendingApproval?: PendingRunApproval;
+}
+
+/** The card fields a reopened view needs to ask the same question (no tool arguments beyond the preview). */
+export interface PendingRunApproval {
+  id: string;
+  tool: string;
+  summary: string;
+  kind?: string;
+  danger?: boolean;
+  access?: string;
+  targets?: string[];
+  expires?: string;
+  budget_trigger?: string;
+  session_title?: string;
+  timeout_ms?: number;
+  /** ms epoch when the server stops waiting. */
+  expires_at: number;
 }
 
 export type RunClockRetryKind = 'infra' | 'autoResume' | 'sameStep' | 'provider';
@@ -329,6 +352,11 @@ export interface ActiveChatRunInfo {
   state: 'running' | 'stopping';
   cancelling_ms?: number;
   active_tools: { name: string; elapsed_ms: number }[];
+  /** N7: last progress line, run clock and the open approval card (callers filter answered cards). */
+  status?: string;
+  started_at?: number;
+  deadline_at?: number;
+  pending_approval?: PendingRunApproval;
 }
 
 /** Read-only view of the run that currently holds this session's admission lock. */
@@ -342,7 +370,19 @@ export function activeChatRunInfo(sessionId: string, now = Date.now()): ActiveCh
     active_tools: [...(run.activeTools?.values() ?? [])].map((tool) => ({
       name: tool.name, elapsed_ms: Math.max(0, now - tool.startedAt),
     })),
+    ...(run.lastStatus ? { status: run.lastStatus } : {}),
+    ...(run.clock ? { started_at: run.clock.startedAt, deadline_at: run.clock.deadlineAt } : {}),
+    ...(run.pendingApproval && run.pendingApproval.expires_at > now ? { pending_approval: { ...run.pendingApproval } } : {}),
   };
+}
+
+/**
+ * N7: the screen's stream closed but the run goes on (reload, window recovery, transport loss).
+ * Recorded once per run; a reopened view follows it through GET /sessions/:id.
+ */
+export function noteChatRunStreamDetached(run: ChatRun): void {
+  if (run.state !== 'running' || run.controller.signal.aborted) return;
+  recordChatRunEvent('stream', { state: 'detached' }, run);
 }
 
 /** True while any chat/agent turn is in flight (update idle gate: session alive). */
@@ -508,6 +548,7 @@ export async function executeChatRun<T>(
       run.state = run.controller.signal.aborted ? 'stopped' : failed ? 'failed' : 'completed';
       run.updatedAt = Date.now();
       run.partial = '';
+      delete run.pendingApproval;
       delete run.checkpoint;
       delete run.finalizePersistence;
       run.activeTools?.clear();

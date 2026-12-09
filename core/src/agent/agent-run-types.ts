@@ -15,7 +15,8 @@ export const AGENT_STEP_TIMEOUT_MS = PROVIDER_LIMITS.agentStepTimeoutMs;
 export interface CodeAgentCallbacks {
   onToolActivity?: (row: import('./tool-activity.js').ToolActivity) => void;
   onThought?: (text: string) => void;
-  onAnswer?: (delta: string) => void;
+  /** Model answer text as it streams. `reset`: first text of a later step (replaces the previous step's). */
+  onAnswer?: (delta: string, meta?: { reset?: boolean }) => void;
   onCode?: (snippet: { label: string; text: string }) => void;
   /**
    * Workspace disk mutate paths (edit_file / write_file / apply_patch / delete_file).
