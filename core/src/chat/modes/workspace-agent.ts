@@ -59,7 +59,7 @@ import {
  *
  * Top-level「새 채팅」/개인 작업 (standalone, no project_id) must NOT inherit the
  * PC-wide default workspace — only chats under that folder/project get tools.
- * Same rule as dispatch.ts file routes and session-context.ts.
+ * Same rule as the routes/fs-routes.ts file routes and session-context.ts.
  */
 export function shouldUseWorkspaceAgentRuntime(
   configPath: string,

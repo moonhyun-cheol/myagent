@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { readRouteSources } from './route-sources.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(repo, rel), 'utf8');
@@ -120,7 +121,7 @@ await check('L5', 'threshold flag flips at 10 MiB', () => {
 });
 
 await check('L6', 'routes: GET storage, POST compact with run-busy 409, recent view carries storage', () => {
-  const src = read('core/src/routes/dispatch.ts');
+  const src = readRouteSources(repo);
   assert.match(src, /\\\/sessions\\\/\(\[\^\/\]\+\)\\\/storage\$/);
   assert.match(src, /\\\/sessions\\\/\(\[\^\/\]\+\)\\\/compact\$/);
   const at = src.indexOf('/compact$/');

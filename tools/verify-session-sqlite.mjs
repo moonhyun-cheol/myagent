@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import ts from 'typescript';
 import { SessionStore } from '../core/dist/sessions/session-store.js';
 import { sweepSessionTemp } from '../core/dist/sessions/session-temp-gc.js';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'session-sqlite-'));
 const dir = path.join(root, 'data', 'sessions');
@@ -180,10 +181,10 @@ try {
     assert.equal(store.exists('tomb-check'), false);
     assert.equal(store.loadMeta('tomb-check'), null);
     // Route guards use exists(): todos and pinned-instructions stay 404 for unknown ids.
-    const src = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');
-    const todoBranch = src.slice(src.indexOf('      if (sessionTodoMatch && method ==='), src.indexOf('      if (sessionPinnedMatch && method ==='));
+    const src = readRouteSources(new URL('..', import.meta.url));
+    const todoBranch = src.slice(src.indexOf('  if (sessionTodoMatch && method ==='), src.indexOf('  if (sessionPinnedMatch && method ==='));
     assert.ok(todoBranch.includes('sessionStore.exists(sid)') && !todoBranch.includes('sessionStore.load('));
-    const pinnedBranch = src.slice(src.indexOf("      if (sessionPinnedMatch && method === 'GET')"), src.indexOf("      if (sessionPinnedMatch && method === 'PUT')"));
+    const pinnedBranch = src.slice(src.indexOf("  if (sessionPinnedMatch && method === 'GET')"), src.indexOf("  if (sessionPinnedMatch && method === 'PUT')"));
     assert.ok(pinnedBranch.includes('sessionStore.exists(') && !pinnedBranch.includes('sessionStore.load('));
   }
   // B22: policy change and append are metadata-only; message rows and drafts stay intact.
@@ -235,8 +236,8 @@ try {
   console.log('PASS: corrupt JSON fails closed, repair/retry, future schema refusal');
 
   // Execute the actual route branch in isolation; no live product data/server used.
-  const source = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');
-  const branch = source.slice(source.indexOf('      const messagePageMatch ='), source.indexOf('      const sessionMatch ='));
+  const source = readRouteSources(new URL('..', import.meta.url));
+  const branch = source.slice(source.indexOf('  const messagePageMatch ='), source.indexOf('  const sessionMatch ='));
   assert.ok(branch.includes('messagePage('));
   const js = ts.transpileModule(branch, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const fn = new Function('url', 'method', 'sessionStore', 'res', 'sendJson', 'liveRunView', js);
@@ -249,8 +250,8 @@ try {
   console.log('PASS: actual page route branch success/validation/404 (isolated, not HTTP E2E)');
 
   // GET /sessions/:id branch: ?recent=N vs the unchanged full response.
-  const sessionStart = source.indexOf('      const sessionMatch =');
-  const sessionBranch = `${source.slice(sessionStart, source.indexOf("        if (method === 'PUT') {", sessionStart))}}`;
+  const sessionStart = source.indexOf('  const sessionMatch =');
+  const sessionBranch = `${source.slice(sessionStart, source.indexOf("    if (method === 'PUT') {", sessionStart))}}`;
   assert.ok(sessionBranch.includes('loadRecent('));
   const sessionJs = ts.transpileModule(sessionBranch, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const sessionFn = new Function('url', 'method', 'sessionStore', 'res', 'sendJson', 'liveRunView', 'license', sessionJs);

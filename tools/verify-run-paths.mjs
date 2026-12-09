@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const productRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = (rel) => pathToFileURL(join(productRoot, 'core', 'dist', rel)).href;
@@ -174,7 +175,7 @@ if (!execMod?.createSchedulerChatExecutor) {
     check('B default kind is chat', chatRuns.listActiveChatRuns().find((r) => r.run_id === `${id}-c`)?.kind === 'chat');
     await chatRuns.executeChatRun(chat, undefined, async () => 'ok', () => {});
   }
-  const dispatch = readFileSync(join(productRoot, 'core', 'src', 'routes', 'dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(productRoot);
   check('B /system/runs/active reports kinds', /kinds/.test(sectionAfter(dispatch, "url.pathname === '/system/runs/active'", 600)));
   check('B automation cancel route stops a running run', /stopRunningSchedulerRun/.test(sectionAfter(dispatch, 'automationRunCancelMatch)')));
   const shell = readFileSync(join(productRoot, 'shell', 'CqrPa.Shell', 'MainWindow.xaml.cs'), 'utf8');
@@ -183,7 +184,7 @@ if (!execMod?.createSchedulerChatExecutor) {
 
 // ---------------------------------------------------------------- C) other request paths
 {
-  const dispatch = readFileSync(join(productRoot, 'core', 'src', 'routes', 'dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(productRoot);
   const usesRun = (section) => /beginChatRun\(/.test(section) && /executeChatRun\(/.test(section);
   check('C /generate/image runs inside a ChatRun', usesRun(sectionAfter(dispatch, "url.pathname === '/generate/image'")));
   check('C /research runs inside a ChatRun', usesRun(sectionAfter(dispatch, "url.pathname === '/research'")));

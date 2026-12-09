@@ -15,6 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = (rel) => pathToFileURL(join(root, 'core', 'dist', rel)).href;
@@ -116,7 +117,7 @@ check('B2 every continuation notice sets reason', continuationSites.length >= 5 
 const orch = src('core/src/chat/chat-orchestrator.ts');
 check('B3 step-budget card carries budget_trigger', /tool: 'step_budget',[\s\S]{0,200}budget_trigger:/.test(orch));
 check('B4 orchestrator stopped path uses the terminal writer', /sseStopped\(/.test(orch) && !/sseEvent\(res, \{ type: 'stopped'/.test(orch));
-const dispatch = src('core/src/routes/dispatch.ts');
+const dispatch = readRouteSources(root);
 check('B5 dispatch fallback stopped event uses the terminal writer', /sseStopped\(res,/.test(dispatch) && !/sseEvent\(res, \{ type: 'stopped'/.test(dispatch));
 
 // ---------- C) UI source ----------

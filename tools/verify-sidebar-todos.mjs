@@ -4,15 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from '../node_modules/typescript/lib/typescript.js';
 import { loadAgentRunMeta, setSessionTodoLedger } from '../core/dist/agent/agent-run-meta.js';
+import { readRouteSources } from './route-sources.mjs';
 const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const main = read('ui/workspace/src/components/MainWorkspaceContainer.tsx');
 assert.doesNotMatch(main, /extractTodoItems|cleanTodoLabel|sourceTurn|checklistItems/);
 assert.match(main, /useSessionTodos\(activeSessionId, busy\)/);
-const dispatch = read('core/src/routes/dispatch.ts');
+const dispatch = readRouteSources(new URL('..', import.meta.url));
 // Only the todo route: the match line plus its GET block (other routes now sit between them).
-const matchLine = dispatch.slice(dispatch.indexOf('      const sessionTodoMatch'), dispatch.indexOf('\n', dispatch.indexOf('      const sessionTodoMatch')));
-const blockStart = dispatch.indexOf('      if (sessionTodoMatch && method === \'GET\')');
-const route = `${matchLine}\n${dispatch.slice(blockStart, dispatch.indexOf('\n      }\n', blockStart) + 8)}`;
+const matchLine = dispatch.slice(dispatch.indexOf('  const sessionTodoMatch'), dispatch.indexOf('\n', dispatch.indexOf('  const sessionTodoMatch')));
+const blockStart = dispatch.indexOf('  if (sessionTodoMatch && method === \'GET\')');
+const route = `${matchLine}\n${dispatch.slice(blockStart, dispatch.indexOf('\n  }\n', blockStart) + 4)}`;
 const runRoute = new Function(
   'url',
   'method',

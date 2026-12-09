@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distHref = (rel) => pathToFileURL(path.join(root, 'core', 'dist', rel)).href;
@@ -286,7 +287,7 @@ try {
   moduleDoc.update_feed_url = current.update_feed_url;
   writeFileSync(moduleJsonPath, `${JSON.stringify(moduleDoc, null, 2)}\n`);
 
-  const dispatch = readFileSync(path.join(root, 'core', 'src', 'routes', 'dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(root);
   assert.match(dispatch, /\/organization-module/);
   assert.match(dispatch, /organization-module\/check/);
   assert.match(dispatch, /organization-module\/install/);

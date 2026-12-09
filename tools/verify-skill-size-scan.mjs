@@ -28,6 +28,7 @@ import {
   resolveSkillSystemPromptWithResources,
 } from '../core/dist/skills/chat-skill-flow.js';
 import { needsHumanApproval } from '../core/dist/agent/tool-approval.js';
+import { readRouteSources } from './route-sources.mjs';
 
 const projectRoot = path.resolve(import.meta.dirname, '..');
 const src = (rel) => readFileSync(path.join(projectRoot, rel), 'utf8');
@@ -259,7 +260,7 @@ try {
     assert.match(loop, /opts\.preapprovedReadRoots/);
     const orchestrator = src('core/src/chat/chat-orchestrator.ts');
     assert.doesNotMatch(orchestrator, /references: 'pointer'/, 'tool-less chat paths stay inline');
-    const dispatch = src('core/src/routes/dispatch.ts');
+    const dispatch = readRouteSources(projectRoot);
     assert.match(dispatch, /skills_size: skillsSize/);
     assert.match(dispatch, /size_report: sizeReport/);
   });

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { readRouteSources } from './route-sources.mjs';
 
 const dist = new URL('../core/dist/', import.meta.url);
 const { loadVideoModelCatalog, findVideoModel, availableVideoModels, hasOrganizationVideoAccess } =
@@ -157,7 +158,7 @@ assert.match(orch, /await this\.resolveMediaRoute\(initialRoute\.routing, req, s
 assert.match(orch, /openRouterVideoModels\(this\.cqrRoot\)\.find/);
 const mode = readFileSync(new URL('../core/src/chat/modes/video-gen.ts', import.meta.url), 'utf8');
 assert.match(mode, /if \(!hasOrganizationVideoAccess\(cqrRoot\)\)/);
-const dispatch = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');
+const dispatch = readRouteSources(new URL('..', import.meta.url));
 assert.match(dispatch, /videoModels: availableVideoModels\(cqrRoot\)/);
 assert.match(dispatch, /\\\/outputs\\\/videos\\\//);
 assert.ok(existsSync(new URL('../core/config/defaults/video-models.json', import.meta.url)));

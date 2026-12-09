@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveRulebookDocsDir, resolveRulebookRoot, rulebookMemoryFileRels } from './rulebook-paths.mjs';
+import { readRouteSources, ROUTES_DIR_REL } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -17,7 +18,8 @@ function readText(rel) {
 }
 
 const dispatchRel = 'core/src/routes/dispatch.ts';
-const dispatch = readText(dispatchRel) ?? '';
+// dispatch.ts holds the ordered ROUTE_TABLE; the route conditions live in routes/*-routes.ts.
+const dispatch = existsSync(path.join(root, dispatchRel)) ? readRouteSources(root) : '';
 
 const apiRoots = [];
 const rootsBlock = dispatch.match(/const roots = \[([\s\S]*?)\];/);
@@ -104,7 +106,7 @@ const facts = {
   layout,
   memory_files: memoryFiles,
   api: {
-    source: dispatchRel,
+    source: ROUTES_DIR_REL,
     roots: apiRoots,
     route_count: routes.length,
     routes: routes.slice(0, 120),

@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 
 import { evaluateWorkEnvironmentPending } from '../core/dist/system/work-environment-pending.js';
 import { evaluateUpdateGate } from '../core/dist/system/update-gate.js';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+const dispatch = readRouteSources(root);
 // The shell poller (WorkEnvironmentUpdatePollingService.cs) was removed in 663d2fb (update 58);
 // the core route and evaluator remain and are checked here.
 const shellApp = readFileSync(path.join(root, 'shell/CqrPa.Shell/App.xaml.cs'), 'utf8');

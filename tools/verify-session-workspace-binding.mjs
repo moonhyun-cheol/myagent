@@ -15,6 +15,7 @@ import {
 } from '../core/dist/chat/session-context.js';
 import { needsHumanApproval } from '../core/dist/agent/tool-approval.js';
 import { validateScopeAllowedPaths } from '../core/dist/sessions/scope-path-validation.js';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
 const temp = mkdtempSync(path.join(os.tmpdir(), 'cqr-session-workspace-'));
@@ -174,7 +175,7 @@ try {
   const projectsTree = readFileSync(path.join(root, 'ui/workspace/src/components/ProjectsTree.tsx'), 'utf8');
   const app = readFileSync(path.join(root, 'ui/workspace/src/App.tsx'), 'utf8');
   const orchestrator = readFileSync(path.join(root, 'core/src/chat/chat-orchestrator.ts'), 'utf8');
-  const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(root);
 
   // Binding lives on tree / workspace-access dialog — not the chat policy popover.
   assert.doesNotMatch(ui, /data-testid="chat-workspace-binding"/);

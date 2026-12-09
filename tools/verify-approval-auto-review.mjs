@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
 const reviewer = await import(pathToFileURL(path.join(root, 'core/dist/agent/approval-auto-review.js')).href);
@@ -389,7 +390,7 @@ try {
     'ui/workspace/src/components/SettingsAgentPage.tsx',
   ].map((file) => readFileSync(path.join(root, file), 'utf8')).join('\n');
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
-  const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(root);
   const orchestrator = readFileSync(path.join(root, 'core/src/chat/chat-orchestrator.ts'), 'utf8');
   const stepLoop = readFileSync(path.join(root, 'core/src/agent/agent-run-step-loop.ts'), 'utf8');
   assert.match(ui, /data-testid="settings-approval-delegation-mode"/);

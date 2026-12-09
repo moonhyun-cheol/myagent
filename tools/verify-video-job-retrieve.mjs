@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { readRouteSources } from './route-sources.mjs';
 
 const dist = new URL('../core/dist/', import.meta.url);
 const { generateVideo, retrieveVideoJob, VideoJobError } = await import(new URL('video/video-generation.js', dist));
@@ -222,7 +223,7 @@ try {
   assert.match(blockedDl.message, /MEDIA_FETCH_BLOCKED/);
 
   // 7. Source wiring: route + SSE + UI button.
-  const dispatch = readFileSync(new URL('../core/src/routes/dispatch.ts', import.meta.url), 'utf8');
+  const dispatch = readRouteSources(new URL('..', import.meta.url));
   assert.ok(dispatch.includes('video-jobs') && dispatch.includes('orchestrator.retrieveVideoJob('));
   const orch = readFileSync(new URL('../core/src/chat/chat-orchestrator.ts', import.meta.url), 'utf8');
   assert.match(orch, /type: 'video_job'/);

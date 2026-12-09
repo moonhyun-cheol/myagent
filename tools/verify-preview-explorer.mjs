@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
 const ui = readFileSync(path.join(root, 'ui/workspace/src/components/MainWorkspaceContainer.tsx'), 'utf8');
@@ -10,7 +11,7 @@ const objects = readFileSync(path.join(root, 'ui/workspace/src/components/Worksp
 const chat = readFileSync(path.join(root, 'ui/workspace/src/components/ChatPane.tsx'), 'utf8');
 const store = readFileSync(path.join(root, 'ui/workspace/src/store/workspaceStore.ts'), 'utf8');
 const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
-const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+const dispatch = readRouteSources(root);
 const shell = readFileSync(path.join(root, 'shell/CqrPa.Shell/MainWindow.xaml.cs'), 'utf8');
 const renderedEditor = readFileSync(path.join(root, 'ui/workspace/src/components/RenderedMarkdownEditor.tsx'), 'utf8');
 

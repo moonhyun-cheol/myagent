@@ -23,7 +23,7 @@ RULEBOOK 본문을 제품 repo에 복사하거나 `rulebook/` 디렉터리를 �
 | Product UI | `ui/workspace` at `/` |
 | Conversation skill toggle | `ui/workspace/src/components/ChatPane.tsx` composer `+` |
 | Shell | `shell/CqrPa.Shell` (`MainWindow.xaml`) |
-| Core API | `core/src/routes/dispatch.ts` |
+| Core API | `core/src/routes/dispatch.ts` (ordered `ROUTE_TABLE`) → `core/src/routes/*-routes.ts` (route groups) |
 | RULEBOOK (authority) | `../RULEBOOK/MY_CUSTOM_CODEX` — **not in this repo** (ADR-RE-008) |
 
 ## Critical product facts

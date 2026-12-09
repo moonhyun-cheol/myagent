@@ -18,6 +18,7 @@ import {
   createSignedEnvelope,
   sha256Bytes,
 } from './update/update-signing.mjs';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => readFileSync(path.join(root, relative), 'utf8');
@@ -29,7 +30,7 @@ const updaterSource = read('shell/CqrPa.Updater/UpdateRunner.cs');
 const processStopSource = read('shell/CqrPa.Updater/ProductProcessStop.cs');
 const updaterUiSource = read('shell/CqrPa.Updater/UpdateApplyWindow.xaml');
 const pollingSource = read('shell/CqrPa.Shell/UpdatePollingService.cs');
-const dispatchSource = read('core/src/routes/dispatch.ts');
+const dispatchSource = readRouteSources(root);
 const updateGateSource = read('core/src/system/update-gate.ts');
 assert.match(appSource, /ContentRendered/);
 assert.match(appSource, /UpdatePollingService/);

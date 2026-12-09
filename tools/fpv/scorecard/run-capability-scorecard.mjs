@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { readRouteSources } from '../../route-sources.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
@@ -84,6 +85,14 @@ function pathOk(rel) {
   return existsSync(path.join(REPO, rel.replace(/\//g, path.sep)));
 }
 
+function routeSourcesHaveMarker(marker) {
+  try {
+    return readRouteSources(REPO).includes(marker);
+  } catch {
+    return false;
+  }
+}
+
 function fileHasMarker(rel, marker) {
   const p = path.join(REPO, rel.replace(/\//g, path.sep));
   if (!existsSync(p)) return false;
@@ -148,7 +157,7 @@ function adjustScore(item, evidence) {
       : ['ui/workspace/src/components/ChatPane.tsx', 'core/src/routes/dispatch.ts'];
     const hit = paths.some((p) => fileHasMarker(p, m))
       || fileHasMarker('ui/workspace/src/components/ChatPane.tsx', m)
-      || fileHasMarker('core/src/routes/dispatch.ts', m);
+      || routeSourcesHaveMarker(m);
     if (!hit) {
       score -= 5;
       notes.push(`marker_miss:${m}`);

@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSyn
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const temp = mkdtempSync(path.join(root, 'data', 'verify-llm-usage-purpose-'));
@@ -349,7 +350,7 @@ try {
   process.env.MY_AGENT_LLM_USAGE_LOG_DIR = usageDir;
 
   // Route takes only a boolean switch (no past points).
-  const dispatchSrc = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const dispatchSrc = readRouteSources(root);
   assert.match(dispatchSrc, /typeof body\.enabled !== 'boolean'/);
   assert.ok(!dispatchSrc.includes('llm-usage-count-since'));
   pass('tracking route accepts only boolean');

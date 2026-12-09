@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
 const capabilities = await import(pathToFileURL(path.join(root, 'core/dist/security/workspace-capabilities.js')).href);
@@ -71,7 +72,7 @@ try {
     'ui/workspace/src/components/SettingsAgentPage.tsx',
   ].map((file) => readFileSync(path.join(root, file), 'utf8')).join('\n');
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
-  const routes = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const routes = readRouteSources(root);
   const orchestrator = readFileSync(path.join(root, 'core/src/chat/chat-orchestrator.ts'), 'utf8');
   // Install helpers were split out of install.ps1 (install-paths.ps1 etc.).
   const installer = ['install.ps1', 'install-paths.ps1', 'install-transaction.ps1', 'install-preflight.ps1']

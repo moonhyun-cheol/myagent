@@ -1,0 +1,131 @@
+// Route group: /chat*, /generate/image.
+// Split out of routes/dispatch.ts (N5). dispatch.ts ROUTE_TABLE calls the groups in their
+// original order; the first group that answers wins, so moving routes between groups or
+// reordering the table changes behavior.
+import { randomUUID } from 'node:crypto';
+import { parseChatRequest } from '../chat/chat-orchestrator.js';
+import { clientAbortSignal } from '../chat/abort.js';
+import {
+  beginChatRun,
+  cancelChatRun,
+  chatRunStopDetail,
+  executeChatRun,
+  ChatRunConflict,
+  validChatRunId,
+} from '../chat/chat-runs.js';
+import { sseStopped } from '../chat/sse.js';
+import { sendJson, readBody, sessionFromReq } from '../http/json.js';
+import { resolveToolApproval } from '../agent/tool-approval.js';
+import { NEXT_ROUTE, type RouteContext, type RouteOutcome } from './route-context.js';
+
+export async function handleChatRoutes(rc: RouteContext): Promise<RouteOutcome> {
+  const { req, res, url, method } = rc;
+  const { license, sessionStore, orchestrator } = rc.ctx;
+
+  if (method === 'POST' && url.pathname === '/chat/tool-approval') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const body = await readBody(req);
+    let doc: { id?: string; approved?: boolean };
+    try {
+      doc = JSON.parse(body) as { id?: string; approved?: boolean };
+    } catch {
+      return sendJson(res, 400, { error: 'INVALID_JSON' });
+    }
+    const id = typeof doc.id === 'string' ? doc.id.trim() : '';
+    if (!id) return sendJson(res, 400, { error: 'MISSING_ID' });
+    const ok = resolveToolApproval(id, doc.approved === true);
+    return sendJson(res, ok ? 200 : 404, { ok, id, approved: doc.approved === true });
+  }
+
+  if (method === 'POST' && url.pathname === '/chat/cancel') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const session = sessionFromReq(req);
+    const doc = JSON.parse(await readBody(req)) as { runId?: unknown };
+    if (!validChatRunId(doc.runId)) return sendJson(res, 400, { error: 'INVALID_RUN_ID' });
+    const state = cancelChatRun(session, doc.runId);
+    return sendJson(res, 200, { runId: doc.runId, state, ...chatRunStopDetail(session, doc.runId) });
+  }
+
+  if (method === 'POST' && url.pathname === '/chat/stream') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const session = sessionFromReq(req);
+    const body = await readBody(req);
+    const reqDoc = parseChatRequest(body);
+    if (reqDoc.mode === 'image_gen') license.assertFeature('image_generation');
+    if (reqDoc.mode === 'deep_research') license.assertFeature('deep_research');
+    if (reqDoc.mode === 'web_dev') license.assertFeature('web_dev');
+    if (reqDoc.mode === 'web_landing') license.assertFeature('web_dev');
+    if (reqDoc.mode === 'browser_automation') license.assertFeature('browser_automation');
+    if (reqDoc.mode === 'browser_agent') license.assertFeature('browser_automation');
+    if (reqDoc.mode === 'web_crawl') license.assertFeature('deep_research');
+    const signal = clientAbortSignal(req, res);
+    let run;
+    try { run = beginChatRun(session, reqDoc.runId ?? randomUUID(), signal); }
+    catch (error) {
+      if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+      throw error;
+    }
+    try {
+      await executeChatRun(run, signal,
+        (runSignal) => orchestrator.handleStream(reqDoc, session, res, runSignal),
+        (stopped) => sessionStore.finalizeStoppedRun(stopped));
+    } finally {
+      // A deadline or app-exit stop is not requested by this client: end its stream with a
+      // terminal `stopped` event (the saved reply carries the reason) instead of a bare close.
+      if ((run.stopReason === 'deadline' || run.stopReason === 'shutdown') && !res.writableEnded) {
+        sseStopped(res, { run });
+      }
+      if (!res.writableEnded) res.end();
+    }
+    return;
+  }
+
+  if (method === 'POST' && url.pathname === '/chat') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const session = sessionFromReq(req);
+    const body = await readBody(req);
+    const reqDoc = parseChatRequest(body);
+    if (reqDoc.mode === 'image_gen') license.assertFeature('image_generation');
+    if (reqDoc.mode === 'deep_research') license.assertFeature('deep_research');
+    if (reqDoc.mode === 'web_dev') license.assertFeature('web_dev');
+    if (reqDoc.mode === 'web_landing') license.assertFeature('web_dev');
+    if (reqDoc.mode === 'browser_automation') license.assertFeature('browser_automation');
+    if (reqDoc.mode === 'browser_agent') license.assertFeature('browser_automation');
+    if (reqDoc.mode === 'web_crawl') license.assertFeature('deep_research');
+    const signal = clientAbortSignal(req, res);
+    let run;
+    try { run = beginChatRun(session, reqDoc.runId ?? randomUUID(), signal); }
+    catch (error) {
+      if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+      throw error;
+    }
+    const result = await executeChatRun(run, signal,
+      (runSignal) => orchestrator.handle(reqDoc, session, { signal: runSignal }),
+      (stopped) => sessionStore.finalizeStoppedRun(stopped));
+    return sendJson(res, 200, result);
+  }
+
+  if (method === 'POST' && url.pathname === '/generate/image') {
+    license.assertFeature('image_generation');
+    const session = sessionFromReq(req);
+    const body = JSON.parse(await readBody(req)) as { prompt: string };
+    const signal = clientAbortSignal(req, res);
+    let run;
+    try { run = beginChatRun(session, randomUUID(), signal, { kind: 'api' }); }
+    catch (error) {
+      if (error instanceof ChatRunConflict) return sendJson(res, 409, { error: error.code });
+      throw error;
+    }
+    const result = await executeChatRun(run, signal,
+      (runSignal) => orchestrator.handle({ message: body.prompt, mode: 'image_gen', attachments: [] }, session, { signal: runSignal }),
+      (stopped) => sessionStore.finalizeStoppedRun(stopped));
+    if (!result) return sendJson(res, 409, { error: 'RUN_STOPPED', reason: run.stopReason ?? 'user' });
+    return sendJson(res, 200, result);
+  }
+
+  return NEXT_ROUTE;
+}

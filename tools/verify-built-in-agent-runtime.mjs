@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const build = spawnSync(process.execPath, [path.join(root, 'tools', 'build.mjs')], {
@@ -80,7 +81,7 @@ const settingsModal = [
 assert.match(settingsModal, /data-testid="settings-autopilot-mode"/);
 assert.match(settingsModal, /setAgentAutopilot\(mode\)/);
 for (const option of ['auto', 'on', 'off']) assert.match(settingsModal, new RegExp(`value="${option}"`));
-const autopilotRoute = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+const autopilotRoute = readRouteSources(root);
 assert.match(autopilotRoute, /\/config\/agent-autopilot/);
 assert.match(autopilotRoute, /body\.agent_autopilot === false \? false : null/);
 const { resolveAutopilotEnabled } = await import(

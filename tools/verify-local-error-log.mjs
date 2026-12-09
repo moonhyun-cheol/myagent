@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
 const service = await import(pathToFileURL(path.join(root, 'core/dist/support/error-report-service.js')).href);
@@ -40,7 +41,7 @@ try {
   const serviceSource = readFileSync(path.join(root, 'core/src/support/error-report-service.ts'), 'utf8');
   // ErrorReportMenu.tsx was replaced by the patch-notes menu (a5aaabb); the client API remains.
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
-  const routes = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const routes = readRouteSources(root);
   const server = readFileSync(path.join(root, 'core/src/api-server.ts'), 'utf8');
   for (const source of [serviceSource, client, routes, server]) {
     assert.doesNotMatch(source, /gmail\.com|sendSmtpMail|ERROR_REPORT_TO|ErrorReportStore/);

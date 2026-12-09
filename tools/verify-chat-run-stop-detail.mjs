@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readRouteSources } from './route-sources.mjs';
 
 const {
   beginChatRun, cancelChatRun, chatRunStopDetail, executeChatRun, trackChatRunTool,
@@ -37,7 +38,7 @@ assert.deepEqual(chatRunStopDetail('s-stop', 'run-1').active_tools, [], 'stopped
 // Tracking outside a run is a no-op.
 trackChatRunTool('read_file')();
 
-const dispatch = readFileSync('core/src/routes/dispatch.ts', 'utf8');
+const dispatch = readRouteSources('.');
 assert.match(dispatch, /chatRunStopDetail\(session, doc\.runId\)/, '/chat/cancel returns stop detail');
 const toolExec = readFileSync('core/src/agent/agent-tool-execute.ts', 'utf8');
 assert.match(toolExec, /trackChatRunTool\(normalized\.function\.name\)/, 'tool execution is tracked');

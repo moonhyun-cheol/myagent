@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -433,7 +434,7 @@ console.log('PASS no generated deployment keys bundle');
 
 const setupSource = readFileSync(path.join(root, 'core', 'src', 'setup', 'setup-service.ts'), 'utf8');
 assert.match(setupSource, /if \(id === 'custom'\) continue/);
-const dispatchSource = readFileSync(path.join(root, 'core', 'src', 'routes', 'dispatch.ts'), 'utf8');
+const dispatchSource = readRouteSources(root);
 assert.match(dispatchSource, /sendJson\(res, 200, sessionStore\.publicRecord\(rec\)\)/);
 assert.match(dispatchSource, /sendJson\(res, 201, sessionStore\.publicRecord\(rec\)\)/);
 // Provider settings moved from GeminiNavSidebar to ModelManagementModal; check intent, not exact copy.

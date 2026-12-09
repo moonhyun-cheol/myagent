@@ -53,7 +53,7 @@ function laneDefinitions(root) {
         'tools/sync-product-facts.mjs',
         'core/config/defaults/skills/manifest.json',
         'core/config/defaults/automaton-tools.manifest.json',
-        'core/src/routes/dispatch.ts',
+        'core/src/routes',
         'shell/CqrPa.Shell/MainWindow.xaml',
         'ui/workspace/src/components/GeminiNavSidebar.tsx',
         'ui/workspace/src/components/ProjectsTree.tsx',

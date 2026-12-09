@@ -65,17 +65,17 @@ const srcChecks = [
   },
   {
     name: 'dispatch rollback route',
-    file: 'core/src/routes/dispatch.ts',
+    file: 'core/src/routes/fs-routes.ts',
     re: /\/workspace\/checkpoint\/rollback/,
   },
   {
     name: 'dispatch mcp servers route',
-    file: 'core/src/routes/dispatch.ts',
+    file: 'core/src/routes/mcp-routes.ts',
     re: /\/mcp\/servers/,
   },
   {
     name: 'dispatch terminal cancel route',
-    file: 'core/src/routes/dispatch.ts',
+    file: 'core/src/routes/fs-routes.ts',
     re: /\/fs\/run-terminal\/cancel/,
   },
   {
@@ -105,7 +105,7 @@ const srcChecks = [
   },
   {
     name: 'dispatch mcp test route',
-    file: 'core/src/routes/dispatch.ts',
+    file: 'core/src/routes/mcp-routes.ts',
     re: /\/mcp\/servers\/test/,
   },
   {

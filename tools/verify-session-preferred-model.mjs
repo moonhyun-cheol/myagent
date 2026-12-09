@@ -8,6 +8,7 @@ import { loadUserOverrides, saveUserOverrides } from '../core/dist/config/user-o
 import { SessionStore } from '../core/dist/sessions/session-store.js';
 import { ProjectStore } from '../core/dist/projects/project-store.js';
 import { resolveRequestedModelForSession } from '../core/dist/chat/session-context.js';
+import { readRouteSources } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temp = mkdtempSync(path.join(os.tmpdir(), 'myagent-session-model-'));
@@ -44,7 +45,7 @@ try {
   const workspace = readFileSync(path.join(root, 'ui/workspace/src/store/workspaceStore.ts'), 'utf8');
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');
   const chatPane = readFileSync(path.join(root, 'ui/workspace/src/components/ChatPane.tsx'), 'utf8');
-  const dispatch = readFileSync(path.join(root, 'core/src/routes/dispatch.ts'), 'utf8');
+  const dispatch = readRouteSources(root);
 
   assert.match(client, /setSessionPreferredModel\(/);
   assert.match(dispatch, /\/preferred-model\$\/\)/);
