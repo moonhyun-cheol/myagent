@@ -102,6 +102,39 @@ try {
     const apiRoot = await request('GET', '/memory-not-a-route');
     assert.equal(apiRoot.status, 404, 'paths under an API root never get the SPA page');
   });
+
+  // Groups after workspace-ui only see a GET if the SPA fallback let it through, i.e. its
+  // top-level path is in looksLikeApiPath (workspace-ui-assets.ts). A new GET root missing from
+  // that list would silently get index.html with 200 instead of reaching its handler.
+  await check('every GET root served after workspace-ui is excluded from the SPA fallback', async () => {
+    const { handleWorkspaceUiRoutes } = await dist('routes/workspace-ui-routes.js');
+    const later = EXPECTED_ORDER.slice(EXPECTED_ORDER.indexOf('workspace-ui') + 1);
+    const rootOf = (p) => `/${p.split('/')[1]}`;
+    const getRoots = new Set();
+    const nonGetRoots = new Set();
+    for (const group of later) {
+      const src = readFileSync(path.join(routesDir, `${group}-routes.ts`), 'utf8');
+      for (const m of src.matchAll(/method === '(GET|POST|PUT|DELETE|PATCH)' && \(?url\.pathname(?: === |\.startsWith\()'(\/[^']*)'/g)) {
+        (m[1] === 'GET' ? getRoots : nonGetRoots).add(rootOf(m[2]));
+      }
+      // Regex routes and pathname-only families decide the method elsewhere: treat as GET-able.
+      for (const m of src.matchAll(/\/\^\\\/([\w-]+)/g)) getRoots.add(`/${m[1]}`);
+      for (const m of src.matchAll(/\bif \(url\.pathname === '(\/[^']*)'/g)) getRoots.add(rootOf(m[1]));
+    }
+    assert.ok(getRoots.size >= 10, `scanner found too few roots: ${[...getRoots].join(' ')}`);
+    const swallowed = [];
+    for (const root of [...getRoots].sort()) {
+      for (const pathname of [root, `${root}/route-table-probe`]) {
+        const rc = { ctx, req: { method: 'GET', headers: {} }, res: fakeRes(), url: new URL(`http://127.0.0.1${pathname}`), method: 'GET', workspaceRootForRequest: () => null };
+        if ((await handleWorkspaceUiRoutes(rc)) !== NEXT_ROUTE) swallowed.push(pathname);
+      }
+    }
+    assert.deepEqual(swallowed, [], 'add these roots to looksLikeApiPath in core/src/routes/workspace-ui-assets.ts');
+    // The probe must be able to fail: an unlisted root is swallowed by the SPA fallback.
+    const probe = { ctx, req: { method: 'GET', headers: {} }, res: fakeRes(), url: new URL('http://127.0.0.1/route-table-new-root'), method: 'GET', workspaceRootForRequest: () => null };
+    assert.notEqual(await handleWorkspaceUiRoutes(probe), NEXT_ROUTE);
+    console.log(`       GET roots after workspace-ui: ${[...getRoots].sort().join(' ')}; POST-only: ${[...nonGetRoots].filter((r) => !getRoots.has(r)).join(' ') || '-'}`);
+  });
 } finally {
   rmSync(uiDir, { recursive: true, force: true });
 }

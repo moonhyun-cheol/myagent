@@ -55,6 +55,8 @@ export function sendWorkspaceIndex(res: ServerResponse, workspaceUiDir: string, 
   res.end(html);
 }
 
+// Top-level API paths the SPA fallback must not answer. A new GET root served by a route group
+// after workspace-ui must be listed here (tools/verify-route-table.mjs fails otherwise).
 export function looksLikeApiPath(pathname: string): boolean {
   const roots = [
     '/chat',
