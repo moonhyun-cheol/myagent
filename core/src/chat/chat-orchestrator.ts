@@ -31,7 +31,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { handleVideoGenMode, retrieveStoredVideoJob, type RetrieveVideoOutcome } from './modes/video-gen.js';
 import { initSse, sseEvent, sseDone, sseStopped } from './sse.js';
 import { isAbortError, throwIfAborted } from './abort.js';
-import { chatRunCanPublish, currentRunSignal, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
+import { chatRunCanPublish, currentRunSignal, noteChatRunResult, noteRunClockRetry, startChatRunDiagnostics } from './chat-runs.js';
 import { LocalChatService } from '../inference/local-chat.js';
 import { loadUserOverrides } from '../config/user-overrides.js';
 import {
@@ -1251,15 +1251,15 @@ export class ChatOrchestrator {
                 const grantMode = decideStepBudgetGrant({ review, approvalPolicy, autoGrantsUsed, elapsedMs, trigger: facts.trigger });
                 if (grantMode === 'stop') {
                   sseEvent(res, { type: 'status', text: `검토 모델 판단: 멈춤 — ${review.reason}` });
-                  return { extend: 0, stopReason: `검토 모델(${review.reviewer}) 판단: 멈춤 (${elapsedLabel} 경과) — ${review.reason}` };
+                  return { extend: 0, decidedBy: 'reviewer', stopReason: `검토 모델(${review.reviewer}) 판단: 멈춤 (${elapsedLabel} 경과) — ${review.reason}` };
                 }
                 if (byTime && grantMode === 'auto') {
                   sseEvent(res, { type: 'status', text: `작업 ${elapsedLabel} 경과 · 계속 진행 (자동) · ${verdictLabel} — ${review.reason}` });
-                  return { extend: STEP_BUDGET_EXTENSION, auto: true, note: formatStepBudgetTimeNote(review, elapsedMs, 'auto') };
+                  return { extend: STEP_BUDGET_EXTENSION, auto: true, decidedBy: 'reviewer', note: formatStepBudgetTimeNote(review, elapsedMs, 'auto') };
                 }
                 if (grantMode === 'auto') {
                   sseEvent(res, { type: 'status', text: `추가 ${STEP_BUDGET_EXTENSION} 스텝 자동 승인 (${autoGrantsUsed + 1}/${STEP_BUDGET_MAX_AUTO_GRANTS}) · ${verdictLabel} — ${review.reason}${spendSuffix}` });
-                  return { extend: STEP_BUDGET_EXTENSION, auto: true, note: formatStepBudgetExtensionNote(review, STEP_BUDGET_EXTENSION, 'auto') };
+                  return { extend: STEP_BUDGET_EXTENSION, auto: true, decidedBy: 'reviewer', note: formatStepBudgetExtensionNote(review, STEP_BUDGET_EXTENSION, 'auto') };
                 }
                 const id = createToolApprovalId();
                 const wait = waitForToolApprovalOutcome(id, { signal });
@@ -1313,12 +1313,12 @@ export class ChatOrchestrator {
                       ? `${what} 확인 중에 실행이 중지되었습니다.`
                       : `${what}을 거절해 멈췄습니다.`;
                   sseEvent(res, { type: 'status', text: stopReason });
-                  return { extend: 0, stopReason };
+                  return { extend: 0, stopReason, decidedBy: 'user', cardOutcome: waited.reason };
                 }
                 const granted = review.reviewer === 'unavailable' || review.verdict === 'stop_ask_user'
                   ? { ...review, verdict: 'continue' as const, reason: '사용자가 직접 승인했습니다.' }
                   : review;
-                return { extend: STEP_BUDGET_EXTENSION, note: byTime
+                return { extend: STEP_BUDGET_EXTENSION, decidedBy: 'user', cardOutcome: 'approved', note: byTime
                   ? formatStepBudgetTimeNote(granted, elapsedMs, 'user')
                   : formatStepBudgetExtensionNote(granted, STEP_BUDGET_EXTENSION, 'user') };
               },
@@ -1384,7 +1384,7 @@ export class ChatOrchestrator {
         }
 
         if (isAbortError(lastErr) || signal?.aborted) {
-          if (diagnostic) diagnostic.outcome = 'stopped';
+          noteChatRunResult('stopped');
           const stoppedUsage = toMessageUsage(
             full
               ? sumAgentUsage(carriedUsage, loadAgentRunMeta(this.cqrRoot, sessionId).lastPerf?.usage)
@@ -1406,7 +1406,7 @@ export class ChatOrchestrator {
         if (lastErr || !full) {
           const err = lastErr ?? new Error('코드 에이전트 실패');
           if (isNoWorkspaceBoundError(err)) {
-            if (diagnostic) diagnostic.outcome = 'refused';
+            noteChatRunResult('refused');
             const content = userAppended
               ? appendAssistantReply(this.sessionStore, sessionId, {
                   content: TOOL_PLANE_NO_WORKSPACE_REFUSAL,
@@ -1423,7 +1423,7 @@ export class ChatOrchestrator {
             });
             return;
           }
-          if (diagnostic) diagnostic.outcome = 'agent-failure';
+          noteChatRunResult('agent-failure');
           const msg = formatChatErrorMessage(err);
           this.autoReportError({
             subject: `MY Agent 오류 [${agentRouting.mode}]`,
@@ -1483,7 +1483,7 @@ export class ChatOrchestrator {
         const agentUsage = toMessageUsage(sumAgentUsage(carriedUsage, lastUsage));
         if (agentUsage) this.sessionStore.setLastAssistantUsage(sessionId, agentUsage);
         const applicationNotice = (full as { applicationNotice?: import('../sessions/types.js').ApplicationNotice }).applicationNotice;
-        if (diagnostic) diagnostic.outcome = applicationNotice?.kind === 'continuation' ? 'continuation' : 'answer';
+        noteChatRunResult(applicationNotice?.kind === 'continuation' ? 'continuation' : 'answer');
         sseEvent(res, {
           type: 'done',
           model: full.model,
@@ -1501,7 +1501,7 @@ export class ChatOrchestrator {
       } catch (e: unknown) {
         const thrownUsage = toMessageUsage(agentUsageFromError(e));
         if (isAbortError(e) || signal?.aborted) {
-          if (diagnostic) diagnostic.outcome = 'stopped';
+          noteChatRunResult('stopped');
           if (userAppended) {
             this.persistToolPlaneFailure(sessionId, agentRouting.mode, {
               formattedError: '(중지됨)',
@@ -1515,7 +1515,7 @@ export class ChatOrchestrator {
           return;
         }
         if (isNoWorkspaceBoundError(e)) {
-          if (diagnostic) diagnostic.outcome = 'refused';
+          noteChatRunResult('refused');
           const content = userAppended
             ? appendAssistantReply(this.sessionStore, sessionId, {
                 content: TOOL_PLANE_NO_WORKSPACE_REFUSAL,
@@ -1532,7 +1532,7 @@ export class ChatOrchestrator {
           });
           return;
         }
-        if (diagnostic) diagnostic.outcome = 'agent-failure';
+        noteChatRunResult('agent-failure');
         const msg = formatChatErrorMessage(e);
         this.autoReportError({
           subject: `MY Agent 오류 [${agentRouting.mode}]`,

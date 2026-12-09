@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { assertChatRunWritable, currentChatRun, stoppedRunNotice, type ChatRun } from '../chat/chat-runs.js';
+import { assertChatRunWritable, currentChatRun, stoppedRunNotice, type ChatRun, type RunLedgerSink } from '../chat/chat-runs.js';
 import {
   SessionSqliteStore,
   type MessagePage,
+  type RunEvent,
+  type RunRecord,
   type SessionCompactionResult,
   type SessionStorageBytes,
   type SessionSqliteStoreOptions,
@@ -356,6 +358,31 @@ export class SessionStore {
     const safe = sanitizeId(id);
     if (!safe) return null;
     return this.database.compactToolActivity(safe, SESSION_LIMITS.toolActivityOutputChars);
+  }
+
+  /** Run ledger writer handed to the run registry (N3, `setRunLedgerSink`). */
+  runLedgerSink(): RunLedgerSink {
+    return {
+      startRun: (row) => this.database.recordRunStart(row),
+      appendEvent: (row) => this.database.appendRunEvent(row),
+      endRun: (row) => { this.database.recordRunEnd(row); },
+    };
+  }
+
+  runRecord(sessionId: string, runId: string): RunRecord | null {
+    const safe = sanitizeId(sessionId);
+    return safe ? this.database.runRecord(safe, runId) : null;
+  }
+
+  /** Recent runs of one conversation, newest first (reads no message). */
+  listRuns(sessionId: string, limit = 20): RunRecord[] {
+    const safe = sanitizeId(sessionId);
+    return safe ? this.database.listRuns(safe, limit) : [];
+  }
+
+  runEvents(sessionId: string, runId: string): RunEvent[] {
+    const safe = sanitizeId(sessionId);
+    return safe ? this.database.runEvents(safe, runId) : [];
   }
 
   ensure(id: string, opts?: { project_id?: string | null; execution_policy?: ExecutionPolicy }): SessionRecord {

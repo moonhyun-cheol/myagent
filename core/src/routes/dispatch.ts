@@ -3539,6 +3539,20 @@ export async function dispatchApiRequest(
         if (!info) return sendJson(res, 404, { error: 'NOT_FOUND' });
         return sendJson(res, 200, info);
       }
+      // N3: run ledger of one conversation (run tables only; the transcript is not read).
+      const sessionRunsMatch = url.pathname.match(/^\/sessions\/([^/]+)\/runs(?:\/([^/]+))?$/);
+      if (sessionRunsMatch && method === 'GET') {
+        license.assertFeature('chat');
+        const sid = decodeURIComponent(sessionRunsMatch[1]);
+        if (sessionRunsMatch[2]) {
+          const runId = decodeURIComponent(sessionRunsMatch[2]);
+          const run = sessionStore.runRecord(sid, runId);
+          if (!run) return sendJson(res, 404, { error: 'NOT_FOUND' });
+          return sendJson(res, 200, { run, events: sessionStore.runEvents(sid, runId) });
+        }
+        const limit = Number.parseInt(url.searchParams.get('limit') ?? '20', 10);
+        return sendJson(res, 200, { runs: sessionStore.listRuns(sid, Number.isFinite(limit) ? limit : 20) });
+      }
       const sessionCompactMatch = url.pathname.match(/^\/sessions\/([^/]+)\/compact$/);
       if (sessionCompactMatch && method === 'POST') {
         license.assertWritable();

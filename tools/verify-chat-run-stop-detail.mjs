@@ -41,7 +41,8 @@ const dispatch = readFileSync('core/src/routes/dispatch.ts', 'utf8');
 assert.match(dispatch, /chatRunStopDetail\(session, doc\.runId\)/, '/chat/cancel returns stop detail');
 const toolExec = readFileSync('core/src/agent/agent-tool-execute.ts', 'utf8');
 assert.match(toolExec, /trackChatRunTool\(normalized\.function\.name\)/, 'tool execution is tracked');
-assert.match(toolExec, /untrack\(\);/, 'tool tracking released in finally');
+// N3: the release call carries the structured outcome for the run ledger.
+assert.match(toolExec, /finally \{\s*untrack\(ledgerOutcome\);/, 'tool tracking released in finally');
 
 const store = readFileSync('ui/workspace/src/store/workspaceStore.ts', 'utf8');
 assert.match(store, /watchUntilStopped\(sid, expected\)/, 'auto re-check after first window');

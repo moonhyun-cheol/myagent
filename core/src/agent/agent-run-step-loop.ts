@@ -127,6 +127,7 @@ import {
   noteRunClockCarried,
   noteRunClockRetry,
   noteRunClockStep,
+  recordChatRunEvent,
   runDeadlineReached,
   runStepBudget,
   type RunStepBudget,
@@ -397,6 +398,17 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         workingModelId: state.modelId,
         autoGrantsUsed: budget.autoGrants,
       });
+      // Run ledger (B9): who decided, and what, at each budget checkpoint.
+      recordChatRunEvent('budget', {
+        trigger,
+        steps: budgetSteps(),
+        step_limit: budget.stepLimit,
+        elapsed_ms: elapsedMs,
+        granted: grant && grant.extend > 0 ? Math.floor(grant.extend) : 0,
+        ...(grant?.decidedBy ? { by: grant.decidedBy } : grant?.auto ? { by: 'reviewer' } : {}),
+        ...(grant?.auto ? { auto: true } : {}),
+        ...(grant?.cardOutcome ? { card: grant.cardOutcome } : {}),
+      });
       if (!grant || !(grant.extend > 0)) {
         budgetStopReason = grant?.stopReason ?? '';
         return false;
@@ -416,6 +428,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       return true;
     } catch (error) {
       throwIfAborted(state.opts.signal);
+      recordChatRunEvent('budget', { trigger, steps: budgetSteps(), step_limit: budget.stepLimit, granted: 0, by: 'error' });
       budgetStopReason = `추가 예산 검토 실패: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
       return false;
     } finally {
@@ -951,6 +964,15 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           }
           const approvalDurationMs = Date.now() - approvalStarted;
           state.approvalWaitMs += approvalDurationMs;
+          recordChatRunEvent('approval', {
+            tool: execCall.function.name,
+            approved,
+            by: outcome.by,
+            ...(approved ? {} : { deny: outcome.approved ? 'human_only' : denyReason }),
+            wait_ms: approvalDurationMs,
+            access: hitl.access,
+            delegable,
+          });
           if (state.approvalTrace.length < 40) {
             state.approvalTrace.push({
               step: state.steps,
@@ -970,6 +992,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             execCall.function.name,
             args.confirm === true ? 'no_approval_channel' : 'confirm_required',
           );
+          recordChatRunEvent('approval', { tool: execCall.function.name, approved: false, by: 'policy',
+            deny: args.confirm === true ? 'no_approval_channel' : 'confirm_required', access: hitl.access });
           if (isAuditedWebTool(execCall.function.name)) {
             recordWebActionAudit({
               cqrRoot: state.opts.cqrRoot, sessionId: state.opts.sessionId,
@@ -1634,6 +1658,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     const minutes = runClock ? Math.max(1, Math.round((runClock.deadlineAt - runClock.startedAt) / 60_000)) : 0;
     budgetStopReason = `작업 전체 시간 제한(${minutes}분)에 도달했습니다.`;
   }
+  recordChatRunEvent('limit_stop', { reason: deadlineStop ? 'task_deadline' : 'step_limit', steps: state.steps,
+    step_limit: budget.stepLimit });
   const persisted = persistContinuationSnapshot(deadlineStop ? '작업 시간 제한 도달 · 재개 상태 저장' : '실행 상한 도달 · 재개 상태 저장');
   const modelContent = (state.lastModelOutput || state.answerBuf).trim();
   // B41: the stop reason belongs in the answer body too. A run whose last step was a

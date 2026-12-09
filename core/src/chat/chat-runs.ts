@@ -2,9 +2,45 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { beginActiveWork, endActiveWork } from '../system/active-work-registry.js';
 import { withLlmUsageContext } from '../providers/llm-usage-log.js';
-import { taskDeadline, taskDeadlineGrace } from '../runtime/limits-ledger.js';
+import { SESSION_LIMITS, taskDeadline, taskDeadlineGrace } from '../runtime/limits-ledger.js';
 
 export type ChatRunState = 'running' | 'cancelling' | 'stopped' | 'completed' | 'failed';
+/**
+ * What the turn produced, separate from how the run ended: an agent failure or a refusal is
+ * answered inside a run that still completes normally.
+ */
+export type ChatRunResult = 'answer' | 'continuation' | 'agent-failure' | 'refused' | 'stopped';
+/** Payload-free run ledger events (N3). Data holds names, counts, reasons and times only. */
+export type RunLedgerEventType = 'tool_start' | 'tool_end' | 'cancel' | 'retry' | 'approval' | 'budget' | 'limit_stop';
+
+/**
+ * Durable run ledger (N3): one start row, append-only events, exactly one end row per run.
+ * The session store implements it; the API server installs it at start. A write error is
+ * logged once and never changes the run.
+ */
+export interface RunLedgerSink {
+  startRun(row: { session_id: string; run_id: string; kind: string; started_at: string }): void;
+  appendEvent(row: { session_id: string; run_id: string; seq: number; at: string; type: string; data?: Record<string, unknown> }): void;
+  endRun(row: { session_id: string; run_id: string; ended_at: string; state: string; stop_reason?: string; result?: string;
+    body?: Record<string, unknown> }): void;
+}
+let ledgerSink: RunLedgerSink | null = null;
+let ledgerWarned = false;
+
+export function setRunLedgerSink(sink: RunLedgerSink | null): void {
+  ledgerSink = sink;
+}
+
+function ledgerWrite(write: (sink: RunLedgerSink) => void): void {
+  const sink = ledgerSink;
+  if (!sink) return;
+  try { write(sink); } catch (error) {
+    if (ledgerWarned) return;
+    ledgerWarned = true;
+    try { console.warn(`[run-ledger] write failed (further errors suppressed): ${error instanceof Error ? error.message : String(error)}`); }
+    catch { /* logging cannot change a run */ }
+  }
+}
 /** Why a run was stopped: the user's stop button, the whole-task deadline, or app exit. */
 export type ChatRunStopReason = 'user' | 'deadline' | 'shutdown';
 /** Who started the run: a chat turn, a scheduled task, or another HTTP API path. */
@@ -33,6 +69,11 @@ export interface ChatRun {
   diagnosticStart?: number;
   /** Whole-run clock (redesign step 3); step 5 enforces its deadline and keeps the step budget on it. */
   clock?: RunClock;
+  /** Run ledger counters; present only for runs admitted by beginChatRun. */
+  ledger?: { seq: number; dropped: number };
+  result?: ChatRunResult;
+  /** Short error of a failed run (name + message, bounded). */
+  error?: string;
 }
 
 export type RunClockRetryKind = 'infra' | 'autoResume' | 'sameStep' | 'provider';
@@ -103,6 +144,47 @@ export function noteRunClockStep(run = context.getStore()): void {
 
 export function noteRunClockRetry(kind: RunClockRetryKind, run = context.getStore()): void {
   if (run?.clock) run.clock.retries[kind] += 1;
+  recordChatRunEvent('retry', { kind }, run);
+}
+
+/** Append one ledger event to the current run (no-op outside a run; capped per run). */
+export function recordChatRunEvent(type: RunLedgerEventType, data?: Record<string, unknown>, run = context.getStore()): void {
+  const counters = run?.ledger;
+  if (!run || !counters) return;
+  if (counters.seq >= SESSION_LIMITS.runEventsPerRun) { counters.dropped += 1; return; }
+  const seq = ++counters.seq;
+  ledgerWrite((sink) => sink.appendEvent({ session_id: run.sessionId, run_id: run.runId, seq, at: new Date().toISOString(), type,
+    ...(data ? { data } : {}) }));
+}
+
+/** Record what the turn produced (also the diagnostic outcome when diagnostics are on). */
+export function noteChatRunResult(result: ChatRunResult, run = context.getStore()): void {
+  if (!run) return;
+  run.result = result;
+  if (run.diagnostics) run.diagnostics.outcome = result;
+}
+
+function shortError(error: unknown): string {
+  const e = error as { name?: unknown; message?: unknown; code?: unknown } | null;
+  const name = typeof e?.name === 'string' ? e.name : 'Error';
+  const code = typeof e?.code === 'string' || typeof e?.code === 'number' ? ` [${String(e.code)}]` : '';
+  const message = typeof e?.message === 'string' ? e.message : String(error);
+  return `${name}${code}: ${message}`.replace(/\s+/g, ' ').slice(0, 300);
+}
+
+function ledgerEnd(run: ChatRun): void {
+  if (!run.ledger) return;
+  const clock = run.clock ? runClockSnapshot(run.clock, run.updatedAt) : undefined;
+  const body: Record<string, unknown> = {
+    ...(clock ? { elapsed_ms: clock.elapsed_ms, deadline_ms: clock.deadline_ms, steps: clock.steps, retries: clock.retries,
+      ...(clock.carried ? { carried: clock.carried } : {}) } : {}),
+    ...(run.cancelRequestedAt ? { cancelling_ms: Math.max(0, run.updatedAt - run.cancelRequestedAt) } : {}),
+    ...(run.error ? { error: run.error } : {}),
+    events: run.ledger.seq,
+    ...(run.ledger.dropped ? { events_dropped: run.ledger.dropped } : {}),
+  };
+  ledgerWrite((sink) => sink.endRun({ session_id: run.sessionId, run_id: run.runId, ended_at: new Date(run.updatedAt).toISOString(),
+    state: run.state, ...(run.stopReason ? { stop_reason: run.stopReason } : {}), ...(run.result ? { result: run.result } : {}), body }));
 }
 
 /** First snapshot seen by this run wins; later attempts' prior counts include this run. */
@@ -194,13 +276,25 @@ export interface ChatRunStopDetail {
 }
 
 let toolSeq = 0;
-/** Record that a tool started inside the current run; call the returned fn when it ends. */
-export function trackChatRunTool(name: string, run = context.getStore()): () => void {
+/**
+ * Record that a tool started inside the current run; call the returned fn when it ends, with
+ * the structured outcome when known (`ok` / `command_failed` / `call_failed` / `stopped` / `error`).
+ */
+export function trackChatRunTool(name: string, run = context.getStore()): (outcome?: string) => void {
   if (!run) return () => {};
   const id = ++toolSeq;
-  (run.activeTools ??= new Map()).set(id, { name, startedAt: Date.now() });
+  const startedAt = Date.now();
+  (run.activeTools ??= new Map()).set(id, { name, startedAt });
   const end = run.diagnostics?.span('tool');
-  return () => { run.activeTools?.delete(id); end?.(); };
+  recordChatRunEvent('tool_start', { tool: name }, run);
+  let ended = false;
+  return (outcome?: string) => {
+    if (ended) return;
+    ended = true;
+    run.activeTools?.delete(id);
+    end?.();
+    recordChatRunEvent('tool_end', { tool: name, ms: Math.max(0, Date.now() - startedAt), ...(outcome ? { outcome } : {}) }, run);
+  };
 }
 
 /** Read-only progress for a stop request: what is still running and for how long. */
@@ -309,6 +403,9 @@ export function beginChatRun(sessionId: string, runId: string, signal?: AbortSig
   reserve(run);
   active.set(sessionId, run);
   beginActiveWork(workKey(sessionId), `chat run ${runId}`);
+  run.ledger = { seq: 0, dropped: 0 };
+  ledgerWrite((sink) => sink.startRun({ session_id: sessionId, run_id: runId, kind: run.kind ?? 'chat',
+    started_at: new Date(now).toISOString() }));
   if (signal?.aborted) cancelChatRun(sessionId, runId);
   return run;
 }
@@ -328,6 +425,7 @@ export function cancelChatRun(sessionId: string, runId: string, reason: ChatRunS
     run.stopReason = reason;
     if (run.diagnostics) run.diagnostics.cancellationAt = performance.now();
     run.controller.abort();
+    recordChatRunEvent('cancel', { reason }, run);
   }
   return run.state;
 }
@@ -380,7 +478,7 @@ export async function executeChatRun<T>(
       return work(run.controller.signal);
     }));
   } catch (error) {
-    if (!run.controller.signal.aborted) { failed = true; throw error; }
+    if (!run.controller.signal.aborted) { failed = true; run.error = shortError(error); throw error; }
     return undefined;
   } finally {
     signal?.removeEventListener('abort', abort);
@@ -397,6 +495,7 @@ export async function executeChatRun<T>(
     } catch (error) {
       cleanupThrew = true;
       failed = true;
+      run.error ??= shortError(error);
       throw error;
     } finally {
       // A disk error must propagate, but must not permanently lock chat admission.
@@ -413,6 +512,8 @@ export async function executeChatRun<T>(
       if (run.diagnostics && cleanupStart !== undefined) {
         run.diagnostics.cleanup = { elapsed_ms: run.diagnostics.elapsed(cleanupStart), outcome: cleanupThrew ? 'threw' : 'returned' };
       }
+      // Every ending (completed, failed, stopped by user / deadline / shutdown) is written once here.
+      ledgerEnd(run);
       emitChatRunDiagnostics(run);
       run.settle?.();
     }

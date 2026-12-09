@@ -1,18 +1,72 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { assertWritablePath } from '../security/path-guard.js';
 import { compactMessageBody, dropReplayImages } from './session-compaction.js';
+import { SESSION_LIMITS } from '../runtime/limits-ledger.js';
 import type { ResponsesContinuationState, SessionMessage, SessionRecord, SessionSummary } from './types.js';
 
 type Row = { body: string; seq: number };
+
+/** Run ledger rows (N3). Payload-free: counts, names, reasons and times only. */
+export interface RunStartRow {
+  session_id: string;
+  run_id: string;
+  kind: string;
+  started_at: string;
+}
+export interface RunEventRow {
+  session_id: string;
+  run_id: string;
+  seq: number;
+  at: string;
+  type: string;
+  data?: Record<string, unknown>;
+}
+export interface RunEndRow {
+  session_id: string;
+  run_id: string;
+  ended_at: string;
+  state: string;
+  stop_reason?: string;
+  result?: string;
+  body?: Record<string, unknown>;
+}
+/** One run as returned to callers: columns plus the end-row details flattened in. */
+export type RunRecord = {
+  session_id: string;
+  run_id: string;
+  kind: string;
+  started_at: string;
+  ended_at: string | null;
+  state: string;
+  stop_reason: string | null;
+  result: string | null;
+} & Record<string, unknown>;
+export interface RunEvent { seq: number; at: string; type: string; data: Record<string, unknown> }
+type RunDbRow = { session_id: string; run_id: string; kind: string; owner_pid: number; started_at: string;
+  ended_at: string | null; state: string | null; stop_reason: string | null; result: string | null; body: string | null };
 type DraftRow = { session_id: string; run_id: string; owner_pid: number; body: string };
 
 function processIsAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+function toRunRecord(row: RunDbRow): RunRecord {
+  return { ...parseJsonObject(row.body), session_id: row.session_id, run_id: row.run_id, kind: row.kind,
+    started_at: row.started_at, ended_at: row.ended_at ?? null, state: row.state ?? 'running',
+    stop_reason: row.stop_reason ?? null, result: row.result ?? null };
 }
 export interface MessagePage {
   messages: SessionMessage[];
@@ -60,6 +114,9 @@ export interface SessionStoreStartupTimings {
   daily_backup: 'sync' | 'deferred' | 'exists';
   drafts_ms: number;
   drafts_recovered: number;
+  /** Runs left open by a process that died, closed as `interrupted` at this start (N3). */
+  runs_recovered: number;
+  runs_pruned: number;
   db_mb: number;
 }
 
@@ -95,7 +152,7 @@ export class SessionSqliteStore {
   readonly databasePath: string;
   readonly startupTimings: SessionStoreStartupTimings = {
     open_schema_ms: 0, split_states_ms: 0, legacy_scan_ms: 0, legacy_files: 0, legacy_imported: 0,
-    daily_backup_ms: 0, daily_backup: 'sync', drafts_ms: 0, drafts_recovered: 0, db_mb: 0,
+    daily_backup_ms: 0, daily_backup: 'sync', drafts_ms: 0, drafts_recovered: 0, runs_recovered: 0, runs_pruned: 0, db_mb: 0,
   };
   private dailyBackupRunning: Promise<{ created: boolean; ms: number }> | null = null;
 
@@ -134,6 +191,19 @@ export class SessionSqliteStore {
           session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
           lane TEXT NOT NULL, body TEXT NOT NULL,
           PRIMARY KEY (session_id, lane)
+        );
+        -- Run ledger (N3). Additive tables, no foreign key (a run can start before its session row
+        -- is written); the schema version stays 2 so an older build still opens the file.
+        CREATE TABLE IF NOT EXISTS runs (
+          session_id TEXT NOT NULL, run_id TEXT NOT NULL, kind TEXT NOT NULL, owner_pid INTEGER NOT NULL,
+          started_at TEXT NOT NULL, ended_at TEXT, state TEXT, stop_reason TEXT, result TEXT, body TEXT,
+          PRIMARY KEY (session_id, run_id)
+        );
+        CREATE INDEX IF NOT EXISTS runs_by_start ON runs(session_id, started_at);
+        CREATE TABLE IF NOT EXISTS run_events (
+          session_id TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL,
+          type TEXT NOT NULL, body TEXT,
+          PRIMARY KEY (session_id, run_id, seq)
         );
         PRAGMA user_version = 2;
       `));
@@ -182,7 +252,115 @@ export class SessionSqliteStore {
         }
       });
       timings.drafts_ms = lap();
+      this.transaction(db, () => {
+        timings.runs_recovered = this.recoverInterruptedRuns(db);
+        timings.runs_pruned = this.pruneOldRuns(db);
+      });
     });
+  }
+
+  /**
+   * A run whose owner process is gone never wrote its end row (crash, forced kill, power loss).
+   * Close it once as `interrupted`; the end time is its last recorded activity. A live owner
+   * (another store in this or another process) is left alone.
+   */
+  private recoverInterruptedRuns(db: DatabaseSync): number {
+    const open = db.prepare('SELECT session_id, run_id, owner_pid, started_at, body FROM runs WHERE ended_at IS NULL')
+      .all() as unknown as RunDbRow[];
+    let recovered = 0;
+    const lastAt = db.prepare('SELECT MAX(at) AS at FROM run_events WHERE session_id = ? AND run_id = ?');
+    const close = db.prepare(`UPDATE runs SET ended_at = ?, state = 'interrupted', stop_reason = 'process_exit', body = ?
+      WHERE session_id = ? AND run_id = ? AND ended_at IS NULL`);
+    for (const row of open) {
+      if (row.owner_pid === process.pid || processIsAlive(row.owner_pid)) continue;
+      const last = (lastAt.get(row.session_id, row.run_id) as { at: string | null } | undefined)?.at;
+      const endedAt = last && last > row.started_at ? last : row.started_at;
+      const body = { ...parseJsonObject(row.body), recovered_at: new Date().toISOString() };
+      close.run(endedAt, JSON.stringify(body), row.session_id, row.run_id);
+      recovered += 1;
+    }
+    return recovered;
+  }
+
+  private pruneOldRuns(db: DatabaseSync): number {
+    const cutoff = new Date(Date.now() - SESSION_LIMITS.runRetentionDays * 86_400_000).toISOString();
+    db.prepare(`DELETE FROM run_events WHERE EXISTS (SELECT 1 FROM runs r WHERE r.session_id = run_events.session_id
+      AND r.run_id = run_events.run_id AND r.ended_at IS NOT NULL AND r.ended_at < ?)`).run(cutoff);
+    return Number(db.prepare('DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < ?').run(cutoff).changes);
+  }
+
+  /**
+   * Run ledger writes (N3) use one long-lived connection with prepared statements: opening the
+   * file costs ~4 ms on Windows, an insert on an open handle ~0.03 ms, and events are written on
+   * the API thread for every tool call. `synchronous = NORMAL` in WAL keeps every committed row
+   * across an app crash (only a power loss can drop the newest rows; start-time recovery then
+   * closes the run as interrupted). Each statement autocommits, so no lock is held between writes.
+   */
+  private ledgerHandle: { db: DatabaseSync; start: StatementSync; event: StatementSync; end: StatementSync } | null = null;
+
+  private ledgerWrite<T>(write: (h: NonNullable<SessionSqliteStore['ledgerHandle']>) => T): T {
+    if (!this.ledgerHandle) {
+      assertWritablePath(this.databasePath, this.root);
+      const db = new DatabaseSync(this.databasePath);
+      try {
+        db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+        this.ledgerHandle = {
+          db,
+          start: db.prepare('INSERT OR IGNORE INTO runs(session_id, run_id, kind, owner_pid, started_at) VALUES (?, ?, ?, ?, ?)'),
+          event: db.prepare('INSERT OR IGNORE INTO run_events(session_id, run_id, seq, at, type, body) VALUES (?, ?, ?, ?, ?, ?)'),
+          end: db.prepare(`UPDATE runs SET ended_at = ?, state = ?, stop_reason = ?, result = ?, body = ?
+            WHERE session_id = ? AND run_id = ? AND ended_at IS NULL`),
+        };
+      } catch (error) { db.close(); throw error; }
+    }
+    try { return write(this.ledgerHandle); }
+    catch (error) {
+      // Reopen on the next write (locked file, handle invalidated by a replaced database).
+      try { this.ledgerHandle.db.close(); } catch { /* ignore */ }
+      this.ledgerHandle = null;
+      throw error;
+    }
+  }
+
+  /** Close the ledger connection (tests, offline tools). Reopened on the next write. */
+  closeRunLedger(): void {
+    try { this.ledgerHandle?.db.close(); } catch { /* ignore */ }
+    this.ledgerHandle = null;
+  }
+
+  /** One start row per run. */
+  recordRunStart(row: RunStartRow): void {
+    this.ledgerWrite((h) => h.start.run(row.session_id, row.run_id, row.kind, process.pid, row.started_at));
+  }
+
+  appendRunEvent(row: RunEventRow): void {
+    this.ledgerWrite((h) => h.event.run(row.session_id, row.run_id, row.seq, row.at, row.type, row.data ? JSON.stringify(row.data) : null));
+  }
+
+  /** Writes the end once; a later end for the same run is ignored. */
+  recordRunEnd(row: RunEndRow): boolean {
+    return this.ledgerWrite((h) => Number(h.end.run(row.ended_at, row.state, row.stop_reason ?? null, row.result ?? null,
+      JSON.stringify(row.body ?? {}), row.session_id, row.run_id).changes) > 0);
+  }
+
+  runRecord(sessionId: string, runId: string): RunRecord | null {
+    return this.withDbReadOnly((db) => {
+      const row = db.prepare('SELECT * FROM runs WHERE session_id = ? AND run_id = ?').get(sessionId, runId) as RunDbRow | undefined;
+      return row ? toRunRecord(row) : null;
+    });
+  }
+
+  /** Newest first; reads only the run tables (never the transcript). */
+  listRuns(sessionId: string, limit = 20): RunRecord[] {
+    const n = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 20;
+    return this.withDbReadOnly((db) => (db.prepare('SELECT * FROM runs WHERE session_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?')
+      .all(sessionId, n) as unknown as RunDbRow[]).map(toRunRecord));
+  }
+
+  runEvents(sessionId: string, runId: string): RunEvent[] {
+    return this.withDbReadOnly((db) => (db.prepare('SELECT seq, at, type, body FROM run_events WHERE session_id = ? AND run_id = ? ORDER BY seq')
+      .all(sessionId, runId) as unknown as { seq: number; at: string; type: string; body: string | null }[])
+      .map((r) => ({ seq: Number(r.seq), at: r.at, type: r.type, data: parseJsonObject(r.body) })));
   }
 
   private dailyBackupLabel(): string {
@@ -573,6 +751,8 @@ export class SessionSqliteStore {
     return this.withDb((db) => this.transaction(db, () => {
       // Keep a tombstone even for new sessions: preserved JSON must never resurrect a deletion.
       db.prepare('INSERT OR IGNORE INTO legacy_imports(filename) VALUES (?)').run(`${id}.json`);
+      db.prepare('DELETE FROM run_events WHERE session_id = ?').run(id);
+      db.prepare('DELETE FROM runs WHERE session_id = ?').run(id);
       return Number(db.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) > 0;
     }));
   }

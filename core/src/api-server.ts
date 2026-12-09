@@ -13,6 +13,7 @@ import { ProviderStore } from './providers/provider-store.js';
 import { findLlamaServerBinary } from './inference/llama-backend.js';
 import { ChatOrchestrator } from './chat/chat-orchestrator.js';
 import { SessionStore } from './sessions/session-store.js';
+import { setRunLedgerSink } from './chat/chat-runs.js';
 import { migratePinnedInstructionsFromUiState } from './sessions/pinned-instructions.js';
 import { uiStatePath } from './config/ui-state-store.js';
 import { ProjectStore } from './projects/project-store.js';
@@ -148,6 +149,12 @@ export async function createApiServer(port: number) {
     // Daily VACUUM INTO snapshot runs in a worker after listen (see below).
     { deferDailyBackup: true },
   );
+  // Run ledger (N3): every ChatRun writes its start, events and one end row to sessions.sqlite.
+  setRunLedgerSink(sessionStore.runLedgerSink());
+  {
+    const t = sessionStore.startupTimings();
+    if (t.runs_recovered || t.runs_pruned) startLog(`run-ledger interrupted=${t.runs_recovered} pruned=${t.runs_pruned}`);
+  }
   try {
     // 고정 지침 moved from ui-state.json into the session records (one-time; retried on failure).
     const pinned = migratePinnedInstructionsFromUiState(sessionStore, uiStatePath(userConfigPath), cqrRoot);

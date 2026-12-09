@@ -93,6 +93,10 @@ export interface StepBudgetGrant {
   note?: string;
   /** Shown in the stop notice when not extended. */
   stopReason?: string;
+  /** Who made this decision (run ledger, B9): the review model or the user's card. */
+  decidedBy?: 'reviewer' | 'user';
+  /** The user's card answer when `decidedBy` is `user`. */
+  cardOutcome?: 'approved' | 'rejected' | 'timeout' | 'aborted';
 }
 
 export type StepBudgetExhaustedHandler = (input: {

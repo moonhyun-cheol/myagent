@@ -114,6 +114,7 @@ import { registerToolExecution } from './tool-execution-cancel.js';
 import { randomUUID } from 'node:crypto';
 import { getPersonalSchedulerRuntime } from '../scheduler/runtime-registry.js';
 import { assertChatRunWritable, currentChatRun, trackChatRunTool } from '../chat/chat-runs.js';
+import { classifyAgentToolOutcome } from './agent-tool-result.js';
 import { runWithToolSignal, settleOnAbort } from './tool-process.js';
 import { throwIfAborted } from '../chat/abort.js';
 import type { SchedulerTaskInput } from '../scheduler/types.js';
@@ -324,6 +325,8 @@ export async function executeAgentTool(
   const execution = cancellable ? registerToolExecution(id, ctx!.sessionId!, ctx?.signal, () => activity.requestCancel()) : undefined;
   const signal = execution?.signal ?? ctx?.signal;
   const untrack = trackChatRunTool(normalized.function.name);
+  // Run ledger (N3): structured outcome of this call, recorded when it ends.
+  let ledgerOutcome: string | undefined;
   const webAudit = ctx?.cqrRoot && isAuditedWebTool(normalized.function.name)
     ? (() => {
         const auditArgs = parseToolArgs(normalized.function.arguments);
@@ -355,9 +358,11 @@ export async function executeAgentTool(
         recordWebActionAudit({ ...webAudit, output, durationMs: Date.now() - webAudit.startedAt });
       }
       activity.finish(output, true);
+      ledgerOutcome = 'stopped';
       return { label: normalized.function.name, output };
     }
     const result = settled.value;
+    ledgerOutcome = signal?.aborted ? 'stopped' : classifyAgentToolOutcome(normalized.function.name, result.output);
     if (webAudit) {
       recordWebActionAudit({ ...webAudit, output: result.output, durationMs: Date.now() - webAudit.startedAt });
     }
@@ -376,9 +381,10 @@ export async function executeAgentTool(
       recordWebActionAudit({ ...webAudit, outcome: 'error', durationMs: Date.now() - webAudit.startedAt });
     }
     activity.finish('ERROR: execution failed', signal?.aborted);
+    ledgerOutcome = signal?.aborted ? 'stopped' : 'error';
     throw error;
   } finally {
-    untrack();
+    untrack(ledgerOutcome);
     execution?.dispose();
   }
 }
