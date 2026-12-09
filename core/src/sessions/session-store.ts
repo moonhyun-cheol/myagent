@@ -4,9 +4,12 @@ import { assertChatRunWritable, currentChatRun, stoppedRunNotice, type ChatRun }
 import {
   SessionSqliteStore,
   type MessagePage,
+  type SessionCompactionResult,
+  type SessionStorageBytes,
   type SessionSqliteStoreOptions,
   type SessionStoreStartupTimings,
 } from './session-sqlite-store.js';
+import { SESSION_LIMITS } from '../runtime/limits-ledger.js';
 import { DEFAULT_EXECUTION_POLICY, normalizeExecutionPolicy, type ExecutionPolicy } from '../execution-policy.js';
 import type {
   ResponsesContinuationState,
@@ -328,6 +331,30 @@ export class SessionStore {
     if (rec.workspace_project_id === undefined) rec.workspace_project_id = null;
     rec.execution_policy = normalizeExecutionPolicy(rec.execution_policy);
     return rec;
+  }
+
+  /**
+   * Stored size of one conversation and whether it crossed the large-conversation threshold
+   * (UI notice). Cheap: sizes only, no message is read or parsed.
+   */
+  storageInfo(id: string): (SessionStorageBytes & { bytes: number; threshold_bytes: number; large: boolean }) | null {
+    const safe = sanitizeId(id);
+    if (!safe) return null;
+    const size = this.database.storageBytes(safe);
+    if (!size) return null;
+    const bytes = size.message_bytes + size.state_bytes;
+    const threshold = SESSION_LIMITS.largeConversationBytes;
+    return { ...size, bytes, threshold_bytes: threshold, large: bytes >= threshold };
+  }
+
+  /**
+   * 「실행 기록 정리」: clip stored tool-activity output to the live per-row cap. Callers must
+   * refuse while a run holds this conversation (its pending rows are written at the end).
+   */
+  compactToolActivity(id: string): SessionCompactionResult | null {
+    const safe = sanitizeId(id);
+    if (!safe) return null;
+    return this.database.compactToolActivity(safe, SESSION_LIMITS.toolActivityOutputChars);
   }
 
   ensure(id: string, opts?: { project_id?: string | null; execution_policy?: ExecutionPolicy }): SessionRecord {

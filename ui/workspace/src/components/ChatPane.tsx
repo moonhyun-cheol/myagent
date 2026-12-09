@@ -79,6 +79,7 @@ import { MessageMarkdown } from './MessageMarkdown';
 import { focusHistoryBackground, navigateHistory, tabToComposer, type HistoryCursor } from '../lib/chatHistoryNavigation';
 import { useAnchoredOverlay } from '../lib/useAnchoredOverlay';
 import { formatRunRemaining } from '../lib/runDeadline';
+import { LargeConversationNotice } from './LargeConversationNotice';
 
 const CHAT_SCROLL_KEY_PREFIX = 'my-agent-chat-scroll:';
 
@@ -384,6 +385,8 @@ export function ChatPane() {
   const skillLabel = useWorkspaceStore((s) => s.skillLabel);
   const setSkillMode = useWorkspaceStore((s) => s.setSkillMode);
   const loadChatSession = useWorkspaceStore((s) => s.loadChatSession);
+  const conversationSizes = useWorkspaceStore((s) => s.conversationSizes);
+  const compactConversationLog = useWorkspaceStore((s) => s.compactConversationLog);
   const loadOlderChat = useWorkspaceStore((s) => s.loadOlderChat);
   const canLoadOlder = useWorkspaceStore((s) => s.chatHistory.sessionId === s.activeSessionId && s.chatHistory.hasMore);
   const olderLoading = useWorkspaceStore((s) => s.chatHistory.sessionId === s.activeSessionId && s.chatHistory.loading);
@@ -2301,7 +2304,22 @@ export function ChatPane() {
               </span>
               {contextBudget.compressed ? <span className="text-amber-300">압축됨</span> : null}
             </div>
-          ) : null}          {pasteHint ? (
+          ) : null}
+          {activeSessionId && conversationSizes[activeSessionId] ? (
+            <LargeConversationNotice
+              sessionId={activeSessionId}
+              storage={conversationSizes[activeSessionId]}
+              disabled={busy}
+              onCompact={() => compactConversationLog(activeSessionId)}
+              onContinue={async () => {
+                const result = await summarizeSession(activeSessionId, { createSession: true, model: selectedModel });
+                if (!result.session_id) throw new Error('요약 세션을 만들지 못했습니다.');
+                await loadChatSession(result.session_id);
+                flashPasteHint('대화 내용을 압축해 새 대화로 열었습니다.');
+              }}
+            />
+          ) : null}
+          {pasteHint ? (
             <p className="mb-2 text-[11px] text-warning">{pasteHint}</p>
           ) : null}
           {selectedModelPremium ? (

@@ -3531,6 +3531,28 @@ export async function dispatchApiRequest(
         return sendJson(res, 200, activeRun ? { ...page, active_run: activeRun } : page);
       }
 
+      // N2: stored size of one conversation (cheap, sizes only) and 「실행 기록 정리」.
+      const sessionStorageMatch = url.pathname.match(/^\/sessions\/([^/]+)\/storage$/);
+      if (sessionStorageMatch && method === 'GET') {
+        license.assertFeature('chat');
+        const info = sessionStore.storageInfo(decodeURIComponent(sessionStorageMatch[1]));
+        if (!info) return sendJson(res, 404, { error: 'NOT_FOUND' });
+        return sendJson(res, 200, info);
+      }
+      const sessionCompactMatch = url.pathname.match(/^\/sessions\/([^/]+)\/compact$/);
+      if (sessionCompactMatch && method === 'POST') {
+        license.assertWritable();
+        license.assertFeature('chat');
+        const sid = decodeURIComponent(sessionCompactMatch[1]);
+        // A running turn writes its pending tool rows when it ends; compacting under it would race.
+        if (activeChatRunInfo(sid)) {
+          return sendJson(res, 409, { error: 'CHAT_RUN_BUSY', message: '진행 중인 작업이 끝난 뒤 정리하세요.' });
+        }
+        const result = sessionStore.compactToolActivity(sid);
+        if (!result) return sendJson(res, 404, { error: 'NOT_FOUND' });
+        return sendJson(res, 200, { ...result, storage: sessionStore.storageInfo(sid) });
+      }
+
       const sessionMatch = url.pathname.match(/^\/sessions\/([^/]+)$/);
       if (sessionMatch) {
         const sid = sessionMatch[1];
@@ -3552,7 +3574,8 @@ export async function dispatchApiRequest(
           if (!rec) return sendJson(res, 404, { error: 'NOT_FOUND' });
           const activeRun = liveRunView(sid);
           const publicRec = sessionStore.publicRecord(rec);
-          return sendJson(res, 200, activeRun ? { ...publicRec, active_run: activeRun } : publicRec);
+          const withStorage = { ...publicRec, storage: sessionStore.storageInfo(sid) };
+          return sendJson(res, 200, activeRun ? { ...withStorage, active_run: activeRun } : withStorage);
         }
         if (method === 'PUT') {
           license.assertWritable();

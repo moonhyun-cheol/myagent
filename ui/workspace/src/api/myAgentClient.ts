@@ -190,6 +190,16 @@ export interface SessionRecord {
   pinned_instructions?: string[];
   /** Present only for `fetchSession(id, { recent })`: cursor for older messages. */
   messages_page?: SessionMessagesCursor;
+  /** Stored size of this conversation (absent on older cores). */
+  storage?: ConversationStorage | null;
+}
+
+/** Stored size of one conversation; `large` and `threshold_bytes` come from the core limits ledger. */
+export interface ConversationStorage {
+  bytes: number;
+  threshold_bytes: number;
+  large: boolean;
+  largest_message_bytes: number;
 }
 
 export interface SessionMessagesCursor {
@@ -1249,6 +1259,33 @@ export async function summarizeSession(
   return {
     summary: String(data.summary ?? ''),
     session_id: typeof data.session_id === 'string' ? data.session_id : null,
+  };
+}
+
+export function parseConversationStorage(data: unknown): ConversationStorage | null {
+  const d = data as Partial<ConversationStorage> | null;
+  if (!d || typeof d.bytes !== 'number' || typeof d.threshold_bytes !== 'number') return null;
+  return { bytes: d.bytes, threshold_bytes: d.threshold_bytes, large: d.large === true,
+    largest_message_bytes: typeof d.largest_message_bytes === 'number' ? d.largest_message_bytes : 0 };
+}
+
+/** Stored size of one conversation (cheap on the server: sizes only). Null on older cores. */
+export async function fetchConversationStorage(sessionId: string): Promise<ConversationStorage | null> {
+  const res = await fetch(`/sessions/${encodeURIComponent(sessionId)}/storage`);
+  if (!res.ok) return null;
+  return parseConversationStorage(await res.json().catch(() => null));
+}
+
+/** 「실행 기록 정리」: clip stored tool output of this conversation (refused while a run is active). */
+export async function compactConversation(sessionId: string): Promise<{ beforeBytes: number; afterBytes: number; changedRows: number; storage: ConversationStorage | null }> {
+  const res = await fetch(`/sessions/${encodeURIComponent(sessionId)}/compact`, { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || `실행 기록 정리 실패 (${res.status})`);
+  return {
+    beforeBytes: Number(data.before_bytes) || 0,
+    afterBytes: Number(data.after_bytes) || 0,
+    changedRows: Number(data.changed_rows) || 0,
+    storage: parseConversationStorage(data.storage),
   };
 }
 

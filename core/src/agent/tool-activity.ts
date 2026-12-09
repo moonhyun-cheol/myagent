@@ -1,10 +1,11 @@
 import { agentToolOutputOk } from './agent-tool-result.js';
+import { SESSION_LIMITS } from '../runtime/limits-ledger.js';
 
 /**
  * Per-row display output cap (characters). Live rows, pending partial lines and imported
  * rows share it. Past the cap the head is dropped and the most recent output is kept.
  */
-export const MAX_TOOL_ACTIVITY_OUTPUT_CHARS = 200_000;
+export const MAX_TOOL_ACTIVITY_OUTPUT_CHARS: number = SESSION_LIMITS.toolActivityOutputChars;
 
 const DROPPED_MARKER_RE = /^\[앞부분 ([\d,]+)자 생략 · 최근 출력만 표시\]\n/;
 

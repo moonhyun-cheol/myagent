@@ -44,6 +44,9 @@ import {
   deleteAttachment,
   fetchModelPicker,
   fetchSession,
+  fetchConversationStorage,
+  compactConversation,
+  parseConversationStorage,
   fetchSessionMessagesPage,
   fetchSessionTail,
   toVideoJobRef,
@@ -65,6 +68,7 @@ import {
   ChatStreamDisconnectedError,
   confirmChatRunStopped,
   type ChatRunStopProgress,
+  type ConversationStorage,
   type PickerModel,
   type SessionActiveRun,
   type SessionMessage,
@@ -589,6 +593,8 @@ interface WorkspaceState {
   sessionPhases: Record<string, SessionRunPhase>;
   /** Sessions completed in the background and not yet viewed (green dot + bold title). */
   unseenCompletions: Record<string, boolean>;
+  /** Stored size per conversation (N2 large-conversation notice); threshold comes from the core. */
+  conversationSizes: Record<string, ConversationStorage>;
   /** Session whose first server fetch is pending with no cached view (chat shows a loading note, not the empty prompt). */
   sessionLoadingId: string | null;
   /** Server paging of the active conversation's older messages (compare sessionId with activeSessionId). */
@@ -716,6 +722,10 @@ interface WorkspaceState {
   /** Clear current chat without creating a replacement session (allows zero chats). */
   clearActiveChat: () => void;
   loadChatSession: (sessionId: string) => Promise<void>;
+  /** Re-read one conversation's stored size (cheap). */
+  refreshConversationSize: (sessionId: string) => Promise<void>;
+  /** 「실행 기록 정리」 on a conversation; returns before/after bytes. */
+  compactConversationLog: (sessionId: string) => Promise<{ beforeBytes: number; afterBytes: number; changedRows: number }>;
   /** Fetch the next older message page and prepend it. Resolves true when turns were added. */
   loadOlderChat: (sessionId?: string) => Promise<boolean>;
   sendAiMessage: (
@@ -1330,6 +1340,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     const phases = { ...get().sessionPhases };
     delete phases[sid];
     set({ sessionPhases: phases });
+    // The turn just grew the stored conversation; the large-conversation notice reads this size.
+    void get().refreshConversationSize(sid);
     if (get().activeSessionId === sid) {
       set({
         busy: false,
@@ -1873,6 +1885,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     streamAbort: null,
     sessionPhases: {},
     unseenCompletions: {},
+  conversationSizes: {},
     sessionLoadingId: null,
     chatHistory: { sessionId: null, hasMore: false, loading: false },
     filesLoading: false,
@@ -2482,6 +2495,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       void get().refreshExplorer();
     },
 
+    refreshConversationSize: async (sessionId) => {
+      const storage = await fetchConversationStorage(sessionId).catch(() => null);
+      if (storage) set({ conversationSizes: { ...get().conversationSizes, [sessionId]: storage } });
+    },
+
+    compactConversationLog: async (sessionId) => {
+      const out = await compactConversation(sessionId);
+      if (out.storage) set({ conversationSizes: { ...get().conversationSizes, [sessionId]: out.storage } });
+      // Older pages cached in this view still hold the long outputs; refetch from the newest page.
+      chatHistories.delete(sessionId);
+      if (get().activeSessionId === sessionId) await get().loadChatSession(sessionId);
+      return { beforeBytes: out.beforeBytes, afterBytes: out.afterBytes, changedRows: out.changedRows };
+    },
+
     loadChatSession: async (sessionId) => {
       const loadRevision = ++navigationRevision;
       const bindingRevision = workspaceRevisions.get(sessionId) ?? 0;
@@ -2561,6 +2588,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           // Same rule as the server: without an explicit binding only the sidebar location counts.
           : await resolveWorkspaceRootProjectId(membershipProjectId);
         if ((workspaceRevisions.get(sessionId) ?? 0) !== bindingRevision || navigationRevision !== loadRevision) return;
+        const storage = parseConversationStorage(rec.storage);
+        if (storage) set({ conversationSizes: { ...get().conversationSizes, [sessionId]: storage } });
         // Merge the fresh newest page into the history already loaded for this conversation:
         // older pages stay when the page still overlaps them, otherwise the history restarts here.
         const cursor = rec.messages_page;

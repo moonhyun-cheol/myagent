@@ -135,6 +135,14 @@ export const INDEX_LIMITS = {
   embedMaxChunks: 5_000,
 } as const;
 
+/** 7. Stored conversations. */
+export const SESSION_LIMITS = {
+  /** Stored size (UTF-8 bytes of message rows + continuation state) that shows the large-conversation notice. */
+  largeConversationBytes: 10 * 1024 * 1024,
+  /** Per tool-activity row output kept in storage; same cap as live rows (MAX_TOOL_ACTIVITY_OUTPUT_CHARS). */
+  toolActivityOutputChars: 200_000,
+} as const;
+
 // ---------------------------------------------------------------------------
 // Environment overrides. Each parser keeps the exact semantics of the code it replaced.
 

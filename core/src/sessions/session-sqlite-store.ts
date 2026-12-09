@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { assertWritablePath } from '../security/path-guard.js';
+import { compactMessageBody } from './session-compaction.js';
 import type { ResponsesContinuationState, SessionMessage, SessionRecord, SessionSummary } from './types.js';
 
 type Row = { body: string; seq: number };
@@ -18,6 +19,22 @@ export interface MessagePage {
   /** Exclusive sequence cursor, scoped to this session. */
   next_before: number | null;
   has_more: boolean;
+}
+
+/** Stored size of one conversation in UTF-8 bytes (no JSON parse). */
+export interface SessionStorageBytes {
+  message_bytes: number;
+  state_bytes: number;
+  message_count: number;
+  largest_message_bytes: number;
+  largest_message_seq: number | null;
+}
+
+export interface SessionCompactionResult {
+  changed_rows: number;
+  clipped_outputs: number;
+  before_bytes: number;
+  after_bytes: number;
 }
 
 export interface SessionSqliteStoreOptions {
@@ -605,6 +622,52 @@ export class SessionSqliteStore {
         .all(id, total - aligned, aligned) as unknown as Row[];
       return rows.map((r) => JSON.parse(r.body) as SessionMessage);
     });
+  }
+
+  private measure(db: DatabaseSync, id: string): SessionStorageBytes {
+    // octet_length reads the stored size without materializing the text (12 ms for 250 MB).
+    const msg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(body)), 0) AS bytes
+      FROM messages WHERE session_id = ?`).get(id) as { n: number; bytes: number };
+    const top = db.prepare(`SELECT seq, octet_length(body) AS bytes FROM messages WHERE session_id = ?
+      ORDER BY bytes DESC LIMIT 1`).get(id) as { seq: number; bytes: number } | undefined;
+    const state = db.prepare('SELECT COALESCE(SUM(octet_length(body)), 0) AS bytes FROM responses_states WHERE session_id = ?')
+      .get(id) as { bytes: number };
+    return { message_bytes: Number(msg.bytes), state_bytes: Number(state.bytes), message_count: Number(msg.n),
+      largest_message_bytes: Number(top?.bytes ?? 0), largest_message_seq: top ? Number(top.seq) : null };
+  }
+
+  /** Stored size of one conversation; null when it does not exist. */
+  storageBytes(id: string): SessionStorageBytes | null {
+    return this.withDbReadOnly((db) => {
+      if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(id)) return null;
+      return this.measure(db, id);
+    });
+  }
+
+  /**
+   * Clip stored tool-activity output of this conversation to `limit` chars per row (rows
+   * written before the live cap). Only rows larger than the cap are read and rewritten.
+   */
+  compactToolActivity(id: string, limit: number): SessionCompactionResult | null {
+    return this.withDb((db) => this.transaction(db, () => {
+      if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(id)) return null;
+      const before = this.measure(db, id);
+      const rows = db.prepare('SELECT seq, body FROM messages WHERE session_id = ? AND octet_length(body) > ?')
+        .all(id, limit) as unknown as Row[];
+      const update = db.prepare('UPDATE messages SET body = ? WHERE session_id = ? AND seq = ?');
+      let changed = 0;
+      let clipped = 0;
+      for (const row of rows) {
+        const next = compactMessageBody(row.body, limit);
+        if (!next) continue;
+        update.run(next.body, id, row.seq);
+        changed += 1;
+        clipped += next.clipped;
+      }
+      const after = changed ? this.measure(db, id) : before;
+      return { changed_rows: changed, clipped_outputs: clipped,
+        before_bytes: before.message_bytes + before.state_bytes, after_bytes: after.message_bytes + after.state_bytes };
+    }));
   }
 
   /**
