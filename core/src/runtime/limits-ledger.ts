@@ -2,7 +2,7 @@
  * Limits ledger (redesign B-plan step 3-2): every time and count limit that bounds one chat
  * run, its model calls, approvals, tools and index waits lives here. Original modules keep
  * their exported names but only re-export these values, so behavior and env ranges are
- * unchanged. Inventory and rationale: docs/redesign-limits-inventory.md.
+ * unchanged. Each constant's comment below records its purpose and rationale.
  *
  * This file must stay import-free so any module can depend on it without import cycles.
  * Environment overrides are parsed only here.
