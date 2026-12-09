@@ -575,6 +575,9 @@ export class ChatOrchestrator {
         mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
         pickerModelIds: loadUserOverrides(this.configPath).company_model_ids,
         cloudChat: this.cloudChat,
+        attachments: this.attachments,
+        attachmentIds: req.attachments ?? [],
+        imageOut: this.imageOut,
       });
     }
 
@@ -973,6 +976,9 @@ export class ChatOrchestrator {
           mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
           pickerModelIds: loadUserOverrides(this.configPath).company_model_ids,
           cloudChat: this.cloudChat,
+          attachments: this.attachments,
+          attachmentIds: req.attachments ?? [],
+          imageOut: this.imageOut,
           onStatus: (text) => sseEvent(res, { type: 'status', text }),
           onVideoJob: (job) => sseEvent(res, { type: 'video_job', job: { job_id: job.job_id, status: job.status } }),
         });

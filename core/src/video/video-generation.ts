@@ -29,6 +29,11 @@ export interface GenerateVideoInput {
    * values of the model entry are sent (older callers). Unset options are never filled in.
    */
   options?: Record<string, string | number | boolean>;
+  /**
+   * Exact frame anchors (OpenRouter `frame_images`, image URL or data URL). Only sent when the
+   * model's catalog row lists the frame type (`supported_frame_images`).
+   */
+  frameImages?: { url: string; frameType: 'first_frame' | 'last_frame' }[];
   /** Where the verified video is stored (signature decides .mp4/.webm). */
   output: {
     dir: string;
@@ -255,19 +260,23 @@ export async function generateVideo(
   const deadline = Date.now() + (input.timeoutMs ?? 15 * 60_000);
   const submittedAt = Date.now();
 
+  const frames = (input.frameImages ?? []).map((f) => ({ type: 'image_url', image_url: { url: f.url }, frame_type: f.frameType }));
   const submit = await ctx.doFetch(`${ctx.base}/videos`, {
     method: 'POST',
     headers: { ...ctx.auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify(input.options
-      ? { ...input.options, model: input.model.id, prompt: input.prompt }
-      : {
-        model: input.model.id,
-        prompt: input.prompt,
-        duration: input.model.duration,
-        resolution: input.model.resolution,
-        aspect_ratio: input.model.aspect_ratio,
-        generate_audio: input.model.generate_audio,
-      }),
+    body: JSON.stringify({
+      ...(input.options
+        ? { ...input.options, model: input.model.id, prompt: input.prompt }
+        : {
+          model: input.model.id,
+          prompt: input.prompt,
+          duration: input.model.duration,
+          resolution: input.model.resolution,
+          aspect_ratio: input.model.aspect_ratio,
+          generate_audio: input.model.generate_audio,
+        }),
+      ...(frames.length ? { frame_images: frames } : {}),
+    }),
     signal: input.signal,
   }).catch((e: unknown) => {
     if (input.signal?.aborted) throw new Error('VIDEO_ABORTED');

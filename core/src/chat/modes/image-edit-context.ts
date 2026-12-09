@@ -80,6 +80,56 @@ export function findPreviousGeneratedImage(
   return null;
 }
 
+const VIDEO_FILE_RE = /^[A-Za-z0-9_-]{1,120}\.(mp4|webm)$/i;
+
+function isSessionVideoUrl(sessionId: string, url: string): boolean {
+  const m = /^\/outputs\/videos\/([^/]+)\/([^/?#]+)$/.exec(String(url ?? ''));
+  if (!m) return false;
+  return (m[1] === safeSessionSegment(sessionId) || m[1] === sessionId) && VIDEO_FILE_RE.test(m[2]);
+}
+
+function promptBefore(list: SessionMessage[], index: number): string {
+  const stored = list[index]?.media_prompt?.trim();
+  if (stored) return stored;
+  for (let k = index - 1; k >= 0; k -= 1) {
+    if (list[k]?.role === 'user') return String(list[k].content ?? '').trim();
+  }
+  return '';
+}
+
+export type PreviousGeneratedMedia =
+  | ({ kind: 'image' } & PreviousGeneratedImage)
+  | { kind: 'video'; url: string; prompt: string; messageIndex: number };
+
+/**
+ * Newest generated result of this conversation in video mode: a video (only its prompt is
+ * reusable — models cannot edit an existing clip here) or an image still on disk (usable as
+ * the first frame). Whichever came last wins.
+ */
+export function findPreviousGeneratedMedia(
+  messages: SessionMessage[] | undefined,
+  imageOut: string,
+  sessionId: string,
+): PreviousGeneratedMedia | null {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i];
+    if (message?.role !== 'assistant') continue;
+    const videos = [
+      ...(message.media ?? []).filter((x) => x?.kind === 'video' && x.url).map((x) => x.url),
+      ...(message.image_urls ?? []).filter((u) => /\.(mp4|webm)$/i.test(u)),
+    ].filter((u) => isSessionVideoUrl(sessionId, u));
+    if (videos.length) {
+      const prompt = promptBefore(list, i);
+      if (prompt) return { kind: 'video', url: videos[videos.length - 1], prompt, messageIndex: i };
+      continue;
+    }
+    const image = findPreviousGeneratedImage(list.slice(0, i + 1), imageOut, sessionId);
+    if (image && image.messageIndex === i) return { kind: 'image', ...image };
+  }
+  return null;
+}
+
 export function readImageDataUrl(absPath: string, mime: string): string | null {
   try {
     const bytes = readFileSync(absPath);
@@ -122,6 +172,25 @@ export function parseFollowUpReply(text: string, message: string): FollowUpDecis
   }
 }
 
+/**
+ * Video-mode follow-up. With `frame`, the previous image becomes the clip's first frame;
+ * otherwise the video model never sees the previous result, so an edit must be a complete
+ * standalone prompt (previous prompt + requested change).
+ */
+export function videoFollowUpSystemPrompt(previous: 'image' | 'video', frame: boolean): string {
+  const editLine = frame
+    ? '- edit: the video model receives the previous image as the FIRST FRAME of the new video. Write "prompt" as one complete video prompt that starts from that image and describes the motion or change the user asked for.'
+    : '- edit: the video model does NOT see the previous result. Write "prompt" as one complete standalone video prompt: keep everything in PREVIOUS_PROMPT and apply exactly the change the user asked for.';
+  return [
+    'You read a follow-up message in a video generation chat.',
+    `PREVIOUS_PROMPT produced the most recent ${previous} of this conversation. NEW_MESSAGE is what the user sent now.`,
+    `Decide whether NEW_MESSAGE asks to change, continue, or build on that previous ${previous} (edit), or asks for a separate new video that does not start from it (new).`,
+    `${editLine} Keep the user's language and details; add nothing they did not ask for.`,
+    '- new: copy NEW_MESSAGE unchanged into "prompt".',
+    'Reply with JSON only: {"mode": "edit" | "new", "prompt": "..."}',
+  ].join('\n');
+}
+
 /** One small text-only interpreter call. Null when unavailable or unparsable. */
 export async function decideImageFollowUp(opts: {
   cloudChat: CloudChatService;
@@ -130,6 +199,8 @@ export async function decideImageFollowUp(opts: {
   previousPrompt: string;
   message: string;
   signal?: AbortSignal;
+  /** Defaults to the image-mode instruction. */
+  systemPrompt?: string;
 }): Promise<FollowUpDecision | null> {
   const config = loadMediaOptionsConfig(opts.cqrRoot);
   if (!config.interpreter.model) return null;
@@ -139,7 +210,7 @@ export async function decideImageFollowUp(opts: {
       JSON.stringify({ PREVIOUS_PROMPT: opts.previousPrompt.slice(0, 4_000), NEW_MESSAGE: opts.message.slice(0, 4_000) }),
       undefined,
       [],
-      followUpSystemPrompt('image'),
+      opts.systemPrompt ?? followUpSystemPrompt('image'),
       { modelId: config.interpreter.model, timeoutMs: config.interpreter.timeout_ms, reasoningEffort: null, signal: opts.signal },
     );
     return parseFollowUpReply(out.content ?? '', opts.message);
@@ -150,4 +221,10 @@ export async function decideImageFollowUp(opts: {
 }
 
 export const PREVIOUS_IMAGE_USED_LINE = '이전에 생성한 이미지를 참고로 넣어 수정했습니다.';
+export const VIDEO_FRAME_FROM_ATTACHMENT_LINE = '첨부한 이미지를 영상의 첫 장면으로 넣었습니다.';
+export const VIDEO_FRAME_FROM_PREVIOUS_LINE = '이전에 생성한 이미지를 영상의 첫 장면으로 넣었습니다.';
+export const VIDEO_PROMPT_CONTINUED_LINE = '이전 영상의 프롬프트에 바꿀 점을 더해 새로 만들었습니다. 이미 만든 영상 자체를 고친 것은 아닙니다.';
+export const VIDEO_IMAGE_PROMPT_ONLY_LINE = '이 모델은 첫 장면 이미지를 받지 않아, 이전 이미지의 프롬프트에 이어서 새로 만들었습니다.';
+export const VIDEO_FOLLOW_UP_UNDECIDED_LINE = '이전 결과를 이어서 고치는 요청인지 판단하지 못해 새로 만들었습니다.';
+export const VIDEO_FRAME_UNSUPPORTED_MESSAGE = '이 동영상 모델은 첫 장면 이미지를 받지 않습니다. 첨부를 빼거나, 첫 장면 이미지를 받는 동영상 모델을 선택해 주세요.';
 export const FOLLOW_UP_UNDECIDED_LINE = '이전 이미지를 고치는 요청인지 판단하지 못해 새로 그렸습니다. 고치려면 이미지 아래「추가 작업」을 누르고 다시 보내 주세요.';

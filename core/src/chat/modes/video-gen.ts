@@ -15,7 +15,95 @@ import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/ll
 import type { CloudChatService } from '../../providers/cloud-chat.js';
 import { describeProbe, probeMediaFile } from '../../media/media-probe.js';
 import { mediaResultLines, prepareMediaRequest, type MediaTurnOptions } from './media-options-request.js';
-import { loadMediaOptionsConfig } from '../../media/media-options.js';
+import { loadMediaOptionsConfig, type MediaOptionsContract } from '../../media/media-options.js';
+import type { AttachmentService } from '../../attachments/attachment-service.js';
+import {
+  decideImageFollowUp,
+  findPreviousGeneratedMedia,
+  PREVIOUS_IMAGE_MAX_BYTES,
+  readImageDataUrl,
+  VIDEO_FOLLOW_UP_UNDECIDED_LINE,
+  VIDEO_FRAME_FROM_ATTACHMENT_LINE,
+  VIDEO_FRAME_FROM_PREVIOUS_LINE,
+  VIDEO_FRAME_UNSUPPORTED_MESSAGE,
+  VIDEO_IMAGE_PROMPT_ONLY_LINE,
+  VIDEO_PROMPT_CONTINUED_LINE,
+  videoFollowUpSystemPrompt,
+} from './image-edit-context.js';
+
+type FrameImage = { url: string; frameType: 'first_frame' | 'last_frame' };
+
+interface VideoFollowUp {
+  prompt: string;
+  frames: FrameImage[];
+  notes: string[];
+}
+
+const FRAME_MIME_RE = /^image\/(png|jpeg|webp)$/;
+
+/** Image attachments of this turn, in order, as data URLs (PNG/JPEG/WebP, 20MB total). */
+function attachedFrameImages(attachments: AttachmentService | undefined, ids: string[] | undefined, sessionId: string): string[] | 'invalid' {
+  if (!attachments || !ids?.length) return [];
+  let total = 0;
+  const out: string[] = [];
+  for (const id of new Set(ids)) {
+    const mime = attachments.get(id, sessionId)?.mime?.toLowerCase().split(';')[0] ?? '';
+    if (!mime.startsWith('image/')) continue;
+    const bytes = attachments.readBytes(id, sessionId);
+    total += bytes?.length ?? 0;
+    if (!bytes?.length || total > PREVIOUS_IMAGE_MAX_BYTES || !FRAME_MIME_RE.test(mime)) return 'invalid';
+    out.push(`data:${mime};base64,${bytes.toString('base64')}`);
+  }
+  return out;
+}
+
+/**
+ * Video follow-ups (V-1/V-2). Attached images become the first (and, when supported, last)
+ * frame. Without an attachment, the interpreter model decides whether the message builds on
+ * the newest generated image (sent as the first frame when the model accepts one) or video
+ * (its prompt is continued; the clip itself cannot be edited here).
+ */
+async function resolveVideoFollowUp(opts: {
+  attached: string[];
+  contract: MediaOptionsContract;
+  sessionStore: SessionStore;
+  cloudChat?: CloudChatService;
+  providerId: string;
+  cqrRoot: string;
+  imageOut?: string;
+  sessionId: string;
+  message: string;
+  signal?: AbortSignal;
+}): Promise<VideoFollowUp> {
+  const supported = new Set(opts.contract.frame_images ?? []);
+  const plain: VideoFollowUp = { prompt: opts.message, frames: [], notes: [] };
+  if (opts.attached.length) {
+    const frames: FrameImage[] = [{ url: opts.attached[0], frameType: 'first_frame' }];
+    if (opts.attached.length > 1 && supported.has('last_frame')) frames.push({ url: opts.attached[1], frameType: 'last_frame' });
+    const notes = [VIDEO_FRAME_FROM_ATTACHMENT_LINE];
+    if (frames.length > 1) notes.push('두 번째 첨부 이미지는 영상의 마지막 장면으로 넣었습니다.');
+    else if (opts.attached.length > 1) notes.push('이 모델은 마지막 장면을 받지 않아 첫 번째 첨부 이미지만 썼습니다.');
+    return { prompt: opts.message, frames, notes };
+  }
+  if (!opts.cloudChat || !opts.imageOut) return plain;
+  let messages: import('../../sessions/types.js').SessionMessage[] | undefined;
+  try { messages = opts.sessionStore.load(opts.sessionId)?.messages; } catch { messages = undefined; }
+  const previous = findPreviousGeneratedMedia(messages, opts.imageOut, opts.sessionId);
+  if (!previous) return plain;
+  const frame = previous.kind === 'image' && supported.has('first_frame');
+  const decision = await decideImageFollowUp({
+    cloudChat: opts.cloudChat, providerId: opts.providerId, cqrRoot: opts.cqrRoot,
+    previousPrompt: previous.prompt, message: opts.message, signal: opts.signal,
+    systemPrompt: videoFollowUpSystemPrompt(previous.kind, frame),
+  });
+  if (!decision) return { ...plain, notes: [VIDEO_FOLLOW_UP_UNDECIDED_LINE] };
+  if (!decision.edit) return plain;
+  if (previous.kind === 'video') return { prompt: decision.prompt, frames: [], notes: [VIDEO_PROMPT_CONTINUED_LINE] };
+  if (!frame) return { prompt: decision.prompt, frames: [], notes: [VIDEO_IMAGE_PROMPT_ONLY_LINE] };
+  const url = readImageDataUrl(previous.absPath, previous.mime);
+  if (!url) return { ...plain, notes: [VIDEO_FOLLOW_UP_UNDECIDED_LINE] };
+  return { prompt: decision.prompt, frames: [{ url, frameType: 'first_frame' }], notes: [VIDEO_FRAME_FROM_PREVIOUS_LINE] };
+}
 
 export const VIDEO_MODEL_ORG_REQUIRED_MESSAGE = [
   '**동영상 모델을 사용할 수 없습니다**',
@@ -152,10 +240,17 @@ export async function handleVideoGenMode(opts: {
   cloudChat?: CloudChatService;
   /** User's saved picker selection; failure replies suggest the other video models in it. */
   pickerModelIds?: string[];
+  /** This turn's attachments: images become frame anchors (V-2). */
+  attachments?: AttachmentService;
+  attachmentIds?: string[];
+  /** data/outputs/images — previous generated images of this conversation (V-2). */
+  imageOut?: string;
 }): Promise<ChatResponse> {
   const { providerStore, sessionStore, cqrRoot, videoOut, sessionId, message, routing, resolved, model } = opts;
   // Billed cost shown under the video bubble (jobs report cost only, no tokens).
   const usageCollector = createLlmUsageCollector();
+  // Prompt actually sent; stored with the video so a later follow-up keeps the full subject.
+  let sentPrompt = message;
   const reply = (content: string, modelLabel: string, video?: MediaRecord, job?: VideoJobRecord): ChatResponse => {
     const usage = usageCollector.result();
     const stored = appendAssistantReply(sessionStore, sessionId, {
@@ -164,7 +259,7 @@ export async function handleVideoGenMode(opts: {
       model: modelLabel,
       mode: routing.mode,
       // `image_urls` kept for older readers / carry; `media.kind` is authoritative.
-      ...(video ? { image_urls: [video.url], media: [video] } : {}),
+      ...(video ? { image_urls: [video.url], media: [video], media_prompt: sentPrompt } : {}),
       ...(job ? { video_job: job } : {}),
     });
     if (job) opts.onVideoJob?.(job);
@@ -204,13 +299,26 @@ export async function handleVideoGenMode(opts: {
   let autoRetries = 0;
   const contract = model.contract ?? declaredVideoContract(cqrRoot, providerId, model);
   const retryPolicy = loadMediaOptionsConfig(cqrRoot).failure_retry.video;
+  const attached = attachedFrameImages(opts.attachments, opts.attachmentIds, sessionId);
+  if (attached === 'invalid') {
+    return reply('**동영상 생성 실패**\n\n첫 장면 이미지는 PNG·JPEG·WebP 형식으로 전체 20MB 이하만 보낼 수 있습니다.', model.id);
+  }
+  // Fail before the paid submit instead of silently dropping what the user attached.
+  if (attached.length && !(contract.frame_images ?? []).includes('first_frame')) {
+    return reply(`**동영상 생성 실패**\n\n${VIDEO_FRAME_UNSUPPORTED_MESSAGE}`, model.id);
+  }
   let details: string[] = [];
   try {
     const out = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'video', collect: usageCollector.collect }, async () => {
-      // Interpret once: a resubmission must send exactly the same prompt and options.
-      const prepared = await prepareMediaRequest({
-        cqrRoot, contract, message, turn: opts.mediaOptions, cloudChat: opts.cloudChat, providerId, signal: opts.signal,
+      const followUp = await resolveVideoFollowUp({
+        attached, contract, sessionStore, cloudChat: opts.cloudChat, providerId, cqrRoot,
+        imageOut: opts.imageOut, sessionId, message, signal: opts.signal,
       });
+      // Interpret once: a resubmission must send exactly the same prompt, options and frames.
+      const prepared = await prepareMediaRequest({
+        cqrRoot, contract, message: followUp.prompt, turn: opts.mediaOptions, cloudChat: opts.cloudChat, providerId, signal: opts.signal,
+      });
+      sentPrompt = prepared.prompt;
       for (;;) {
         const costBefore = usageCollector.result()?.cost_usd ?? 0;
         try {
@@ -220,6 +328,7 @@ export async function handleVideoGenMode(opts: {
             model,
             prompt: prepared.prompt,
             options: prepared.resolved.values,
+            ...(followUp.frames.length ? { frameImages: followUp.frames } : {}),
             output: {
               dir: path.join(videoOut, segment),
               urlPrefix: `/outputs/videos/${segment}`,
@@ -236,7 +345,8 @@ export async function handleVideoGenMode(opts: {
               sessionStore.notePendingVideoJob(sessionId, job);
             },
           });
-          details = mediaResultLines({ cqrRoot, contract, prepared, media: [result.media], outDir: path.join(videoOut, segment), originalPrompt: message });
+          details = mediaResultLines({ cqrRoot, contract, prepared, media: [result.media], outDir: path.join(videoOut, segment), originalPrompt: message })
+            .concat(followUp.notes.map((n) => `- ${n}`));
           if (autoRetries > 0) details.push(`- 공급자가 사유 없이 실패해 같은 요청을 자동으로 ${autoRetries}회 다시 보냈습니다.`);
           return result;
         } catch (err: unknown) {
