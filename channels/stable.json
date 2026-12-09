@@ -2,20 +2,20 @@
   "algorithm": "RSA-PSS-SHA256",
   "document": {
     "schema": "cqr-pa-update-feed/v1",
-    "update_sequence": 77,
+    "update_sequence": 78,
     "minimum_supported_sequence": 1,
-    "version": "1.1.29",
+    "version": "1.1.30",
     "channel": "stable",
-    "published_at": "2026-12-03T04:38:16.572Z",
+    "published_at": "2026-12-09T07:12:02.891Z",
     "asset": {
       "repository": "moonhyun-cheol/myagent",
-      "release_tag": "update-77",
-      "name": "MYAgent-v1.1.29-delta.zip",
-      "size": 280754368,
-      "sha256": "fc5191fef7fcbd762b270bcf6596dd4724d12b9e90f8ae14f7e6549ec97dc6bd"
+      "release_tag": "update-78",
+      "name": "MYAgent-v1.1.30-delta.zip",
+      "size": 317933880,
+      "sha256": "936d131141aba74ff09bd89466238ece8bbfb08b81709120f254edbc117e8be8"
     },
-    "payload_manifest_sha256": "95ac0b160d169c76a55814030e3f9e6010cad831de49b2a9e2d1aa5789856f8f",
-    "release_notes": "## 업데이트 내용\n\n- **보고서에 도표와 강조 박스** — 답변과 Markdown 문서에서 Mermaid 도표와 요약·사실·추론 등의 강조 박스를 볼 수 있습니다. 도표는 크게 열어 휠로 확대하고 드래그로 이동할 수 있습니다. 작업 폴더에 보고서를 쓸 때는 내용에 맞춰 도표와 강조 박스를 사용하도록 안내합니다.\n- **문서 열기 안정화** — 대화를 전환한 직후나 첫 도표 문서를 열 때 문서 패널이 초기 화면으로 돌아가던 문제를 고쳤습니다. 도표가 반복해서 그려지거나 스크롤바가 깜빡이던 문제도 줄였습니다.\n- **OpenRouter 모델 검색·선택 개선** — 「MY 모델 찾기」에서 공식 이미지·동영상 모델을 검색할 수 있습니다. 영상은 기존처럼 조직 모듈이 필요합니다. 대화 모델은 공식 지원 추론 단계만 표시하고, 도구나 이미지 입력을 지원하지 않으면 안내합니다.\n- **이미지·동영상 생성 옵션** — 모델이 지원하는 해상도·화면비·길이 등을 고를 수 있습니다. 「문장에서 옵션 읽기」를 켜면 ‘세로로 8초’ 같은 문장을 옵션으로 해석하며, 직접 고른 값이 우선합니다. 요청한 옵션과 실제 파일 크기·길이를 구분해 보여 줍니다.\n- **이미지 결과 표시 수정** — 공급자가 본문과 별도로 반환한 이미지도 답변에 저장하고 표시합니다.\n- **동영상 실패 안내** — 실패 사유, 청구 기록, 작업 ID와 표시 가능한 공급자 응답을 보여 줍니다. 사유 없이 빠르게 실패하고 청구 기록이 늘지 않은 경우 한 번 다시 요청하고, 그래도 실패하면 저장된 다른 영상 모델을 제안합니다.\n- **원격 MCP 호출 수정** — 이름에 밑줄이 있는 도구를 올바른 서버에 연결하고, 정상 결과의 문구를 오류로 오인하지 않도록 수정했습니다.\n"
+    "payload_manifest_sha256": "a16447d300a95583adfe545ec8256116ff38477eb53650168dc1edcfd6dc1919",
+    "release_notes": "## 업데이트 내용\n\n- **명령 결과 대기·검토 대기·기록 보관 정리** — 명령이 끝났는데 백그라운드 프로그램이 출력을 잡고 있어도 약 3초 뒤 결과를 돌려줍니다. 실행 예산 검토는 검토 모델이 응답하지 않아도 150초 안에 끝납니다. 아주 긴 외부 도구(MCP) 결과는 앞뒤만 남기고 생략을 표시합니다. 32MB가 넘는 요청은 받지 않습니다. 작업 감사 기록은 최근 14일치만 보관합니다.\n- **설치판과 업데이트의 내장 Node.js를 24로** — 새로 설치하거나 install.bat으로 다시 설치하면 내장 Node.js 24.15.0과 그에 맞는 npm이 들어갑니다. 예전 버전 위에 다시 설치해도 npm까지 새것으로 바뀝니다. 자동 업데이트만 받는 PC도 업데이트 뒤 처음 켤 때 Node.js 24.15.0과 그에 맞는 npm으로 바뀝니다. 새 Node.js가 실행되는지 먼저 확인한 뒤 바꾸고, 바꾸지 못하면 쓰던 Node.js로 그대로 켜집니다.\n- **새로 고쳐도 작업 계속 · 답 글이 쓰는 대로 보임** — 화면을 새로 고치거나 연결이 끊겨도 작업이 계속됩니다. 다시 열면 진행 중인 글·진행 상황·남은 시간과 기다리던 승인 카드가 이어서 보입니다. 에이전트 작업에서도 AI의 글이 받는 대로 보이고, 중지하면 그때까지의 글이 남습니다.\n- **도구 승인 판정을 한 곳으로** — 도구 승인(카드·판단 모델·정책 실행·거부)을 함수 하나가 정하고, 대화·예약 실행·승인 창구 없는 실행이 같은 판정을 씁니다. 요청은 대화에 저장된 승인 수준보다 높일 수 없고, 높이려 하면 저장된 수준으로 실행해 상태 줄과 실행 기록에 남깁니다. 예약 실행의 원격 명령 거부는 \"직접 승인 필요\"로 안내합니다.\n- **작업 실행 기록 표** — 작업마다 시작과 끝을 실행 기록에 한 번씩 남깁니다. 완료·실패·중지(사용자·시간 제한·종료)를 같은 형식으로 남기고, 앱이 비정상 종료돼 끝 기록이 없던 작업은 다음 시작 때 중단됨으로 닫습니다. 도구 결과 종류, 승인·실행 예산 결정도 기록하며 대화 내용은 넣지 않습니다.\n- **이미지·영상 사용량 기록 바로잡기** — 공급자의 모델 목록 조회가 대화 요청 1건으로 사용량에 잡히던 것을 뺐습니다. 영상 답변에는 비용만 남기고, 해석 모델의 토큰이 영상 토큰처럼 보이지 않게 했습니다. 채팅형 이미지 모델 연결에서도 해석·생성 호출이 「이미지 생성」 용도로 기록됩니다.\n- **동영상 이어서 만들기와 첫 장면 이미지** — 동영상 모델로 이어서 보내면 직전 결과를 이어서 고치는 요청인지 판단합니다. 직전이 영상이면 그 프롬프트에 바꿀 점을 더해 새로 만들고, 직전이 생성 이미지면 그 이미지를 첫 장면으로 넣습니다. 첨부 이미지도 첫 장면(두 장이면 마지막 장면까지)으로 넣고, 첫 장면을 받지 않는 모델이면 요청 전에 알립니다.\n- **생성 이미지 이어서 고치기와 이미지 크기 줄이기** — 이미지 모드에서 첨부 없이 「배경만 바꿔 줘」처럼 보내면 직전 생성 이미지를 참고로 넣어 고칩니다. 생성 이미지 아래 「추가 작업」을 누르면 그 이미지가 입력창에 첨부됩니다. 대화 AI에 보내는 큰 이미지는 처음 한 번 줄여 보냅니다.\n- **커진 대화 알림과 실행 기록 정리** — 대화의 저장 크기가 10MB를 넘으면 입력창 위에 알림이 뜹니다. 「실행 기록 정리」는 도구 실행 결과를 건당 최근 200,000자만 남기고, 「새 대화로 이어가기」는 대화를 요약해 새 대화로 엽니다. 작업이 도는 중에는 정리하지 않습니다.\n- **긴 작업이 모델 입력 한도에 걸려 끊기지 않게** — AI에게 보내는 양을 실제 토큰에 가깝게 셉니다. 한국어와 도구 설명서 크기를 넣어 계산하고, 모델이 알려 준 실제 입력 토큰으로 계산을 보정합니다. 한도의 80%가 되면 보내는 내용을 다시 정리합니다. 그래도 모델이 입력이 너무 길다고 거절하면 한도를 기억하고 내용을 줄여 한 번 다시 보냅니다.\n- **설치·업데이트 파일에 꼭 필요한 것만 담기** — 설치 파일과 업데이트 파일에 실행에 필요한 파일만 넣습니다. 조직 모듈, 개발용 원본, 시험 파일은 빠집니다. 조직 모듈은 설정에서 따로 받으며, 다시 설치해도 이미 받은 조직 모듈은 지워지지 않습니다.\n- **대화에서 오래된 작업 완료 조건 배너 제거** — 이전 실행 방식의 작업 완료 조건이 입력창 위에 따로 남지 않습니다. 현재 작업의 진행 상태와 승인 카드는 그대로 볼 수 있습니다.\n- **창 닫기 설정과 응답 복구 개선** — 트레이·테마·업데이트 확인 설정을 앱을 다시 열어도 유지합니다. 화면을 불러오지 못하면 자동으로 다시 시도하고, 앱을 강제 종료해도 로컬 서비스가 함께 종료되도록 합니다. 응답 연결이 끊기면 입력칸이 돌아오며, 복구한 본문이 있는지 구분해 알려 줍니다. 단계 예산과 작업 시간 확인에는 각각 전용 안내를 표시합니다. 업데이트 다운로드 뒤 새 작업이 시작되면 설치를 미룹니다.\n"
   },
-  "signature": "ar91YklxJtGrhwHigxhsJV2qg4j1//9mmibnQ9kJaAjmfPnn3Sl4D5I0bxwa+0YUgfIcwmHvZy7B5VH3oFlWcREVNJYoxfnFMNsK12FioR7pvVlh5bzTpCNh0x0eYBylUMZD02ZR5+xsb2a90Vy7RCaALvVxEAC5FTk8S5oX9quIVAAJQA65D8r4hnp1BHjNtb1nIaK+fu5fd9z5IpqmN+DgyCP4rguzO8RWiglpihNfB2DKPc4jT3lqO0QAp2A6nQt6K+q4gT1HErlryXIVvZ6HB1/Vy5JEcQJpM2F7SCYiBTh6Knj2nSbtx4zNndfszsnRJvwgA9gIjZb6N1mlAg+lHVqbZtkwFv9FvJ2q1yUV7ihPh7l5thcN574W5IEfAoi5cP16ZDQnVuIC5ENB3s1PIEmmttLDqxXnFbn5ufDM2pLc9KPBrMSXCEqRPdZQPcJuO32QDHMErwEuJyZza0gatx9dUd6NydxEnYgaZ3CisioeBHexQSZQmrlSXVY/"
+  "signature": "DcYilxAT5H46cTeGeN7cn+jBTk90Op0nv/PooUaQgf5xnpwPdRbx300v65te9WqjdKO7ImMNOaYT9AH+z3d7DX82kRofBltzSeRQpB0Yh2tDzk5WiTob+Emhe4KEzNV03W0EjI22tdIFhnC6cQr+PM+gLShbbwy/NFrnVagJ/CoLPopoPtvmO/oqJz+V/5lq2a783s76aTkDJ/PAF1Y2YpzaFaBc/SxrFvmQXaIvsiU4cGYxkVJzcnRYVaLyKPPzOgmYVoCnixMp0L8JZ6GU4QWydoP/k7uUvoBiG8MHYuFS03UaSPocbceHjjeFo+DT29ocoAbl5452emfJH+0CBzaKlWpt3SRgD5jFTDZzgAtYAj83x20UZo2KfspF4BzB3hGI3luxIv2CSex/AfarbE4MO/gAQERRp5aagoFp+nwg4LOFZ2q02bN6GZNCRl1yVorTQpakIfSNHXurZDqaYga58zuNFmjkQOtlCfsWA+YTAeI0pXFvNBByRTwwRhVU"
 }
