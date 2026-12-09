@@ -1010,7 +1010,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'conversation_image_get',
       description:
-        'Fetch one image previously supplied in THIS conversation, by attachment id from the "Conversation image catalog" note. The catalog is metadata only; call this to actually load an original as a multimodal image for your next step. Scoped to the current session; rejects SVG, oversized, missing, or foreign attachments. Do not describe a past image as if you saw it unless you fetched it here.',
+        'Fetch one image previously uploaded or generated in THIS conversation, by id from the "Conversation image catalog" note (generated images use generated:<file>). The catalog is metadata only; call this to actually load an original as a multimodal image for your next step. Scoped to the current session; rejects SVG, oversized, missing, or foreign attachments. Do not describe a past image as if you saw it unless you fetched it here.',
       parameters: {
         type: 'object',
         properties: {

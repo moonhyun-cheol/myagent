@@ -46,6 +46,7 @@ import {
 } from '../session-context.js';
 import { buildDevWorkspaceContext } from '../../agent/dev-workspace-fs.js';
 import { buildEditorContextSnippet } from '../editor-context.js';
+import { shrinkImagesForModel } from '../../agent/model-image-shrink.js';
 import {
   formatWorkspaceLockNote,
   resolveTurnWorkspaceLock,
@@ -374,6 +375,7 @@ export async function runWorkspaceCodeAgent(opts: {
         ? 'Agent runtime · 작업 폴더 없음 — 웹·자동화 도구만 사용합니다'
         : 'Agent runtime · 모델이 도구 사용과 작업 완결성을 판단합니다');
 
+  const usedLanes = new Set<string>();
   const agent = await runMarOrCodeAgent({
     workspaceRoot,
     userMessage: message,
@@ -387,7 +389,7 @@ export async function runWorkspaceCodeAgent(opts: {
     reasoningEffort,
     providerStore,
     responsesStateFactory: (lane, providerId, modelId, mode) => ({
-      state: sessionStore.responsesState(sessionId, providerId, modelId, mode, lane),
+      state: (usedLanes.add(lane), sessionStore.responsesState(sessionId, providerId, modelId, mode, lane)),
       onUpdate: (state) => sessionStore.saveResponsesState(sessionId, state, lane),
     }),
     nasWriteConsent: hasNasWriteConsent(overrides),
@@ -405,7 +407,7 @@ export async function runWorkspaceCodeAgent(opts: {
     forceToolPack: fileAccess === 'none' ? 'web' : resolveForcedToolPack(workspaceBehavior, cqrRoot),
     fileAccess,
     continuationRetry: continuationRetry === true,
-    imageDataUrls: opts.imageDataUrls,
+    imageDataUrls: opts.imageDataUrls?.length ? await shrinkImagesForModel(opts.imageDataUrls) : opts.imageDataUrls,
     extraSystemNotes: lockSystemNotes,
     preapprovedReadRoots: skillPrompt?.readRoots,
     onThought: callbacks?.onThought,
@@ -422,6 +424,12 @@ export async function runWorkspaceCodeAgent(opts: {
     onStepBudgetExhausted: callbacks?.onStepBudgetExhausted,
     signal,
   });
+
+  // I-3: a cleanly finished run's replay chain is rebuilt by the next question anyway;
+  // drop chains that hold images instead of storing them as dead weight.
+  if (!agent.applicationNotice && usedLanes.size) {
+    try { sessionStore.dropFinishedReplayImages(sessionId, usedLanes); } catch { /* storage hygiene only */ }
+  }
 
   // Plan replies only report whether the PLAN has labelled P0 fields (UI hint). Constraints are
   // saved when the user approves the PLAN via Build (plan-build-handoff), never from a reply.

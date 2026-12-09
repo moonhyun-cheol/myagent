@@ -37,7 +37,7 @@ import { markDebugLog, readDebugLog } from './agent-debug-ingest.js';
 import { runAstGrepSidecarAsync, runRepomixSidecarAsync } from '../sidecars/cli-search-sidecars.js';
 import { runMarkitdownSidecarAsync } from '../sidecars/markitdown-sidecar.js';
 import path from 'node:path';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   formatPluginListJson,
   getAgentPluginByToolName,
@@ -78,8 +78,11 @@ import { saveWebAsset } from '../sessions/save-web-asset.js';
 import { AttachmentService } from '../attachments/attachment-service.js';
 import {
   CONVERSATION_IMAGE_MAX_BYTES,
+  GENERATED_IMAGE_ID_PREFIX,
+  generatedImageFileOfId,
   validateConversationImage,
 } from './conversation-image-catalog.js';
+import { safeSessionSegment } from '../media/generated-media-persist.js';
 import { isOfficeBinaryPath, normalizeWindowsPermissionError } from '../security/workspace-capabilities.js';
 import { appendPostMutateSyntaxCheckAsync } from './agent-post-mutate-syntax.js';
 import {
@@ -1449,6 +1452,44 @@ async function executeAgentToolInner(
           return {
             label: 'conversation_image_get',
             output: JSON.stringify({ ok: false, error: 'attachment_id required' }, null, 2),
+          };
+        }
+        const generatedFile = generatedImageFileOfId(attachmentId);
+        if (attachmentId.startsWith(GENERATED_IMAGE_ID_PREFIX)) {
+          // Generated images live in this session's output folder only; other sessions are not reachable.
+          const segment = safeSessionSegment(sessionId);
+          const abs = generatedFile ? path.join(cqrRoot, 'data', 'outputs', 'images', segment, generatedFile) : '';
+          let bytes: Buffer | null = null;
+          try { bytes = abs ? readFileSync(abs) : null; } catch { bytes = null; }
+          const ext = generatedFile?.split('.').pop()?.toLowerCase() ?? '';
+          const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
+          const validation = validateConversationImage(bytes ? { mime, size_bytes: bytes.length } : null, CONVERSATION_IMAGE_MAX_BYTES);
+          if (!bytes || !validation.ok) {
+            return {
+              label: `conversation_image_get ${validation.reason ?? 'missing'}`,
+              output: JSON.stringify(
+                { ok: false, attachment_id: attachmentId, reason: validation.reason ?? 'missing', error: validation.detail ?? 'generated image not found in this session' },
+                null,
+                2,
+              ),
+            };
+          }
+          return {
+            label: `conversation_image_get ${generatedFile}`,
+            output: JSON.stringify(
+              {
+                ok: true,
+                attachment_id: attachmentId,
+                filename: generatedFile,
+                mime,
+                size_bytes: bytes.length,
+                generated: true,
+                note: 'Generated image is attached to your next step as a multimodal image.',
+              },
+              null,
+              2,
+            ),
+            followUpImage: `data:${mime};base64,${bytes.toString('base64')}`,
           };
         }
         const svc = new AttachmentService(

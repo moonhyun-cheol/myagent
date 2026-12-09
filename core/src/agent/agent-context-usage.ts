@@ -22,6 +22,8 @@ const ASCII_CHARS_PER_TOKEN = 3;
 const NON_ASCII_TOKENS_PER_CHAR = 1.2;
 /** Role / framing overhead per message. */
 const MESSAGE_OVERHEAD_TOKENS = 4;
+/** One image part after the 1568px shrink (vision models bill roughly 1-2K tokens each). */
+export const IMAGE_PART_TOKENS = 1600;
 const MIN_RATIO = 0.25;
 const MAX_RATIO = 10;
 /** Share of a learned window that requests may use. */
@@ -44,6 +46,10 @@ export function estimateMessagesTokens(messages: ChatMessage[]): number {
   let total = 0;
   for (const message of messages) {
     total += MESSAGE_OVERHEAD_TOKENS + estimateTextTokens(chatContentToText(message.content));
+    if (Array.isArray(message.content)) {
+      // chatContentToText renders an image as "[image]"; count its real share instead.
+      for (const part of message.content) if (part?.type === 'image_url') total += IMAGE_PART_TOKENS;
+    }
     for (const call of message.tool_calls ?? []) {
       total += estimateTextTokens(call.function?.name ?? '') + estimateTextTokens(call.function?.arguments ?? '');
     }

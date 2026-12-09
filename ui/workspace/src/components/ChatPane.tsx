@@ -2035,8 +2035,8 @@ export function ChatPane() {
                         )}
                       </div>
                     ) : (
+                      <div key={url} data-generated-image className="flex flex-col">
                       <button
-                        key={url}
                         type="button"
                         className="block overflow-hidden rounded-xl border border-line/70 bg-ink/40 text-left"
                         onClick={() =>
@@ -2062,6 +2062,34 @@ export function ChatPane() {
                           loading="lazy"
                         />
                       </button>
+                      {turn.role === 'assistant' ? (
+                        <div className="flex justify-end px-2 py-1">
+                          <button
+                            type="button"
+                            data-image-followup
+                            className="text-xs text-muted hover:text-text"
+                            onClick={async () => {
+                              // Puts this generated image on the composer as an attachment so the
+                              // next request edits it explicitly (no model judgment needed).
+                              try {
+                                const res = await fetch(url);
+                                if (!res.ok) throw new Error(String(res.status));
+                                const blob = await res.blob();
+                                const name = url.split('/').pop() || 'image.png';
+                                await useWorkspaceStore.getState().uploadFiles([
+                                  new File([blob], name, { type: blob.type || 'image/png' }),
+                                ]);
+                                flashPasteHint('이미지를 입력창에 첨부했습니다. 바꿀 내용을 적어 보내세요.');
+                              } catch (err) {
+                                flashPasteHint(`이미지 첨부 실패: ${err instanceof Error ? err.message : String(err)}`);
+                              }
+                            }}
+                          >
+                            추가 작업
+                          </button>
+                        </div>
+                      ) : null}
+                      </div>
                     ))}
                   </div>
                 ) : null}

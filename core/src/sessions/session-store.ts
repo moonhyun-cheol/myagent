@@ -22,6 +22,7 @@ import type {
 import { gcDeletedSessionTemp } from './session-temp-gc.js';
 import { normalizePinnedInstructions } from './pinned-instructions.js';
 import { formatCarriedMediaNote, sanitizeLocalMediaUrls } from './session-media-urls.js';
+import { dropReplayImages } from './session-compaction.js';
 import {
   pushResponseDelta,
   pushToolMarker,
@@ -941,6 +942,21 @@ export class SessionStore {
   responsesStates(id: string): Record<string, ResponsesContinuationState> {
     const safe = sanitizeId(id);
     return safe ? this.database.responsesStates(safe) : {};
+  }
+
+  /** I-3: drop image-bearing replay chains of lanes whose run finished. Returns lanes changed. */
+  dropFinishedReplayImages(id: string, lanes: Iterable<string>): number {
+    const safe = sanitizeId(id);
+    if (!safe) return 0;
+    assertChatRunWritable(safe);
+    let changed = 0;
+    const now = new Date().toISOString();
+    for (const lane of new Set(lanes)) {
+      const state = this.database.responsesState(safe, lane);
+      const next = state ? dropReplayImages(state, now) : null;
+      if (next && this.database.saveResponsesState(safe, lane, next, now)) changed += 1;
+    }
+    return changed;
   }
 
   clearResponsesState(id: string, lane?: string): void {

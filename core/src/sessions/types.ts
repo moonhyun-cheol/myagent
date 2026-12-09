@@ -76,6 +76,8 @@ export interface SessionMessage {
    * is still written with the same URLs for older readers and carry/import paths.
    */
   media?: import('../media/media-store.js').MediaRecord[];
+  /** Prompt actually sent to the image/video model; a later edit request builds on it. */
+  media_prompt?: string;
   /**
    * Provider-side async video job behind this reply. Kept so a timed-out,
    * stopped or failed download can be retrieved later without paying for a

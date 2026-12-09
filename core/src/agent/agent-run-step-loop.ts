@@ -11,6 +11,7 @@ import { currentLlmUsageTurnId, withLlmUsageContext } from '../providers/llm-usa
 import { throwIfAborted } from '../chat/abort.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
 import { buildToolImageMessage } from './agent-multimodal.js';
+import { shrinkImagesForModel } from './model-image-shrink.js';
 import { untrustedSourceForCall, wrapUntrustedToolOutput } from './untrusted-content.js';
 import {
   executeAgentTool,
@@ -1560,8 +1561,9 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         content: wrapUntrustedToolOutput(execCall.function.name, projectEvidenceForModel(evidenceRecord, output), args),
       });
       if (toolOk) {
+        // Shrunk once before the first send; later steps replay these exact bytes (I-1).
         const imageMessage = buildToolImageMessage(execCall.function.name,
-          [...(followUpImage ? [followUpImage] : []), ...(followUpImages ?? [])]);
+          await shrinkImagesForModel([...(followUpImage ? [followUpImage] : []), ...(followUpImages ?? [])]));
         if (imageMessage) imageMessages.push(imageMessage);
       }
     }

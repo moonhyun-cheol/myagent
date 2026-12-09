@@ -7,6 +7,8 @@
  * 1. refuses while a MY Agent / core process of the same install is running
  * 2. consistent backup (VACUUM INTO + quick_check) → data/sessions/backups/sessions-before-compact-<time>.sqlite
  * 3. clips stored tool-activity output to the live per-row cap (same rule as 「실행 기록 정리」)
+ * 3b. drops replay chains (responses_states) that hold inline images (I-3); the next question
+ *     rebuilds them anyway, so only dead weight is removed
  * 4. VACUUM (returns free pages to the disk) + quick_check
  * Prints one JSON summary line last. Without --confirm it only reports what would change.
  */
@@ -17,7 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { compactMessageBody } = await import(new URL('../core/dist/sessions/session-compaction.js', import.meta.url));
+const { compactMessageBody, dropReplayImages } = await import(new URL('../core/dist/sessions/session-compaction.js', import.meta.url));
 const { SESSION_LIMITS } = await import(new URL('../core/dist/runtime/limits-ledger.js', import.meta.url));
 
 const args = process.argv.slice(2);
@@ -67,12 +69,24 @@ for (const { session_id, seq } of candidates) {
   const next = compactMessageBody(body, limit);
   if (next) plan.push({ session_id, seq, body: next.body, clipped: next.clipped, saved: Buffer.byteLength(body) - Buffer.byteLength(next.body) });
 }
+const statePlan = [];
+for (const { session_id, lane, body } of db.prepare("SELECT session_id, lane, body FROM responses_states WHERE body LIKE '%input_image%'").all()) {
+  let state;
+  try { state = JSON.parse(body); } catch { continue; }
+  const next = dropReplayImages(state);
+  if (next) {
+    const text = JSON.stringify(next);
+    statePlan.push({ session_id, lane, body: text, saved: Buffer.byteLength(body) - Buffer.byteLength(text) });
+  }
+}
 const summary = {
   ok: true, db: dbPath, dry_run: !confirm,
   file_bytes_before: fileBefore, message_bytes_before: messageBytesBefore,
   changed_rows: plan.length, clipped_outputs: plan.reduce((a, p) => a + p.clipped, 0),
-  sessions: [...new Set(plan.map((p) => p.session_id))].length,
+  sessions: [...new Set([...plan, ...statePlan].map((p) => p.session_id))].length,
   saved_message_bytes: plan.reduce((a, p) => a + p.saved, 0),
+  replay_states_dropped: statePlan.length,
+  saved_replay_bytes: statePlan.reduce((a, p) => a + p.saved, 0),
 };
 if (!confirm) {
   db.close();
@@ -97,9 +111,11 @@ try {
 } finally { rmSync(temporary, { force: true }); }
 
 const update = db.prepare('UPDATE messages SET body = ? WHERE session_id = ? AND seq = ?');
+const updateState = db.prepare('UPDATE responses_states SET body = ? WHERE session_id = ? AND lane = ?');
 db.exec('BEGIN IMMEDIATE');
 try {
   for (const p of plan) update.run(p.body, p.session_id, p.seq);
+  for (const p of statePlan) updateState.run(p.body, p.session_id, p.lane);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 const vacuumStarted = performance.now();

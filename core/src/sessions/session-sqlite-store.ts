@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { assertWritablePath } from '../security/path-guard.js';
-import { compactMessageBody } from './session-compaction.js';
+import { compactMessageBody, dropReplayImages } from './session-compaction.js';
 import type { ResponsesContinuationState, SessionMessage, SessionRecord, SessionSummary } from './types.js';
 
 type Row = { body: string; seq: number };
@@ -33,6 +33,8 @@ export interface SessionStorageBytes {
 export interface SessionCompactionResult {
   changed_rows: number;
   clipped_outputs: number;
+  /** Replay chains with inline images that were dropped (I-3). */
+  dropped_replay_states?: number;
   before_bytes: number;
   after_bytes: number;
 }
@@ -664,8 +666,20 @@ export class SessionSqliteStore {
         changed += 1;
         clipped += next.clipped;
       }
-      const after = changed ? this.measure(db, id) : before;
-      return { changed_rows: changed, clipped_outputs: clipped,
+      // Runs are refused while active (409), so every stored chain belongs to a finished run.
+      let droppedStates = 0;
+      const states = db.prepare("SELECT lane, body FROM responses_states WHERE session_id = ? AND body LIKE '%input_image%'")
+        .all(id) as unknown as { lane: string; body: string }[];
+      for (const row of states) {
+        let state: ResponsesContinuationState;
+        try { state = JSON.parse(row.body) as ResponsesContinuationState; } catch { continue; }
+        const next = dropReplayImages(state);
+        if (!next) continue;
+        this.writeResponsesStateRow(db, id, row.lane, next);
+        droppedStates += 1;
+      }
+      const after = changed || droppedStates ? this.measure(db, id) : before;
+      return { changed_rows: changed, clipped_outputs: clipped, ...(droppedStates ? { dropped_replay_states: droppedStates } : {}),
         before_bytes: before.message_bytes + before.state_bytes, after_bytes: after.message_bytes + after.state_bytes };
     }));
   }

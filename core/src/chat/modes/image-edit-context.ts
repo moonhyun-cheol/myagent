@@ -1,0 +1,153 @@
+/**
+ * Follow-up requests in image generation mode.
+ *
+ * Image models only see the current request, so "배경만 파랗게" used to draw a new,
+ * unrelated picture. When the turn has no image attachment and this conversation
+ * already produced an image, the configured interpreter model (media-options.json
+ * `interpreter.model`) decides whether the message edits that image or asks for a new
+ * one. No keyword matching here: the model decides, and a failed decision falls back
+ * to the previous behavior (new image) with a visible note.
+ */
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import type { CloudChatService } from '../../providers/cloud-chat.js';
+import type { SessionMessage } from '../../sessions/types.js';
+import { loadMediaOptionsConfig } from '../../media/media-options.js';
+import { safeSessionSegment } from '../../media/generated-media-persist.js';
+
+/** Same per-request ceiling as user reference images in image_gen. */
+export const PREVIOUS_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const FILE_RE = /^[A-Za-z0-9_-]{1,120}\.(png|jpe?g|webp|gif)$/i;
+const MIME_BY_EXT: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+
+export interface PreviousGeneratedImage {
+  url: string;
+  absPath: string;
+  mime: string;
+  /** Prompt that produced it: stored `media_prompt`, else the user message before the reply. */
+  prompt: string;
+  messageIndex: number;
+}
+
+/** `/outputs/images/<this session segment>/<file>` → absolute file under imageOut, else null. */
+export function resolveSessionImageFile(imageOut: string, sessionId: string, url: string): { absPath: string; mime: string; file: string } | null {
+  const m = /^\/outputs\/images\/([^/]+)\/([^/?#]+)$/.exec(String(url ?? ''));
+  if (!m) return null;
+  const segment = safeSessionSegment(sessionId);
+  // Legacy local-backend URLs used the raw id; both forms must name this session.
+  if (m[1] !== segment && m[1] !== sessionId) return null;
+  if (!FILE_RE.test(m[2])) return null;
+  const absPath = path.join(imageOut, m[1], m[2]);
+  const rel = path.relative(path.resolve(imageOut), path.resolve(absPath));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const ext = m[2].split('.').pop()!.toLowerCase();
+  return { absPath, mime: MIME_BY_EXT[ext] ?? 'image/png', file: m[2] };
+}
+
+function imageUrlsOf(message: SessionMessage): string[] {
+  const fromMedia = (message.media ?? []).filter((x) => x?.kind === 'image' && x.url).map((x) => x.url);
+  if (fromMedia.length) return fromMedia;
+  return (message.image_urls ?? []).filter((u) => u.startsWith('/outputs/images/') && !/\.(mp4|webm)$/i.test(u));
+}
+
+/** Newest generated image of this conversation that still exists on disk. */
+export function findPreviousGeneratedImage(
+  messages: SessionMessage[] | undefined,
+  imageOut: string,
+  sessionId: string,
+): PreviousGeneratedImage | null {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i];
+    if (message?.role !== 'assistant') continue;
+    const urls = imageUrlsOf(message);
+    for (let j = urls.length - 1; j >= 0; j -= 1) {
+      const file = resolveSessionImageFile(imageOut, sessionId, urls[j]);
+      if (!file || !existsSync(file.absPath)) continue;
+      try {
+        const size = statSync(file.absPath).size;
+        if (!size || size > PREVIOUS_IMAGE_MAX_BYTES) continue;
+      } catch { continue; }
+      let prompt = message.media_prompt?.trim() ?? '';
+      if (!prompt) {
+        for (let k = i - 1; k >= 0; k -= 1) {
+          if (list[k]?.role === 'user') { prompt = String(list[k].content ?? '').trim(); break; }
+        }
+      }
+      return { url: urls[j], absPath: file.absPath, mime: file.mime, prompt, messageIndex: i };
+    }
+  }
+  return null;
+}
+
+export function readImageDataUrl(absPath: string, mime: string): string | null {
+  try {
+    const bytes = readFileSync(absPath);
+    if (!bytes.length || bytes.length > PREVIOUS_IMAGE_MAX_BYTES) return null;
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+export interface FollowUpDecision {
+  edit: boolean;
+  /** Complete prompt for the image model (edit instruction, or the user's message unchanged). */
+  prompt: string;
+}
+
+export function followUpSystemPrompt(kind: 'image' | 'video' = 'image'): string {
+  return [
+    `You read a follow-up message in a ${kind} generation chat.`,
+    'PREVIOUS_PROMPT produced the most recent image of this conversation. NEW_MESSAGE is what the user sent now.',
+    'Decide whether NEW_MESSAGE asks to change, continue, or build on that previous image (edit), or asks for a separate new picture that does not start from it (new).',
+    '- edit: write "prompt" as one complete instruction for an image model that receives the previous image as its reference. State exactly what to change and that everything else stays the same. Keep the user\'s language and details; add nothing they did not ask for.',
+    '- new: copy NEW_MESSAGE unchanged into "prompt".',
+    'Reply with JSON only: {"mode": "edit" | "new", "prompt": "..."}',
+  ].join('\n');
+}
+
+export function parseFollowUpReply(text: string, message: string): FollowUpDecision | null {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const doc = JSON.parse(text.slice(start, end + 1)) as { mode?: unknown; prompt?: unknown };
+    if (doc.mode !== 'edit' && doc.mode !== 'new') return null;
+    if (doc.mode === 'new') return { edit: false, prompt: message };
+    const prompt = typeof doc.prompt === 'string' ? doc.prompt.trim().slice(0, 8_000) : '';
+    return { edit: true, prompt: prompt || message };
+  } catch {
+    return null;
+  }
+}
+
+/** One small text-only interpreter call. Null when unavailable or unparsable. */
+export async function decideImageFollowUp(opts: {
+  cloudChat: CloudChatService;
+  providerId: string;
+  cqrRoot: string;
+  previousPrompt: string;
+  message: string;
+  signal?: AbortSignal;
+}): Promise<FollowUpDecision | null> {
+  const config = loadMediaOptionsConfig(opts.cqrRoot);
+  if (!config.interpreter.model) return null;
+  try {
+    const out = await opts.cloudChat.complete(
+      opts.providerId,
+      JSON.stringify({ PREVIOUS_PROMPT: opts.previousPrompt.slice(0, 4_000), NEW_MESSAGE: opts.message.slice(0, 4_000) }),
+      undefined,
+      [],
+      followUpSystemPrompt('image'),
+      { modelId: config.interpreter.model, timeoutMs: config.interpreter.timeout_ms, reasoningEffort: null, signal: opts.signal },
+    );
+    return parseFollowUpReply(out.content ?? '', opts.message);
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    return null;
+  }
+}
+
+export const PREVIOUS_IMAGE_USED_LINE = '이전에 생성한 이미지를 참고로 넣어 수정했습니다.';
+export const FOLLOW_UP_UNDECIDED_LINE = '이전 이미지를 고치는 요청인지 판단하지 못해 새로 그렸습니다. 고치려면 이미지 아래「추가 작업」을 누르고 다시 보내 주세요.';
