@@ -47,6 +47,17 @@ function validateVersionState() {
   return { manifest, version, channel, sequence };
 }
 
+// Tests and builds run on this node; the installer ships node.pin. A different major
+// means the shipped runtime was never tested (v22 shipped while every test ran on v24).
+function assertBuildNodeMatchesPin() {
+  const pin = String(readJson('core/config/defaults/optional-runtimes.json').node?.pin?.version ?? '');
+  const shippedMajor = pin.split('.')[0];
+  const runningMajor = process.versions.node.split('.')[0];
+  if (!shippedMajor || shippedMajor !== runningMajor) {
+    fail(`build node v${process.versions.node} and shipped node.pin ${pin || '(missing)'} differ in major; run tests/publish on node ${shippedMajor || '?'}.x or change the pin`);
+  }
+}
+
 function assertCleanSource() {
   if (allowDirty) return;
   const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {
@@ -77,6 +88,7 @@ function assertFresh(status) {
 
 try {
   const versionState = validateVersionState();
+  assertBuildNodeMatchesPin();
   assertCleanSource();
   let status;
   let built = [];

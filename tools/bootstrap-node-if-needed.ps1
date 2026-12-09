@@ -67,8 +67,11 @@ if ($installedVersion -ne $expectedVersion) {
 }
 
 # npm ships inside the release ZIP as one tar (deep npm paths would break the
-# 260-char ZIP limit). Unpack + verify it the first time.
-if (-not (Test-Path -LiteralPath $npmCli) -and (Test-Path -LiteralPath $npmTar)) {
+# 260-char ZIP limit). The tar is present only right after an install copied this
+# release, and it is removed below once unpacked. Always unpack it then: a reinstall
+# over an older release keeps the old runtime\node\node_modules (the installer never
+# deletes folders it did not ship), so without this a new Node would keep the old npm.
+if (Test-Path -LiteralPath $npmTar) {
   $staging = Join-Path $nodeDir '.node_modules.installing'
   $target = Join-Path $nodeDir 'node_modules'
   Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue

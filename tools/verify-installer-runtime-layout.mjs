@@ -403,6 +403,50 @@ try {
   rmSync(nodeBootstrapRoot, { recursive: true, force: true });
 }
 
+// Reinstall over an older release: install copies the new node.exe + node_modules.tar but
+// leaves the old runtime\node\node_modules (it never deletes folders it did not ship).
+// The bundled npm tar must replace that old npm instead of being skipped.
+const npmReinstallRoot = mkdtempSync(path.join(os.tmpdir(), 'my-agent-npm-reinstall-'));
+try {
+  const toolsDir = path.join(npmReinstallRoot, 'tools');
+  const nodeDir = path.join(npmReinstallRoot, 'runtime', 'node');
+  const defaultsDir = path.join(npmReinstallRoot, 'core', 'config', 'defaults');
+  for (const dir of [toolsDir, defaultsDir, path.join(nodeDir, 'node_modules', 'npm', 'bin')]) mkdirSync(dir, { recursive: true });
+  for (const name of ['bootstrap-node-if-needed.ps1', 'cqr-native.ps1']) {
+    copyFileSync(path.join(root, 'tools', name), path.join(toolsDir, name));
+  }
+  writeFileSync(path.join(defaultsDir, 'optional-runtimes.json'), JSON.stringify({
+    node: { pin: { version: process.versions.node, url: 'https://example.invalid/node.zip', sha256: 'a'.repeat(64) } },
+  }));
+  copyFileSync(process.execPath, path.join(nodeDir, 'node.exe'));
+  writeFileSync(path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'), "console.log('10.0.0-old')\n");
+  writeFileSync(path.join(nodeDir, 'node_modules', 'npm', 'old-only.txt'), 'old');
+  const bundled = path.join(npmReinstallRoot, 'bundled');
+  mkdirSync(path.join(bundled, 'npm', 'bin'), { recursive: true });
+  writeFileSync(path.join(bundled, 'npm', 'bin', 'npm-cli.js'), "console.log('11.0.0-bundled')\n");
+  writeFileSync(path.join(bundled, 'npm', 'package.json'), '{"name":"npm","version":"11.0.0-bundled"}\n');
+  const tarPath = path.join(nodeDir, 'node_modules.tar');
+  const packed = spawnSync('tar.exe', ['-cf', tarPath, '-C', bundled, '.'], { encoding: 'utf8' });
+  assert.equal(packed.status, 0, packed.stderr || packed.stdout);
+  writeFileSync(`${tarPath}.json`, JSON.stringify({
+    schema: 1, sha256: createHash('sha256').update(readFileSync(tarPath)).digest('hex'), files: 2,
+  }));
+  const ran = spawnSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(toolsDir, 'bootstrap-node-if-needed.ps1'), '-Root', npmReinstallRoot,
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr || ran.stdout);
+  assert.match(ran.stdout, /npm=11\.0\.0-bundled/, 'the bundled npm tar must replace an older npm left by a previous install');
+  assert.ok(!existsSync(path.join(nodeDir, 'node_modules', 'npm', 'old-only.txt')), 'old npm files must not survive the swap');
+  assert.ok(!existsSync(tarPath) && !existsSync(`${tarPath}.json`), 'the npm tar is removed once unpacked');
+  const again = spawnSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(toolsDir, 'bootstrap-node-if-needed.ps1'), '-Root', npmReinstallRoot,
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(again.status, 0, again.stderr || again.stdout);
+  assert.match(again.stdout, /npm=11\.0\.0-bundled/, 'later starts (no tar) keep the unpacked npm');
+} finally {
+  rmSync(npmReinstallRoot, { recursive: true, force: true });
+}
+
 const optionalFailureIsolationCheck = [
   `$fixture='${escapePs(path.join(os.tmpdir(), `my-agent-optional-failure-${process.pid}`))}'`,
   'Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue',
