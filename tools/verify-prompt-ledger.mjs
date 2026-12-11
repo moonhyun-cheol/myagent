@@ -161,7 +161,15 @@ await check('L3f', 'product memory: API roots past the limit end with …; AGENT
   if (raw.length > ledger.promptLimit('agents_md')) assert.equal(cutsOf('agents_md').length, 1);
 });
 
-await check('L4', 'shipped content fits: AGENTS.md headings + Hard rules, skills, product facts', async () => {
+await check('L4', 'shipped content fits: user-agents template, AGENTS.md headings + Hard rules, skills, product facts', async () => {
+  const { loadShippedUserAgentsTemplate } = await dist('config/user-agents-store.js');
+  const userAgentsTpl = loadShippedUserAgentsTemplate(repo);
+  assert.ok(userAgentsTpl.length > 0 && userAgentsTpl.length <= ledger.promptLimit('user_agents_md'),
+    `user-agents.template.md (${userAgentsTpl.length}) exceeds user_agents_md limit`);
+  for (const line of userAgentsTpl.split(/\r?\n/)) {
+    assert.ok(line.length <= 200, `user-agents.template.md line > 200 chars (${line.length}): ${line.slice(0, 50)}`);
+  }
+
   const pm = await dist('agent/agent-product-memory.js');
   const raw = read('AGENTS.md').trim();
   const digest = pm.loadAgentsMd(repo);
