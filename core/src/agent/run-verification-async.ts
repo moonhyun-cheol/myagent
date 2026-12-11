@@ -3,6 +3,7 @@ import { assertDevWorkspaceRootReadable, normalizeWorkspacePath } from '../secur
 import { runTerminalCommandAsync, killProcessTree, type RunTerminalResult } from './run-terminal.js';
 import { detectTestRunner, resolvePytestCandidates, runWorkspaceTests } from './run-tests.js';
 import { detectDiagnostics, runWorkspaceDiagnostics } from './run-diagnostics.js';
+import { commandFailureKind } from './agent-tool-result.js';
 import { HeadTailCapture, limitHeadTail } from './output-head-tail.js';
 import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 
@@ -42,7 +43,7 @@ async function runPython(workspaceRoot: string, file: string, args: string[], op
         exit_code: timedOut || cancelled ? null : code, command, cwd, stdout,
         stderr: [stderr, error, timedOut ? 'ERROR: timed out' : '', cancelled ? 'ERROR: cancelled' : '',
           pipeHeld ? `NOTE: process exited but a background process still holds the output; stopped waiting after ${TOOL_LIMITS.terminalPipeDrainAfterExitMs}ms.` : ''].filter(Boolean).join('\n'),
-        truncated, cancelled, output_pipe_held: pipeHeld || undefined });
+        truncated, cancelled, spawn_error: error ? true : undefined, output_pipe_held: pipeHeld || undefined });
     };
     for (const stream of ['stdout', 'stderr'] as const) {
       child[stream].setEncoding('utf8');
@@ -70,7 +71,8 @@ function formatted(result: RunTerminalResult, detected: unknown): string {
   const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   // Keep the start and the end (test summary / final error); drop the middle.
   const limited = limitHeadTail(combined, MAX_VERIFY_OUTPUT_BYTES);
-  return JSON.stringify({ ok: result.ok, exit_code: result.exit_code, cancelled: result.cancelled,
+  return JSON.stringify({ ok: result.ok, exit_code: result.exit_code,
+    failure_kind: commandFailureKind(result), cancelled: result.cancelled,
     detected, command: result.command, output: limited.text || '(no output)',
     truncated: result.truncated || limited.truncated, cwd: result.cwd }, null, 2);
 }
@@ -87,7 +89,7 @@ export async function runWorkspaceTestsAsync(root: string, opts: Options = {}): 
       if (last.cancelled || !/(?:ENOENT|not recognized|command not found|No module named (?:pytest|'pytest'))/i.test(`${last.stdout}\n${last.stderr}`)) return formatted(last, detected);
       attempts.push(`${candidate.source}: ${last.command}`);
     }
-    if (last) return formatted({ ...last, stderr: `${last.stderr}\nERROR: pytest runtime unavailable after deterministic candidates:\n${attempts.join('\n')}` }, detected);
+    if (last) return formatted({ ...last, spawn_error: true, stderr: `${last.stderr}\nERROR: pytest runtime unavailable after deterministic candidates:\n${attempts.join('\n')}` }, detected);
   }
   return formatted(await runTerminalCommandAsync(root, command, { ...opts, timeoutMs: opts.timeoutMs ?? 180_000 }), detected);
 }

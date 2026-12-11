@@ -837,6 +837,19 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
 
     const imageMessages: NonNullable<ReturnType<typeof buildToolImageMessage>>[] = [];
+    const answeredCallIds = new Set<string>();
+    const pushBatchToolResult = (callId: string, body: string, toolName?: string) => {
+      answeredCallIds.add(callId);
+      pushToolResultMessage(state.messages, callId, body, toolName);
+    };
+    const closeUnansweredBatchCalls = (reason: string) => {
+      for (const pending of toolCalls) {
+        const norm = applyToolSchemaCompat(pending, state.agentTools).toolCall;
+        const id = norm.id || pending.id;
+        if (!id || answeredCallIds.has(id)) continue;
+        pushBatchToolResult(id, `ERROR: skipped (${reason})`, norm.function.name);
+      }
+    };
     for (const call of toolCalls) {
       const preflight = parallelPreflight.get(call.id);
       const compat = preflight?.compat ?? applyToolSchemaCompat(call, state.agentTools);
@@ -861,7 +874,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               ? `탐색 재호출 차단 · ${toolStatusLabel(execCall)} — 읽기/수정으로 전환`
               : `Tool loop guard: ${execCall.function.name}`,
         );
-        pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+        pushBatchToolResult(execCall.id, output, execCall.function.name);
         if (isSoftLoopGuardStop(admit)) {
           continue;
         }
@@ -880,7 +893,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         state.reportStatus(
           `도구 인자 오류 · ${toolStatusLabel(execCall)} — 모델이 다시 호출합니다`,
         );
-        pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+        pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
 
@@ -893,7 +906,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         const output = formatToolNotInPack(execCall.function.name, state.toolCtx.fileAccess);
         loopGuard.noteResult(execCall, output);
         state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (이 대화에서 사용 불가)`);
-        pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+        pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
 
@@ -1019,7 +1032,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             }
             loopGuard.noteResult(execCall, output);
             state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (승인 필요)`);
-            pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+            pushBatchToolResult(execCall.id, output, execCall.function.name);
             continue;
           }
         }
@@ -1033,7 +1046,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           }
           loopGuard.noteResult(execCall, output);
           state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (${denyReason === 'timeout' ? '승인 시간 초과' : denyReason === 'human_only' ? '사용자 직접 승인 필요' : '거절됨'})`);
-          pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+          pushBatchToolResult(execCall.id, output, execCall.function.name);
           continue;
         }
         if (execCall.function.name === 'run_terminal') {
@@ -1048,6 +1061,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         state.reportStatus(`승인됨 · ${hitl.summary} 실행 중…`);
       }
 
+      const autoHealEvidenceNotes: string[] = [];
       let readBlock = state.readGate.assertCanMutate(execCall.function.name, args);
       if (readBlock && state.readBeforeWriteAutoHeals < 2) {
         const missing = unreadPathsFromReadBeforeWriteError(readBlock);
@@ -1061,6 +1075,9 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               ? `read-before-write 자동 치유 · list_directory + ${missing.slice(0, 2).join(', ') || 'new file'}`
               : `read-before-write 자동 치유 · ${missing.slice(0, 3).join(', ')}`,
           );
+          // Internal auto-heal: never inject synthetic assistant/tool messages into
+          // state.messages while the model's own tool_calls turn is open (breaks
+          // strict function_call/function_call_output pairing on Google Gemini / Responses).
           if (needsParentList) {
             const parents = new Set<string>(['.']);
             const seedPaths = [
@@ -1080,11 +1097,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
                   arguments: JSON.stringify({ path: dir }),
                 },
               };
-              state.messages.push({
-                role: 'assistant',
-                content: null,
-                tool_calls: [listCall],
-              });
               try {
                 const listRes = await executeAgentTool(
                   state.opts.workspaceRoot,
@@ -1093,26 +1105,14 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
                   batchToolCtx,
                 );
                 const evidence = recordToolEvidence(state, listCall, listRes.output);
-                pushToolResultMessage(
-                  state.messages,
-                  listCall.id,
-                  projectEvidenceForModel(evidence, listRes.output),
-                  'list_directory',
-                );
+                if (evidence.ok) autoHealEvidenceNotes.push(`${evidence.evidenceId}(list_directory:${dir})`);
                 state.readGate.noteListDirectory(dir);
                 state.toolCallCount += 1;
                 noteFirstTool(state);
                 state.toolsUsedThisRun.add('list_directory');
               } catch (e) {
                 const msg = e instanceof Error ? e.message : String(e);
-                const failedOutput = `ERROR: auto_list_failed\n${msg}`;
-                const evidence = recordToolEvidence(state, listCall, failedOutput);
-                pushToolResultMessage(
-                  state.messages,
-                  listCall.id,
-                  projectEvidenceForModel(evidence, failedOutput),
-                  'list_directory',
-                );
+                recordToolEvidence(state, listCall, `ERROR: auto_list_failed\n${msg}`);
                 state.readGate.noteListDirectory(dir);
               }
             }
@@ -1125,49 +1125,30 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               arguments: JSON.stringify({ path: p }),
             },
           }));
-          if (autoReads.length) {
-            state.messages.push({
-              role: 'assistant',
-              content: null,
-              tool_calls: autoReads,
-            });
-            for (const readCall of autoReads) {
-              const readArgs = parseToolArgs(readCall.function.arguments);
-              const rel =
-                typeof readArgs.path === 'string' ? normalizeAgentPath(readArgs.path) : '';
-              try {
-                const readRes = await executeAgentTool(
-                  state.opts.workspaceRoot,
-                  readCall,
-                  state.guard,
-                  batchToolCtx,
-                );
-                const evidence = recordToolEvidence(state, readCall, readRes.output);
-                pushToolResultMessage(
-                  state.messages,
-                  readCall.id,
-                  projectEvidenceForModel(evidence, readRes.output),
-                  'read_file',
-                );
-                if (rel) {
-                  state.readGate.noteReadFile(rel);
-                  state.successfulReadsThisRun.add(rel);
-                  state.readBodiesFetchedThisRun.add(rel);
-                }
-                state.toolCallCount += 1;
-                noteFirstTool(state);
-                state.toolsUsedThisRun.add('read_file');
-              } catch (e) {
-                const msg = e instanceof Error ? e.message : String(e);
-                const failedOutput = `ERROR: auto_read_failed\n${msg}`;
-                const evidence = recordToolEvidence(state, readCall, failedOutput);
-                pushToolResultMessage(
-                  state.messages,
-                  readCall.id,
-                  projectEvidenceForModel(evidence, failedOutput),
-                  'read_file',
-                );
+          for (const readCall of autoReads) {
+            const readArgs = parseToolArgs(readCall.function.arguments);
+            const rel =
+              typeof readArgs.path === 'string' ? normalizeAgentPath(readArgs.path) : '';
+            try {
+              const readRes = await executeAgentTool(
+                state.opts.workspaceRoot,
+                readCall,
+                state.guard,
+                batchToolCtx,
+              );
+              const evidence = recordToolEvidence(state, readCall, readRes.output);
+              if (evidence.ok) autoHealEvidenceNotes.push(`${evidence.evidenceId}(read_file:${rel || 'file'})`);
+              if (rel && agentToolOutputOk(readRes.output)) {
+                state.readGate.noteReadFile(rel);
+                state.successfulReadsThisRun.add(rel);
+                state.readBodiesFetchedThisRun.add(rel);
               }
+              state.toolCallCount += 1;
+              noteFirstTool(state);
+              state.toolsUsedThisRun.add('read_file');
+            } catch (e) {
+              const msg = e instanceof Error ? e.message : String(e);
+              recordToolEvidence(state, readCall, `ERROR: auto_read_failed\n${msg}`);
             }
           }
           readBlock = state.readGate.assertCanMutate(execCall.function.name, args);
@@ -1178,7 +1159,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         });
         loopGuard.noteResult(execCall, output);
         state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (read-before-write)`);
-        pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+        pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
 
@@ -1231,7 +1212,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               const output = `ERROR: model_approval_checkpoint_failed\ntool: ${execCall.function.name}\nA decision-model approval requires a rollback snapshot first; snapshot failed (${note.slice(0, 160)}). Ask the user to approve manually.`;
               loopGuard.noteResult(execCall, output);
               state.reportStatus(`모델 승인 취소 · 되돌리기 지점 생성 실패 — ${note.slice(0, 80)}`);
-              pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+              pushBatchToolResult(execCall.id, output, execCall.function.name);
               continue;
             }
           }
@@ -1301,7 +1282,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         state.hooks.onEvent?.({ type: 'hook_stop', reason: beforeTool.reason, phase: 'beforeTool' });
         const output = `ERROR: hook_blocked\n${beforeTool.reason}`;
         loopGuard.noteResult(execCall, output);
-        pushToolResultMessage(state.messages, execCall.id, output, execCall.function.name);
+        pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
       let output: string;
@@ -1450,12 +1431,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (isHookStop(afterTool)) {
         state.hooks.onEvent?.({ type: 'hook_stop', reason: afterTool.reason, phase: 'afterTool' });
         loopGuard.noteResult(execCall, output);
-        pushToolResultMessage(
-          state.messages,
+        pushBatchToolResult(
           execCall.id,
           wrapUntrustedToolOutput(execCall.function.name, projectEvidenceForModel(evidenceRecord, output), args),
           execCall.function.name,
         );
+        closeUnansweredBatchCalls('stopped by afterTool hook');
         return finishKeptRun(`Agent stopped after tool: ${afterTool.reason}`, 'hook으로 작업 중단');
       }
       loopGuard.noteResult(execCall, output);
@@ -1596,11 +1577,16 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       }
       const untrustedSource = untrustedSourceForCall(execCall.function.name, args);
       if (untrustedSource) state.untrustedSourcesSeen.add(untrustedSource);
+      const projectedOutput = projectEvidenceForModel(evidenceRecord, output);
+      const projectedWithHealHint = !toolOk && autoHealEvidenceNotes.length
+        ? `${projectedOutput}\n[read-before-write auto-heal stored evidence: ${autoHealEvidenceNotes.join(', ')} — call evidence_read or read_file for exact lines]`
+        : projectedOutput;
+      answeredCallIds.add(execCall.id);
       state.messages.push({
         role: 'tool',
         tool_call_id: execCall.id,
         // Web/MCP/downloaded/cloned content is data inside an explicit envelope, never instructions.
-        content: wrapUntrustedToolOutput(execCall.function.name, projectEvidenceForModel(evidenceRecord, output), args),
+        content: wrapUntrustedToolOutput(execCall.function.name, projectedWithHealHint, args),
       });
       if (toolOk) {
         // Shrunk once before the first send; later steps replay these exact bytes (I-1).
@@ -1611,6 +1597,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
 
     // Complete all assistant/tool pairs before adding user-role image messages.
+    closeUnansweredBatchCalls('batch stopped early');
     state.messages.push(...imageMessages);
 
     if (!loopHardStop && consecutiveToolFailures >= maxConsecutiveFailures) {

@@ -237,18 +237,56 @@ function invalidateResponsesState(opts: ChatCompletionOptions | undefined, reaso
   opts?.onResponsesState?.(structuredClone(state));
 }
 
+/** Validate ChatMessage turn pairing before flattening: every assistant tool_calls turn must close before the next non-tool message. */
+function validateChatToolTurns(messages: ChatMessage[]): void {
+  const turnPending = new Set<string>();
+  const seen = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'system' || message.ephemeral === true) continue;
+    if (message.role === 'tool') {
+      const id = message.tool_call_id ?? '';
+      if (!id || !turnPending.delete(id)) {
+        throw new Error('RESPONSES_TOOL_PAIR_INVALID: orphan/duplicate output');
+      }
+      continue;
+    }
+    if (turnPending.size > 0) {
+      throw new Error('RESPONSES_TOOL_PAIR_INVALID: unclosed tool call turn before next message');
+    }
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      for (const call of message.tool_calls) {
+        if (!call.id || seen.has(call.id)) {
+          throw new Error('RESPONSES_TOOL_PAIR_INVALID: duplicate/missing call id');
+        }
+        seen.add(call.id);
+        turnPending.add(call.id);
+      }
+    }
+  }
+  if (turnPending.size > 0) {
+    throw new Error('RESPONSES_TOOL_PAIR_INVALID: missing tool result; automatic re-execution disabled');
+  }
+}
+
 /** Validate complete visible history, not just a provider-state delta. Never synthesize results. */
 function validateToolPairs(items: unknown[]): void {
   const pending = new Set<string>();
   const seen = new Set<string>();
+  let collectingOutputs = false;
   for (const raw of items) {
-    const item = raw as { type?: string; call_id?: string };
+    const item = raw as { type?: string; role?: string; call_id?: string };
     if (item.type === 'function_call') {
+      if (collectingOutputs && pending.size > 0) {
+        throw new Error('RESPONSES_TOOL_PAIR_INVALID: interleaved function_call before pending outputs completed');
+      }
       if (!item.call_id || seen.has(item.call_id)) throw new Error('RESPONSES_TOOL_PAIR_INVALID: duplicate/missing call id');
       seen.add(item.call_id);
       pending.add(item.call_id);
     } else if (item.type === 'function_call_output') {
       if (!item.call_id || !pending.delete(item.call_id)) throw new Error('RESPONSES_TOOL_PAIR_INVALID: orphan/duplicate output');
+      collectingOutputs = pending.size > 0;
+    } else if (pending.size > 0 && (collectingOutputs || item.role === 'user')) {
+      throw new Error('RESPONSES_TOOL_PAIR_INVALID: turn boundary while tool outputs pending');
     }
   }
   if (pending.size) throw new Error('RESPONSES_TOOL_PAIR_INVALID: missing tool result; automatic re-execution disabled');
@@ -360,7 +398,9 @@ function buildBody(
 ): PreparedResponseBody {
   alignResponsesStateToolSchema(opts);
   const state = opts?.responsesState;
-  const fullItems = buildResponsesInput(messages.filter((message) => message.role !== 'system' && message.ephemeral !== true));
+  const durableMessages = messages.filter((message) => message.role !== 'system' && message.ephemeral !== true);
+  validateChatToolTurns(durableMessages);
+  const fullItems = buildResponsesInput(durableMessages);
   validateToolPairs(fullItems);
   const official = Boolean(openRouterMediaBase(boundary.baseUrl));
   const capability = openRouterChatCapability(boundary.baseUrl, model, opts?.catalogRoot);
@@ -443,6 +483,7 @@ function buildBody(
   if (cached && !reason && contract && !(official && state?.mode === 'provider_state')) {
     const delta = fullItems.slice(contract.prefix_items);
     body.input = state?.mode === 'client_replay' ? [...(state.replay_items ?? []), ...delta] : delta;
+    if (state?.mode === 'client_replay') validateToolPairs(body.input as unknown[]);
     if (state?.mode === 'provider_state') body.previous_response_id = state.previous_response_id;
   }
   return { body, requestItems: body.input as unknown[], fullItems, settingsHash };

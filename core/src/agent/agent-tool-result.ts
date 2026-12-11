@@ -1,9 +1,43 @@
 /**
+ * Strip runtime message envelopes (`<untrusted_content>`, `[evidence id=...]`, `[tool=...]`)
+ * added when storing tool outputs in `ChatMessage[]`, leaving the underlying tool payload.
+ */
+export function unwrapToolResultEnvelope(output: string): string {
+  let text = String(output ?? '').trim();
+  for (let pass = 0; pass < 4; pass += 1) {
+    if (text.startsWith('<untrusted_content')) {
+      const firstNl = text.indexOf('\n');
+      if (firstNl < 0) break;
+      let inner = text.slice(firstNl + 1).trim();
+      if (inner.endsWith('</untrusted_content>')) {
+        inner = inner.slice(0, -'</untrusted_content>'.length).trim();
+      }
+      if (inner.startsWith('[') && inner.includes('가져온 데이터입니다')) {
+        const bannerNl = inner.indexOf('\n');
+        if (bannerNl >= 0) inner = inner.slice(bannerNl + 1).trim();
+      }
+      text = inner;
+      continue;
+    }
+    if (text.startsWith('[evidence ') || text.startsWith('[tool=')) {
+      const nl = text.indexOf('\n');
+      if (nl < 0) break;
+      const header = text.slice(0, nl).trim();
+      if (!header.endsWith(']')) break;
+      text = text.slice(nl + 1).trim();
+      continue;
+    }
+    break;
+  }
+  return text;
+}
+
+/**
  * Canonical success check for agent tool output.
  * Several built-ins return structured JSON rather than an `ERROR:` prefix.
  */
 export function agentToolOutputOk(output: string): boolean {
-  const text = String(output ?? '').trim();
+  const text = unwrapToolResultEnvelope(output);
   if (!text) return true;
   if (text.startsWith('ERROR:')) return false;
   if (!text.startsWith('{')) return true;
@@ -50,7 +84,7 @@ export function commandFailureKind(result: {
 /** True only when a command tool reported `failure_kind: "command_failed"`. */
 export function isCommandFailureOutput(toolName: string, output: string): boolean {
   if (!COMMAND_RESULT_TOOLS.has(toolName)) return false;
-  const text = String(output ?? '').trim();
+  const text = unwrapToolResultEnvelope(output);
   if (!text.startsWith('{')) return false;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
@@ -65,6 +99,7 @@ const BODY_RESULT_TOOLS = new Set([
   'read_file', 'search_files', 'list_directory', 'query_repo_map', 'search_embeddings',
   'evidence_read', 'git_show', 'git_diff', 'git_log', 'git_blame', 'git_history_tree',
   'markitdown_convert', 'task_history_search', 'task_history_detail', 'debug_log_read',
+  'org_context_read', 'dataset_query', 'browser_read_text', 'browser_snapshot',
 ]);
 
 /**
@@ -109,7 +144,7 @@ export interface AgentToolResultSummary {
 
 /** Privacy-safe failure taxonomy: no output, paths, command, or arguments. */
 export function summarizeAgentToolResult(output: string): AgentToolResultSummary {
-  const text = String(output ?? '').trim();
+  const text = unwrapToolResultEnvelope(output);
   const lower = text.toLowerCase();
   let parsed: Record<string, unknown> | null = null;
   if (text.startsWith('{')) {

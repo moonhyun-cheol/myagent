@@ -26,6 +26,7 @@ import { resolveContextBudgets } from '../providers/model-context-limits.js';
 import type { CodeAgentOptions } from './agent-run-types.js';
 import type { EvidenceRecord } from './agent-evidence-types.js';
 import { formatEvidenceEnvelope } from './agent-evidence-store.js';
+import { COMMAND_RESULT_TOOLS, isCommandFailureOutput } from './agent-tool-result.js';
 import { TOKEN_EFFICIENCY_PRINCIPLES } from './agent-token-efficiency.js';
 import { UNTRUSTED_CONTENT_SYSTEM_RULE } from './untrusted-content.js';
 import { formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
@@ -395,7 +396,10 @@ function evidenceProjectionRequired(
   const totalLines = Math.max(1, lines.length);
   const averageCharsPerLine = Math.max(1, output.length / totalLines);
   const suggestedMaxLines = Math.max(1, Math.floor(maxChars / averageCharsPerLine));
+  const commandFailed = COMMAND_RESULT_TOOLS.has(record.tool) && isCommandFailureOutput(record.tool, output);
   return JSON.stringify({
+    ...(record.ok ? { ok: true } : { ok: false }),
+    ...(commandFailed ? { failure_kind: 'command_failed' as const } : {}),
     status: 'selection_required',
     evidenceId: record.evidenceId,
     complete: false,

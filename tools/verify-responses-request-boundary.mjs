@@ -172,11 +172,26 @@ try {
     assert.equal(body.input.find(item => item.type === 'function_call_output').output, result.content);
     assert.equal(body.input.filter(item => item.type === 'function_call').length, mode === 'provider_state' ? 0 : 1);
   });
+  const autoListAssistant = {
+    role: 'assistant',
+    content: null,
+    tool_calls: [{ id: 'auto_list_1', type: 'function', function: { name: 'list_directory', arguments: '{"path":"."}' } }],
+  };
+  const autoListResult = { role: 'tool', tool_call_id: 'auto_list_1', content: 'dir listing' };
+  const autoReadAssistant = {
+    role: 'assistant',
+    content: null,
+    tool_calls: [{ id: 'auto_read_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a"}' } }],
+  };
+  const autoReadResult = { role: 'tool', tool_call_id: 'auto_read_1', content: 'file body' };
   for (const [label, messages] of [
     ['missing result', [...initial, assistant]],
     ['orphan output', [...initial, result]],
     ['duplicate output', [...initial, assistant, result, result]],
     ['duplicate call', [...initial, assistant, assistant, result]],
+    ['interleaved assistant call before pending output', [...initial, assistant, autoListAssistant, autoListResult, result]],
+    ['interleaved multi-step auto-heal before pending output', [...initial, assistant, autoListAssistant, autoListResult, autoReadAssistant, autoReadResult, result]],
+    ['user message while tool output pending', [...initial, assistant, { role: 'user', content: 'interrupt' }, result]],
   ]) await test(`pair check: ${label} blocks before HTTP; no synthetic result`, async () => {
     const before = received.length;
     await assert.rejects(invoke(state('provider_state'), messages), /RESPONSES_TOOL_PAIR_INVALID/);

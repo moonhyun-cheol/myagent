@@ -3,7 +3,12 @@ import { consecutiveToolFailures, toolLoopMaxRepeat } from '../runtime/limits-le
 import { chatContentToText } from '../providers/openai-compatible.js';
 import type { AgentToolCall } from './tools.js';
 import { normalizeToolCall } from './tools.js';
-import { isCommandFailureOutput } from './agent-tool-result.js';
+import {
+  agentToolOutputOk,
+  isBodyToolSuccess,
+  isCommandFailureOutput,
+  unwrapToolResultEnvelope,
+} from './agent-tool-result.js';
 import { isMutatingAgentTool } from './verify-loop.js';
 
 type ToolLoopErrorClass =
@@ -96,9 +101,10 @@ function isWorkspaceMutation(toolName: string): boolean {
 }
 
 function classifyToolResult(output: string, toolName?: string): ToolLoopErrorClass {
-  const text = output.trim().toLowerCase();
+  const unwrapped = unwrapToolResultEnvelope(output);
+  const text = unwrapped.toLowerCase();
   if (!text) return 'unknown';
-  if (toolName && isCommandFailureOutput(toolName, output)) return 'command_failed';
+  if (toolName && isCommandFailureOutput(toolName, unwrapped)) return 'command_failed';
   // Soft guard reply for a repeated failing command keeps the same budget.
   if (text.includes('tool_loop_guard') && text.includes(', command_failed)')) {
     return 'command_failed';
@@ -108,7 +114,19 @@ function classifyToolResult(output: string, toolName?: string): ToolLoopErrorCla
   if (text.includes('tool_loop_guard') && text.includes(', success)')) {
     return 'success';
   }
+  if (text.includes('tool_loop_guard')) {
+    return 'validation';
+  }
   if (text.includes('already_read') || text.includes('already_searched')) {
+    return 'success';
+  }
+  // Successful body payloads (read_file, search_files, evidence_read, org_context_read, mcp_*)
+  // and structured JSON successes (e.g. passing run_tests/git_status) may contain literal
+  // words like "old_text not found", `"ok": false`, "not found", or "timeout" inside their content.
+  if (toolName && isBodyToolSuccess(toolName, unwrapped)) {
+    return 'success';
+  }
+  if (unwrapped.startsWith('{') && agentToolOutputOk(unwrapped)) {
     return 'success';
   }
   if (
