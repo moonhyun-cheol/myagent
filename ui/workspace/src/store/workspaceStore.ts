@@ -480,6 +480,8 @@ interface LiveJob {
   attachmentIds: string[];
   /** Image/video option panel snapshot for this turn (model contract validated in core). */
   mediaOptions?: { values: Record<string, string | number | boolean>; interpret: boolean };
+  /** Explicit local-session media follow-up pointer for this turn. */
+  mediaFollowUp?: { mode: 'edit' | 'new'; targetUrl?: string };
   editorPath: string;
   editorSelection: string;
   /** @ context paths for this turn. */
@@ -539,6 +541,8 @@ interface WorkspaceState {
   /** Creating the first attachment's session is not a navigation away from its text draft. */
   composerSessionPromotionId: string | null;
   composerFocusNonce: number;
+  /** WorkPanelLayout watches this to switch narrow view to the work panel when a document opens. */
+  panelFocusNonce: number;
   /** ChatPane watches this to move keyboard focus onto the conversation history after a session opens. */
   historyFocusNonce: number;
   chatScrollTurnId: string | null;
@@ -604,6 +608,9 @@ interface WorkspaceState {
   chatHistory: { sessionId: string | null; hasMore: boolean; loading: boolean };
   /** True while the latest refreshExplorer request is in flight. */
   filesLoading: boolean;
+  /** Explicit local-session media follow-up pointer ('edit' a specific generated image/video, or force 'new'). */
+  mediaFollowUp: { mode: 'edit' | 'new'; targetUrl?: string; label?: string } | null;
+  setMediaFollowUp: (next: { mode: 'edit' | 'new'; targetUrl?: string; label?: string } | null) => void;
   /** User messages waiting for the current turn to finish, in session FIFO order. */
   messageQueue: QueuedMessage[];
   /** Sessions paused after a turn so queued messages can be reviewed before continuing. */
@@ -970,6 +977,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     rec: SessionRecord,
     workspaceRootProjectId: string | null,
     membershipProjectId: string | null,
+    skillCarry?: { skillMode: string | null; skillLabel: string | null },
   ) => {
     const id = rec.id;
     cacheActiveSessionView();
@@ -987,6 +995,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       activeSessionId: id,
       composerSessionPromotionId: null,
       pendingAttachments: attachmentDrafts.get(id) ?? [],
+      mediaFollowUp: null,
       activeProjectId: rec.project_id ?? membershipProjectId,
       activeWorkspaceProjectId: workspaceRootProjectId,
       chat: [],
@@ -1005,8 +1014,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       canvasNodes: [],
       canvasEdges: [],
       ...emptyDocumentState(),
-      skillMode: null,
-      skillLabel: null,
+      skillMode: skillCarry?.skillMode ?? null,
+      skillLabel: skillCarry?.skillLabel ?? null,
     });
     cacheActiveSessionView();
     syncViewBusy();
@@ -1456,7 +1465,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       const omitPinnedInstructions = job.uiSurface === 'document-memo';
 
       const primaryMode = job.skillMode || 'chat';
-      const finalOnly = primaryMode === 'web_dev';
+      const jobModelOption = get().modelOptions.find((o) => o.id === job.model);
+      const isMediaModelJob =
+        primaryMode === 'image_gen' ||
+        jobModelOption?.category === 'image' ||
+        jobModelOption?.category === 'video';
+      // UI-S2: keep intermediate agent step tokens inside ToolActivityLog.streamPreview across all
+      // tool-plane turns (not only legacy web_dev), preventing main-bubble height thrashing.
+      let finalOnly =
+        primaryMode === 'web_dev' ||
+        (job.uiSurface !== 'document-memo' &&
+          !isMediaModelJob &&
+          job.executionPolicy.workspace_behavior !== 'ask');
       /** Cap raw model stream so previews cannot bloat the chat state. */
       const STREAM_PREVIEW_MAX = 12_000;
       let streamPreview = '';
@@ -1490,11 +1510,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             sessionId: sid,
             runId: job.runId,
             ...(job.mediaOptions ? { media_options: job.mediaOptions.values, media_options_interpret: job.mediaOptions.interpret } : {}),
+            ...(job.mediaFollowUp ? { media_follow_up_mode: job.mediaFollowUp.mode, ...(job.mediaFollowUp.targetUrl ? { media_target_url: job.mediaFollowUp.targetUrl } : {}) } : {}),
           },
           {
             signal: job.abort.signal,
             isCurrent: () => liveJobs.get(sid) === job,
             onToolActivity: (row) => {
+              finalOnly = true;
               const turn = job.chat.find((t) => t.id === job.assistantId);
               const rows = [...(turn?.toolActivity ?? [])];
               const index = rows.findIndex((item) => item.id === row.id);
@@ -1555,6 +1577,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             onExecutionPolicy: (policy) => {
               job.executionPolicy = policy.requested;
               job.effectiveExecutionPolicy = policy.effective;
+              // Plain-chat stream emits effective policy without `approval`; tool-plane always carries `approval`.
+              if (policy.effective && !('approval' in policy.effective) && primaryMode !== 'web_dev') {
+                finalOnly = false;
+                if (!content.trim() && streamPreview.trim()) {
+                  content = streamPreview;
+                  clearPreview();
+                  patchAssistant({ text: content, streamPreview: undefined });
+                }
+              }
               if (get().activeSessionId === sid) {
                 set({
                   activeExecutionPolicy: policy.requested,
@@ -1836,6 +1867,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         set({ assets: nextAssets });
       }
 
+      if ((!content.trim() || content === '작업 중…') && streamPreview.trim()) {
+        content = streamPreview;
+      }
       if (!content.trim() || content === '작업 중…') {
         finishAssistantText('(빈 응답)');
       } else {
@@ -1905,6 +1939,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     composerPrefill: null,
     composerSessionPromotionId: null,
     composerFocusNonce: 0,
+    panelFocusNonce: 0,
     historyFocusNonce: 0,
     chatScrollTurnId: null,
     chatScrollNonce: 0,
@@ -1944,6 +1979,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     sessionLoadingId: null,
     chatHistory: { sessionId: null, hasMore: false, loading: false },
     filesLoading: false,
+    mediaFollowUp: null,
+    setMediaFollowUp: (mediaFollowUp) => set({ mediaFollowUp }),
     messageQueue: loadMessageQueue(),
     queueReviewSessions: {},
     updateQueuedMessage: (id, text) => {
@@ -2586,6 +2623,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           sessionLoadingId: null,
           composerSessionPromotionId: null,
           pendingAttachments: attachmentDrafts.get(sessionId) ?? [],
+          ...(sessionChanged ? { mediaFollowUp: null } : {}),
           activeProjectId: snapshot?.activeProjectId ?? null,
           activeWorkspaceProjectId: snapshot?.activeWorkspaceProjectId ?? null,
           // Restore this conversation's model immediately; leaving the previous one in place let a
@@ -2609,6 +2647,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           sessionLoadingId: sessionId,
           composerSessionPromotionId: null,
           pendingAttachments: attachmentDrafts.get(sessionId) ?? [],
+          mediaFollowUp: null,
           activeProjectId: null,
           activeWorkspaceProjectId: null,
           // 'auto' until the refresh lands: the server applies the stored conversation model.
@@ -3252,13 +3291,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         if (active) set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: 'md/txt만 열 수 있습니다.' } : tab) });
         return;
       }
+      const revealDocumentPanel = () => {
+        try { localStorage.setItem('my-agent.work-panel-open.v1', '1'); } catch { /* optional */ }
+        return {
+          mode: 'document' as const,
+          previewPaneOpen: true,
+          panelFocusNonce: get().panelFocusNonce + 1,
+        };
+      };
       if (initialContent !== undefined) {
         const title = documentTitleFromPath(path);
         const existing = get().documentTabs.find(
           (tab) => tab.source === 'import' && tab.title === title && tab.content === initialContent,
         );
         if (existing) {
-          set({ activeDocumentTabId: existing.id, mode: 'document' });
+          set({ activeDocumentTabId: existing.id, ...revealDocumentPanel() });
           return;
         }
         const tab: DocumentTab = {
@@ -3279,7 +3326,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         set({
           documentTabs: [...withoutActiveBlankDraft(get()), tab],
           activeDocumentTabId: tab.id,
-          mode: 'document',
+          ...revealDocumentPanel(),
         });
         return;
       }
@@ -3288,14 +3335,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (!get().filesRoot) await get().refreshExplorer();
       if (!get().filesRoot) {
         const active = activeDocumentTab(get());
-        if (active) set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '작업 폴더를 먼저 연결하세요.' } : tab), mode: 'document' });
+        if (active) {
+          set({
+            documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '작업 폴더를 먼저 연결하세요.' } : tab),
+            ...revealDocumentPanel(),
+          });
+        }
         return;
       }
       const existing = get().documentTabs.find(
         (tab) => tab.source === 'workspace' && tab.path?.toLowerCase() === path.toLowerCase(),
       );
       if (existing) {
-        set({ activeDocumentTabId: existing.id, mode: 'document' });
+        set({ activeDocumentTabId: existing.id, ...revealDocumentPanel() });
         return;
       }
       try {
@@ -3318,12 +3370,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         set({
           documentTabs: [...withoutActiveBlankDraft(get()), tab],
           activeDocumentTabId: tab.id,
-          mode: 'document',
+          ...revealDocumentPanel(),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const active = activeDocumentTab(get());
-        if (active) set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: message } : tab), mode: 'document' });
+        if (active) set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: message } : tab), ...revealDocumentPanel() });
       }
     },
     saveDocument: async () => {
@@ -3354,10 +3406,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         t.source === 'draft' && !t.dirty && !t.content.trim() && t.memos.length === 0 && t.view === 'preview'
       ));
       const tab: DocumentTab = { ...newDraftDocumentTab(kept), view: 'rendered' };
+      try { localStorage.setItem('my-agent.work-panel-open.v1', '1'); } catch { /* optional */ }
       set({
         documentTabs: [...kept, tab],
         activeDocumentTabId: tab.id,
         mode: 'document',
+        previewPaneOpen: true,
+        panelFocusNonce: get().panelFocusNonce + 1,
       });
     },
     saveDocumentToProject: async (relPath) => {
@@ -3494,10 +3549,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       });
     },
     syncDocumentTabsFromMutations: async (paths) => {
-      const docPaths = [...new Set(paths.map((p) => normalizeRelPath(p)).filter(isAiDocumentOpenPath))];
-      if (!docPaths.length) return;
+      const normalizedPaths = [...new Set(paths.map((p) => normalizeRelPath(p)).filter(Boolean))];
+      if (!normalizedPaths.length) return;
       let activated: string | null = null;
-      for (const path of docPaths) {
+      for (const path of normalizedPaths) {
+        // DOC-2: any already-open workspace document tab must refresh / protect dirty edits regardless of folder.
         const existing = get().documentTabs.find(
           (tab) => tab.source === 'workspace' && tab.path?.toLowerCase() === path.toLowerCase(),
         );
@@ -3547,6 +3603,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }
           continue;
         }
+        if (!isAiDocumentOpenPath(path)) continue;
         await get().openDocumentPath(path);
         if (!activated) activated = path;
       }
@@ -3554,7 +3611,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         const tab = get().documentTabs.find(
           (item) => item.source === 'workspace' && item.path?.toLowerCase() === activated!.toLowerCase(),
         );
-        if (tab) set({ activeDocumentTabId: tab.id, mode: 'document' });
+        if (tab) {
+          try { localStorage.setItem('my-agent.work-panel-open.v1', '1'); } catch { /* optional */ }
+          set({
+            activeDocumentTabId: tab.id,
+            mode: 'document',
+            previewPaneOpen: true,
+            panelFocusNonce: get().panelFocusNonce + 1,
+          });
+        }
       }
     },
     openLastDump: async () => {
@@ -3885,6 +3950,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           ? { ...basePolicy, workspace_behavior: 'ask' as const }
           : basePolicy;
 
+      const activeMediaFollowUp = get().mediaFollowUp;
       const job: LiveJob = {
         sessionId: sid,
         runId: crypto.randomUUID(),
@@ -3900,6 +3966,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         effectiveExecutionPolicy: null,
         attachmentIds,
         mediaOptions: mediaOptionsForRequest(model, get().modelOptions.find((o) => o.id === model)?.media_options),
+        ...(activeMediaFollowUp
+          ? { mediaFollowUp: { mode: activeMediaFollowUp.mode, targetUrl: activeMediaFollowUp.targetUrl } }
+          : {}),
         editorPath:
           get().mode === 'document'
             ? activeDocumentTab(get())?.path || ''
@@ -3920,6 +3989,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       set({
         pendingAttachments: [],
         pendingContextPaths: [],
+        mediaFollowUp: null,
         sessionPhases: { ...get().sessionPhases, [sid]: 'running' },
         chat,
         busy: true,
@@ -3934,6 +4004,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (!sid || get().busy) return;
       const turn = get().chat.find((t) => t.id === assistantTurnId);
       if (!turn || turn.role !== 'assistant' || !turn.planBuildOffer || turn.planBuilt) return;
+      const priorSkillMode = get().skillMode;
+      const priorSkillLabel = get().skillLabel;
 
       // Server cuts the PLAN block, creates the Agent conversation and copies the Locked P0.
       const handoff = await createPlanBuildHandoff(sid, opts);
@@ -3951,7 +4023,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       ++navigationRevision;
       setStoredSessionId(handoff.rec.id);
-      activateCreatedSession(handoff.rec, handoff.workspaceRootProjectId, handoff.rec.project_id ?? null);
+      activateCreatedSession(
+        handoff.rec,
+        handoff.workspaceRootProjectId,
+        handoff.rec.project_id ?? null,
+        { skillMode: priorSkillMode, skillLabel: priorSkillLabel },
+      );
       await get().sendAiMessage(handoff.buildMessage);
     },
 

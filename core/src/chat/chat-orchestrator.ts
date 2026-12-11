@@ -599,7 +599,13 @@ export class ChatOrchestrator {
         routing,
         resolved,
         model: videoModel,
-        mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
+        signal: runSignal,
+        mediaOptions: {
+          panel: req.media_options,
+          interpret: req.media_options_interpret,
+          followUpMode: req.media_follow_up_mode,
+          targetUrl: req.media_target_url,
+        },
         pickerModelIds: loadUserOverrides(this.configPath).company_model_ids,
         cloudChat: this.cloudChat,
         attachments: this.attachments,
@@ -652,7 +658,12 @@ export class ChatOrchestrator {
         resolved,
         attachmentIds: req.attachments ?? [],
         signal: runSignal,
-        mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
+        mediaOptions: {
+          panel: req.media_options,
+          interpret: req.media_options_interpret,
+          followUpMode: req.media_follow_up_mode,
+          targetUrl: req.media_target_url,
+        },
       });
     }
 
@@ -771,15 +782,6 @@ export class ChatOrchestrator {
       sessionId,
       { cqrRoot: this.cqrRoot },
     );
-    histBudget = buildSessionHistoryBudgetOpts({
-      cqrRoot: this.cqrRoot,
-      sessionId,
-      modelId: histModelId,
-      debit: {
-        visionImageCount: imageDataUrls.length,
-        attachmentChars: attachmentCtx ? String(attachmentCtx).length : 0,
-      },
-    });
     const workspaceCtx = buildWorkspaceContext(
       this.configPath,
       this.sessionStore,
@@ -788,16 +790,25 @@ export class ChatOrchestrator {
       sessionId,
       routing.mode,
     );
+    histBudget = buildSessionHistoryBudgetOpts({
+      cqrRoot: this.cqrRoot,
+      sessionId,
+      modelId: histModelId,
+      debit: {
+        visionImageCount: imageDataUrls.length,
+        attachmentChars: attachmentCtx ? String(attachmentCtx).length : 0,
+        fixedPromptChars:
+          (systemPrompt ? String(systemPrompt).length : 0) +
+          (workspaceCtx ? String(workspaceCtx).length : 0),
+      },
+    });
     const hasWorkspaceContext = Boolean(workspaceCtx);
     const mergedCtx = [attachmentCtx, workspaceCtx].filter(Boolean).join('\n\n');
     const recentForHistory = this.sessionStore
       .recentMessages(sessionId, getHistoryTurns(process.env, histBudget))
       .slice(0, -1);
-    const historySource = isOrgSkillMode(routing.mode)
-      ? recentForHistory.filter((m) => m.mode === routing.mode)
-      : recentForHistory;
     const history = applyHistoryContentBudget(
-      sanitizeHistoryForModel(historySource),
+      sanitizeHistoryForModel(recentForHistory),
       process.env,
       histBudget,
     );
@@ -997,7 +1008,12 @@ export class ChatOrchestrator {
           resolved,
           model: requestedVideo,
           signal,
-          mediaOptions: { panel: req.media_options, interpret: req.media_options_interpret },
+          mediaOptions: {
+            panel: req.media_options,
+            interpret: req.media_options_interpret,
+            followUpMode: req.media_follow_up_mode,
+            targetUrl: req.media_target_url,
+          },
           pickerModelIds: loadUserOverrides(this.configPath).company_model_ids,
           cloudChat: this.cloudChat,
           attachments: this.attachments,
@@ -1718,15 +1734,6 @@ export class ChatOrchestrator {
       sessionId,
       { cqrRoot: this.cqrRoot },
     );
-    histBudget = buildSessionHistoryBudgetOpts({
-      cqrRoot: this.cqrRoot,
-      sessionId,
-      modelId: histModelId,
-      debit: {
-        visionImageCount: imageDataUrls.length,
-        attachmentChars: attachmentCtx ? String(attachmentCtx).length : 0,
-      },
-    });
     sseEvent(res, { type: 'status', text: statusLabelForMode(routing.mode) });
     const workspaceCtx = buildWorkspaceContext(
       this.configPath,
@@ -1736,16 +1743,25 @@ export class ChatOrchestrator {
       sessionId,
       routing.mode,
     );
+    histBudget = buildSessionHistoryBudgetOpts({
+      cqrRoot: this.cqrRoot,
+      sessionId,
+      modelId: histModelId,
+      debit: {
+        visionImageCount: imageDataUrls.length,
+        attachmentChars: attachmentCtx ? String(attachmentCtx).length : 0,
+        fixedPromptChars:
+          (systemPrompt ? String(systemPrompt).length : 0) +
+          (workspaceCtx ? String(workspaceCtx).length : 0),
+      },
+    });
     const hasWorkspaceContext = Boolean(workspaceCtx);
     const mergedCtx = [attachmentCtx, workspaceCtx].filter(Boolean).join('\n\n');
     const recentForHistory = this.sessionStore
       .recentMessages(sessionId, getHistoryTurns(process.env, histBudget))
       .slice(0, -1);
-    const historySource = isOrgSkillMode(routing.mode)
-      ? recentForHistory.filter((m) => m.mode === routing.mode)
-      : recentForHistory;
     const history = applyHistoryContentBudget(
-      sanitizeHistoryForModel(historySource),
+      sanitizeHistoryForModel(recentForHistory),
       process.env,
       histBudget,
     );
@@ -2116,13 +2132,77 @@ export class ChatOrchestrator {
   }
 
   /**
+   * Stateless lightweight Q&A for Document sticky memos (DOC-7 / R-620).
+   * Does not append to sessions.sqlite messages, touch Responses continuation state,
+   * or load 185k organization manuals / workspace tool instructions.
+   */
+  async handleDocumentMemo(
+    input: { selection: string; question: string; documentPath?: string; model?: string },
+    sessionId: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ answer: string; model: string }> {
+    const selection = String(input.selection ?? '').trim().slice(0, 16_000);
+    const question = String(input.question ?? '').trim().slice(0, 2_000) || '이 부분 짧게 설명해 줘.';
+    if (!selection) throw new Error('선택 구간이 비어 있습니다.');
+    const pref = resolveRequestedModelForSession(this.sessionStore, this.projectStore, sessionId, input.model);
+    const resolved = await resolveChatModelAsync(
+      pref,
+      this.modelRegistry,
+      loadUserOverrides(this.configPath),
+      this.providerStore,
+      { mode: 'chat', hasAttachments: false },
+    );
+    const docHeader = input.documentPath?.trim() ? `문서 경로: ${input.documentPath.trim()}\n` : '';
+    const userPrompt = `${docHeader}선택 구간:\n"""\n${selection}\n"""\n\n질문: ${question}`;
+    const memoSystem =
+      '사용자가 문서에서 선택한 구간에 대한 보조 메모 질문입니다. 제공된 선택 구간만 근거로 한국어 Markdown으로 짧고 명확하게 답하세요. 파일 수정이나 명령 실행은 수행할 수 없으니 제안만 적으세요.';
+
+    if (resolved.route.type === 'provider') {
+      const { providerId, modelId } = resolved.route;
+      const out = await withLlmUsageContext(
+        { cqrRoot: this.cqrRoot, sessionId, providerId },
+        () =>
+          this.cloudChat.complete(providerId, userPrompt, undefined, [], memoSystem, {
+            modelId,
+            signal: opts?.signal,
+            reasoningEffort: 'low',
+            skipDefaultSystemInstruction: true,
+          }),
+      );
+      return { answer: out.content.trim() || '답변이 비어 있습니다.', model: out.model };
+    }
+    if (resolved.route.type === 'local') {
+      const out = await this.localChat.complete(
+        resolved.route.path,
+        resolved.route.filename,
+        userPrompt,
+        undefined,
+        [],
+        memoSystem,
+        false,
+      );
+      return { answer: out.content.trim() || '답변이 비어 있습니다.', model: out.model };
+    }
+    return {
+      answer: resolved.route.type === 'stub' ? resolved.route.reason : '모델을 선택하세요.',
+      model: resolved.display,
+    };
+  }
+
+  /**
    * An image model selected in the composer generates images: route the turn to the
    * dedicated image_gen handler before any Agent/tool-plane check (like video models do).
-   * Only plain LLM chat routes are rewritten; dedicated modes keep their own handlers.
+   * Plain LLM chat and selectable skill modes honour explicit media model choices.
    */
   private async resolveMediaRoute(routing: RouteDecision, req: ChatRequest, sessionId: string): Promise<{ routing: RouteDecision; videoModel?: VideoModelDef }> {
     const mode = routing.mode;
-    if (!['chat', 'code_agent', 'web_dev', 'image_gen'].includes(mode)) return { routing };
+    if (
+      !['chat', 'code_agent', 'web_dev', 'image_gen'].includes(mode) &&
+      !isUserSkillMode(mode) &&
+      !isOrgSkillMode(mode)
+    ) {
+      return { routing };
+    }
     const pref = resolveRequestedModelForSession(this.sessionStore, this.projectStore, sessionId, req.model);
     const resolved = resolveChatModel(pref, this.modelRegistry, loadUserOverrides(this.configPath), this.providerStore, { mode });
     if (resolved.route.type !== 'provider') return { routing };

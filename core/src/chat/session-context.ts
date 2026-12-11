@@ -212,8 +212,9 @@ export function shouldAttachWorkspaceContext(
     mode === 'image_gen' ||
     mode === 'deep_research' ||
     mode === 'automaton_direct' ||
-    isSkillChatMode(mode) ||
-    isUserSkillMode(mode)
+    mode === 'browser_automation' ||
+    mode === 'browser_agent' ||
+    mode === 'web_crawl'
   ) {
     return false;
   }
@@ -222,7 +223,14 @@ export function shouldAttachWorkspaceContext(
   if (mode === 'web_dev') {
     return Boolean(resolveWorkspaceRootForSession(sessionStore, projectStore, sessionId));
   }
-  if (mode !== 'chat') return false;
+  if (
+    mode !== 'chat' &&
+    !isSkillChatMode(mode) &&
+    !isUserSkillMode(mode) &&
+    !mode.startsWith('org:')
+  ) {
+    return false;
+  }
   return scope === 'general_project' || scope === 'workspace_tree'
     || Boolean(resolveWorkspaceRootForSession(sessionStore, projectStore, sessionId));
 }

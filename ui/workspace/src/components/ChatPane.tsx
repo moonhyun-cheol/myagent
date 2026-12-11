@@ -372,6 +372,10 @@ export function ChatPane() {
   const pendingContextPaths = useWorkspaceStore((s) => s.pendingContextPaths);
   const addContextPath = useWorkspaceStore((s) => s.addContextPath);
   const removeContextPath = useWorkspaceStore((s) => s.removeContextPath);
+  const mediaFollowUp = useWorkspaceStore((s) => s.mediaFollowUp);
+  const setMediaFollowUp = useWorkspaceStore((s) => s.setMediaFollowUp);
+  const openDocumentPath = useWorkspaceStore((s) => s.openDocumentPath);
+  const filesRoot = useWorkspaceStore((s) => s.filesRoot);
   const previewPaneOpen = useWorkspaceStore((s) => s.previewPaneOpen);
   const setPreviewPaneOpen = useWorkspaceStore((s) => s.setPreviewPaneOpen);
   const activeFileId = useWorkspaceStore((s) => s.activeFileId);
@@ -759,7 +763,10 @@ export function ChatPane() {
   }, [historyFocusNonce]);
   const openedSessionRef = useRef<string | null>(null);
   const turnAnchorRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const answerAnchorRefs = useRef<Map<string, HTMLElement>>(new Map());
   const wasBusyRef = useRef(false);
+  const userScrolledAwayRef = useRef(false);
+  const [completedAnswerJumpId, setCompletedAnswerJumpId] = useState<string | null>(null);
   const chatPaneRef = useRef<HTMLElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -870,10 +877,37 @@ export function ChatPane() {
     const scroller = scrollRef.current;
     const anchor = turnAnchorRefs.current.get(turnId);
     if (!scroller || !anchor) return;
-    // Place the turn just under the top of the viewport (Cursor-style), not at absolute bottom.
-    const top = anchor.offsetTop - 12;
-    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    const delta = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta - 12), behavior: 'smooth' });
   }, []);
+
+  const pinAnswerStartNearTop = useCallback((turnId: string | null) => {
+    if (!turnId) return;
+    const scroller = scrollRef.current;
+    const anchor = answerAnchorRefs.current.get(turnId) ?? turnAnchorRefs.current.get(turnId);
+    if (!scroller || !anchor) return;
+    const delta = anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta - 16), behavior: 'smooth' });
+  }, []);
+
+  const hasSessionGeneratedMedia = useMemo(
+    () =>
+      visibleChat.some(
+        (t) =>
+          t.role === 'assistant' &&
+          t.imageUrls?.some((u) => u.startsWith('/outputs/images/') || u.startsWith('/outputs/videos/')),
+      ),
+    [visibleChat],
+  );
+  const isSelectedMediaModel =
+    selectedModelOption?.category === 'image' || selectedModelOption?.category === 'video';
+
+  const handleOpenChatDocumentPath = useCallback(
+    (relPath: string) => {
+      void openDocumentPath(relPath);
+    },
+    [openDocumentPath],
+  );
 
   // Restore each conversation to the position last viewed on this PC. A conversation
   // without saved state still opens at its latest turn, preserving the first-open behavior.
@@ -897,7 +931,27 @@ export function ChatPane() {
     // An empty, newly-created conversation has no meaningful viewport yet. Persisting
     // scrollTop=0 here would make its first populated view look like a restored session.
     if (!sessionId || !scroller || !hasChatTurns) return;
-    const remember = () => writeChatScrollPosition(sessionId, scroller.scrollTop);
+    const remember = () => {
+      writeChatScrollPosition(sessionId, scroller.scrollTop);
+      if (useWorkspaceStore.getState().busy && latestAssistantTurnId) {
+        const turnEl = turnAnchorRefs.current.get(latestAssistantTurnId);
+        if (turnEl) {
+          const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+          // Mark scrolled-away only when the user intentionally scrolled at least ~1 viewport above the active turn.
+          userScrolledAwayRef.current = scroller.scrollTop + scroller.clientHeight < turnTop - 80;
+        }
+      }
+      if (completedAnswerJumpId) {
+        const answerEl = answerAnchorRefs.current.get(completedAnswerJumpId);
+        if (answerEl) {
+          const rect = answerEl.getBoundingClientRect();
+          const scrollerRect = scroller.getBoundingClientRect();
+          if (rect.top >= scrollerRect.top - 40 && rect.top <= scrollerRect.bottom) {
+            setCompletedAnswerJumpId(null);
+          }
+        }
+      }
+    };
     scroller.addEventListener('scroll', remember, { passive: true });
     window.addEventListener('beforeunload', remember);
     return () => {
@@ -908,7 +962,7 @@ export function ChatPane() {
       scroller.removeEventListener('scroll', remember);
       window.removeEventListener('beforeunload', remember);
     };
-  }, [activeSessionId, hasChatTurns]);
+  }, [activeSessionId, hasChatTurns, latestAssistantTurnId, completedAnswerJumpId]);
 
   const flashPasteHint = useCallback((msg: string) => {
     setPasteHint(msg);
@@ -1133,16 +1187,36 @@ export function ChatPane() {
   );
 
   // On answer start: jump to the new turn / thinking log (near top), never chase absolute bottom.
-  // Streaming updates no longer force-scroll, so a scrolled-up view stays put.
+  // UI-S1: On completion (!busy && wasBusyRef), ToolActivityLog folds (outerOpen=false); scroll
+  // right to the start of the final LLM answer below the folded log unless user scrolled up to read history.
   useEffect(() => {
     const started = busy && !wasBusyRef.current;
+    const finished = !busy && wasBusyRef.current;
     wasBusyRef.current = busy;
-    if (!started) return;
-    const pinId = latestUserTurnId ?? latestAssistantTurnId;
-    // Wait a frame so the new DOM nodes exist.
-    const raf = window.requestAnimationFrame(() => pinTurnNearTop(pinId));
-    return () => window.cancelAnimationFrame(raf);
-  }, [busy, latestAssistantTurnId, latestUserTurnId, pinTurnNearTop]);
+    if (started) {
+      userScrolledAwayRef.current = false;
+      setCompletedAnswerJumpId(null);
+      const pinId = latestUserTurnId ?? latestAssistantTurnId;
+      const raf = window.requestAnimationFrame(() => pinTurnNearTop(pinId));
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (finished && latestAssistantTurnId) {
+      const targetId = latestAssistantTurnId;
+      if (userScrolledAwayRef.current) {
+        setCompletedAnswerJumpId(targetId);
+        return;
+      }
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        // Second frame guarantees ToolActivityLog's live->false collapse has committed & reflowed.
+        raf2 = window.requestAnimationFrame(() => pinAnswerStartNearTop(targetId));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+  }, [busy, latestAssistantTurnId, latestUserTurnId, pinTurnNearTop, pinAnswerStartNearTop]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1998,6 +2072,24 @@ export function ChatPane() {
                         )}
                         {missingVideoUrls.has(url) ? null : (
                         <div className="flex justify-end gap-3 px-2 py-1">
+                          {turn.role === 'assistant' && url.startsWith('/outputs/videos/') ? (
+                            <button
+                              type="button"
+                              data-video-followup
+                              className="text-xs text-accent hover:underline"
+                              onClick={() => {
+                                setMediaFollowUp({
+                                  mode: 'edit',
+                                  targetUrl: url,
+                                  label: `이전 동영상 (${url.split('/').pop() || 'video.mp4'})`,
+                                });
+                                draftInputRef.current?.focus();
+                                flashPasteHint('이 동영상의 프롬프트에 이어서 수정하도록 지정했습니다. 바꿀 내용을 적어 보내세요.');
+                              }}
+                            >
+                              이어서 수정
+                            </button>
+                          ) : null}
                           <a
                             href={url}
                             download={videoSaveName()}
@@ -2065,30 +2157,47 @@ export function ChatPane() {
                         />
                       </button>
                       {turn.role === 'assistant' ? (
-                        <div className="flex justify-end px-2 py-1">
-                          <button
-                            type="button"
-                            data-image-followup
-                            className="text-xs text-muted hover:text-text"
-                            onClick={async () => {
-                              // Puts this generated image on the composer as an attachment so the
-                              // next request edits it explicitly (no model judgment needed).
-                              try {
-                                const res = await fetch(url);
-                                if (!res.ok) throw new Error(String(res.status));
-                                const blob = await res.blob();
-                                const name = url.split('/').pop() || 'image.png';
-                                await useWorkspaceStore.getState().uploadFiles([
-                                  new File([blob], name, { type: blob.type || 'image/png' }),
-                                ]);
-                                flashPasteHint('이미지를 입력창에 첨부했습니다. 바꿀 내용을 적어 보내세요.');
-                              } catch (err) {
-                                flashPasteHint(`이미지 첨부 실패: ${err instanceof Error ? err.message : String(err)}`);
-                              }
-                            }}
-                          >
-                            추가 작업
-                          </button>
+                        <div className="flex justify-end gap-3 px-2 py-1">
+                          {url.startsWith('/outputs/images/') ? (
+                            <button
+                              type="button"
+                              data-image-followup
+                              className="text-xs text-accent hover:underline"
+                              onClick={() => {
+                                setMediaFollowUp({
+                                  mode: 'edit',
+                                  targetUrl: url,
+                                  label: `선택 이미지 (${url.split('/').pop() || 'image.png'})`,
+                                });
+                                draftInputRef.current?.focus();
+                                flashPasteHint('선택한 이미지를 기준으로 이어서 수정합니다. 바꿀 내용을 적어 보내세요.');
+                              }}
+                            >
+                              이어서 수정
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              data-image-followup
+                              className="text-xs text-muted hover:text-text"
+                              onClick={async () => {
+                                try {
+                                  const res = await fetch(url);
+                                  if (!res.ok) throw new Error(String(res.status));
+                                  const blob = await res.blob();
+                                  const name = url.split('/').pop() || 'image.png';
+                                  await useWorkspaceStore.getState().uploadFiles([
+                                    new File([blob], name, { type: blob.type || 'image/png' }),
+                                  ]);
+                                  flashPasteHint('이미지를 입력창에 첨부했습니다. 바꿀 내용을 적어 보내세요.');
+                                } catch (err) {
+                                  flashPasteHint(`이미지 첨부 실패: ${err instanceof Error ? err.message : String(err)}`);
+                                }
+                              }}
+                            >
+                              추가 작업
+                            </button>
+                          )}
                         </div>
                       ) : null}
                       </div>
@@ -2145,13 +2254,29 @@ export function ChatPane() {
                     </div>
                   </div>
                 ) : null}
-                {!turn.text || turn.text === '작업 중…'
-                  ? busy && turn.role === 'assistant' && !turn.imageUrls?.length
-                    ? <>작업 중 · <LiveDuration startedAt={turn.startedAt} live={busy} /></>
-                    : ''
-                  : turn.role === 'assistant'
-                    ? <MessageMarkdown text={turn.text} onOpenUrl={openExternalUrl} copyText={copyMarkdownText} />
-                    : renderMessageText(turn.text)}
+                <div
+                  data-assistant-answer-start={turn.role === 'assistant' ? turn.id : undefined}
+                  ref={(el) => {
+                    if (turn.role !== 'assistant') return;
+                    if (el) answerAnchorRefs.current.set(turn.id, el);
+                    else answerAnchorRefs.current.delete(turn.id);
+                  }}
+                >
+                  {!turn.text || turn.text === '작업 중…'
+                    ? busy && turn.role === 'assistant' && !turn.imageUrls?.length
+                      ? <>작업 중 · <LiveDuration startedAt={turn.startedAt} live={busy} /></>
+                      : ''
+                    : turn.role === 'assistant'
+                      ? (
+                        <MessageMarkdown
+                          text={turn.text}
+                          onOpenUrl={openExternalUrl}
+                          copyText={copyMarkdownText}
+                          onOpenDocumentPath={filesRoot ? handleOpenChatDocumentPath : undefined}
+                        />
+                      )
+                      : renderMessageText(turn.text)}
+                </div>
                 {turn.role === 'assistant'
                 && turn.planBuildOffer
                 && !turn.planBuilt
@@ -2349,6 +2474,22 @@ export function ChatPane() {
               }}
             />
           ) : null}
+          {completedAnswerJumpId ? (
+            <div className="mb-2 flex justify-center">
+              <button
+                type="button"
+                data-testid="jump-to-completed-answer"
+                className="inline-flex items-center gap-1 rounded-full border border-accent/50 bg-panel px-3 py-1 text-xs font-medium text-accent shadow-md hover:bg-panel-2"
+                onClick={() => {
+                  const target = completedAnswerJumpId;
+                  setCompletedAnswerJumpId(null);
+                  pinAnswerStartNearTop(target);
+                }}
+              >
+                완료된 답변 시작점으로 이동 ↓
+              </button>
+            </div>
+          ) : null}
           {pasteHint ? (
             <p className="mb-2 text-[11px] text-warning">{pasteHint}</p>
           ) : null}
@@ -2458,6 +2599,66 @@ export function ChatPane() {
                     </div>
                   );
                 })}
+              </div>
+            ) : null}
+            {mediaFollowUp || (isSelectedMediaModel && hasSessionGeneratedMedia && pendingAttachments.length === 0) ? (
+              <div
+                className="composer-meta-row flex flex-wrap items-center justify-between gap-2 px-3 pb-1 pt-2 text-[11px]"
+                data-testid="media-followup-bar"
+              >
+                {mediaFollowUp ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/10 px-2.5 py-1 text-accent">
+                    <span>
+                      {mediaFollowUp.mode === 'edit'
+                        ? `이어서 수정 · ${mediaFollowUp.label || '직전 생성 결과'}`
+                        : '새로 만들기 · 이전 결과 미참조'}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded px-1 text-muted hover:bg-ink hover:text-text"
+                      aria-label="이어서 수정 설정 해제"
+                      onClick={() => setMediaFollowUp(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-muted">이전 생성 결과가 있습니다 · 방식을 직접 지정하면 판정 AI 없이 바로 실행됩니다</span>
+                )}
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={mediaFollowUp?.mode === 'edit'}
+                    className={`rounded-md border px-2 py-0.5 ${
+                      mediaFollowUp?.mode === 'edit'
+                        ? 'border-accent bg-accent/15 text-accent font-medium'
+                        : 'border-line text-muted hover:text-text'
+                    }`}
+                    onClick={() =>
+                      setMediaFollowUp(
+                        mediaFollowUp?.mode === 'edit' && !mediaFollowUp.targetUrl
+                          ? null
+                          : { mode: 'edit', label: '직전 생성 결과' },
+                      )
+                    }
+                  >
+                    직전 결과 이어서 수정
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mediaFollowUp?.mode === 'new'}
+                    className={`rounded-md border px-2 py-0.5 ${
+                      mediaFollowUp?.mode === 'new'
+                        ? 'border-accent bg-accent/15 text-accent font-medium'
+                        : 'border-line text-muted hover:text-text'
+                    }`}
+                    onClick={() =>
+                      setMediaFollowUp(mediaFollowUp?.mode === 'new' ? null : { mode: 'new' })
+                    }
+                  >
+                    새로 만들기
+                  </button>
+                </div>
               </div>
             ) : null}
             <textarea

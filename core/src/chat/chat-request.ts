@@ -20,6 +20,14 @@ export function parseChatRequest(raw: string): ChatRequest {
   doc.omit_pinned_instructions = doc.omit_pinned_instructions === true ? true : undefined;
   doc.media_options = sanitizeRequestOptions(doc.media_options);
   doc.media_options_interpret = doc.media_options_interpret === true ? true : undefined;
+  doc.media_follow_up_mode =
+    doc.media_follow_up_mode === 'edit' || doc.media_follow_up_mode === 'new' || doc.media_follow_up_mode === 'auto'
+      ? doc.media_follow_up_mode
+      : undefined;
+  const rawTargetUrl = typeof doc.media_target_url === 'string' ? doc.media_target_url.trim() : '';
+  doc.media_target_url = /^\/outputs\/(?:images|videos)\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp|gif|mp4|webm)$/i.test(rawTargetUrl)
+    ? rawTargetUrl
+    : undefined;
   return doc;
 }
 

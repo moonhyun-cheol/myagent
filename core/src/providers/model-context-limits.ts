@@ -346,6 +346,8 @@ export type BudgetDebitOpts = {
   visionImageCount?: number;
   /** Extra attachment text chars to debit from compress/tool budgets. */
   attachmentChars?: number;
+  /** System prompt + workspace context chars debited from plain-chat history budget. */
+  fixedPromptChars?: number;
 };
 
 /**
@@ -374,9 +376,10 @@ export function resolveContextBudgets(
 
   const visionN = Math.max(0, Math.floor(Number(debit.visionImageCount) || 0));
   const attachChars = Math.max(0, Math.floor(Number(debit.attachmentChars) || 0));
+  const fixedChars = Math.max(0, Math.floor(Number(debit.fixedPromptChars) || 0));
   const perImage = doc.per_image_reserve_chars || 2_000;
   const visionDebit = visionN * perImage;
-  const totalDebit = visionDebit + attachChars;
+  const totalDebit = visionDebit + attachChars + fixedChars;
 
   const historyCompressChars = Math.max(
     2_000,
@@ -435,12 +438,18 @@ export function buildContextBudgetSnapshot(input: {
   debit?: BudgetDebitOpts;
   env?: NodeJS.ProcessEnv;
 }): ContextBudgetSnapshot {
-  const budgets = resolveContextBudgets(input.modelId, input.env ?? process.env, input.debit);
+  const env = input.env ?? process.env;
+  const budgets = resolveContextBudgets(input.modelId, env, input.debit);
+  const fullBudgets = input.debit ? resolveContextBudgets(input.modelId, env) : budgets;
+  const debitChars =
+    Math.max(0, Math.floor(Number(input.debit?.attachmentChars) || 0)) +
+    Math.max(0, Math.floor(Number(input.debit?.fixedPromptChars) || 0)) +
+    Math.max(0, Math.floor(Number(input.debit?.visionImageCount) || 0)) * budgets.perImageReserveChars;
   const mismatch = getContextLimitMismatch(input.modelId);
   return {
     modelId: input.modelId ?? null,
-    usedChars: Math.max(0, Math.floor(input.usedChars)),
-    budgetChars: budgets.historyCompressChars,
+    usedChars: Math.max(0, Math.floor(input.usedChars)) + debitChars,
+    budgetChars: fullBudgets.historyCompressChars,
     contextLength: budgets.contextLength,
     effectiveContextLength: budgets.effectiveContextLength,
     compressed: Boolean(input.compressed),

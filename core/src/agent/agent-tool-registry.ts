@@ -8,7 +8,11 @@ import {
   CODE_AGENT_TOOLS,
   DEBUG_AGENT_TOOLS,
 } from './agent-tool-definitions.js';
-import { getCodeAgentToolsForPack, type AgentToolPack } from './agent-tool-pack.js';
+import {
+  getCodeAgentToolsForPack,
+  WEB_READ_ONLY_EXCLUDED_TOOL_NAMES,
+  type AgentToolPack,
+} from './agent-tool-pack.js';
 import { listEnabledPluginToolDefinitions } from './agent-plugin-store.js';
 import { listUserMcpToolDefinitions } from './user-mcp.js';
 import { mutatingToolNames } from './agent-runtime-facts.js';
@@ -98,7 +102,11 @@ export function getCodeAgentToolsByPack(
 ): AgentToolDefinition[] {
   const packTools = getCodeAgentToolsForPack(pack, true, cqrRoot);
   // No-folder chats: fixed built-in set only (plugins/MCP may touch files or processes).
-  if (pack === 'web') return packTools;
+  if (pack === 'web') {
+    return opts?.workspaceBehavior === 'plan'
+      ? packTools.filter((t) => !WEB_READ_ONLY_EXCLUDED_TOOL_NAMES.has(t.function.name))
+      : packTools;
+  }
   // Debug tools follow the explicitly selected behavior, never message wording.
   const base = opts?.workspaceBehavior === 'debug' && pack !== 'browser'
     ? [...packTools, ...DEBUG_AGENT_TOOLS]

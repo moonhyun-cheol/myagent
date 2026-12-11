@@ -34,6 +34,14 @@ export function WorkPanelLayout({ open, onClose, chat, panel }: {
       setNarrowView('chat');
     }
   }, [composerFocusNonce]);
+  const panelFocusNonce = useWorkspaceStore((s) => s.panelFocusNonce);
+  const lastPanelNonce = useRef(panelFocusNonce);
+  useEffect(() => {
+    if (panelFocusNonce !== lastPanelNonce.current) {
+      lastPanelNonce.current = panelFocusNonce;
+      setNarrowView('panel');
+    }
+  }, [panelFocusNonce]);
   const narrow = available < MIN_CHAT + MIN_PANEL + HANDLE;
   const max = Math.max(MIN_PANEL, available - MIN_CHAT - HANDLE);
   const width = Math.min(max, Math.max(MIN_PANEL, preferred ?? available * .45));

@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidBlock } from './MermaidBlock';
@@ -14,6 +14,45 @@ export function safeMarkdownUrl(value: string): string {
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
   } catch { return ''; }
 }
+function transformMarkdownUrl(value: string): string {
+  const trimmed = String(value || '').trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed) || trimmed.startsWith('//')) return '';
+  const http = safeMarkdownUrl(trimmed);
+  if (http) return http;
+  if (trimmed.startsWith('#')) return trimmed;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed;
+  return '';
+}
+function flattenNodeText(children: ReactNode): string {
+  if (typeof children === 'string' || typeof children === 'number') return String(children);
+  if (Array.isArray(children)) return children.map(flattenNodeText).join('');
+  if (children && typeof children === 'object' && 'props' in children) {
+    return flattenNodeText((children as { props?: { children?: ReactNode } }).props?.children);
+  }
+  return '';
+}
+export function slugifyMarkdownHeading(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+function parseRelativeMarkdownLink(rawHref: string): { path: string; anchor: string } | null {
+  if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('/') || rawHref.startsWith('//')) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rawHref) || /[\u0000-\u001f\u007f\\]/.test(rawHref)) return null;
+  const [rawPath, rawAnchor = ''] = rawHref.split('#');
+  try {
+    const decodedPath = decodeURIComponent(rawPath).trim();
+    const decodedAnchor = decodeURIComponent(rawAnchor).trim();
+    if (!/\.(?:md|markdown)$/i.test(decodedPath)) return null;
+    return { path: decodedPath, anchor: decodedAnchor };
+  } catch {
+    return null;
+  }
+}
+const INLINE_DOC_PATH_RE = /^(?:[A-Za-z0-9._\uAC00-\uD7A3-]+\/)*[A-Za-z0-9._\uAC00-\uD7A3-]+\.(?:md|markdown)$/i;
+
 function CodeBlock({ text, language, copyText }: { text: string; language: string; copyText: (text: string) => Promise<boolean> }) {
   const [status, setStatus] = useState('복사');
   return <section className="message-code-block" aria-label="코드 블록">
@@ -24,21 +63,55 @@ function CodeBlock({ text, language, copyText }: { text: string; language: strin
     <pre><code>{text}</code></pre>
   </section>;
 }
-export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, copyText }: {
+export const MessageMarkdown = memo(function MessageMarkdown({
+  text,
+  onOpenUrl,
+  copyText,
+  onOpenDocumentPath,
+  resolveImageSrc,
+  enableHeadingIds,
+}: {
   text: string;
   onOpenUrl: (url: string) => unknown;
   copyText: (text: string) => Promise<boolean>;
+  onOpenDocumentPath?: (relPath: string, anchor?: string) => unknown;
+  resolveImageSrc?: (src: string) => string | null;
+  enableHeadingIds?: boolean;
 }) {
   // Callers often pass inline callbacks. Keep the component map identity stable so a parent
   // re-render does not hand react-markdown new `pre` types and remount every code/mermaid block
   // (that remount loop reset diagrams to "그리는 중" and made the page flicker).
+  const rootRef = useRef<HTMLDivElement>(null);
   const openUrlRef = useRef(onOpenUrl);
   const copyTextRef = useRef(copyText);
+  const openDocRef = useRef(onOpenDocumentPath);
+  const resolveImageRef = useRef(resolveImageSrc);
+  const headingIdsRef = useRef(enableHeadingIds);
+  const slugCountsRef = useRef<Map<string, number>>(new Map());
   openUrlRef.current = onOpenUrl;
   copyTextRef.current = copyText;
+  openDocRef.current = onOpenDocumentPath;
+  resolveImageRef.current = resolveImageSrc;
+  headingIdsRef.current = enableHeadingIds;
+  slugCountsRef.current = new Map();
+
   const components = useMemo<NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>>(() => {
     const copy = (value: string) => copyTextRef.current(value);
+    const nextHeadingId = (children: ReactNode): string | undefined => {
+      if (!headingIdsRef.current) return undefined;
+      const base = slugifyMarkdownHeading(flattenNodeText(children));
+      if (!base) return undefined;
+      const seen = slugCountsRef.current.get(base) ?? 0;
+      slugCountsRef.current.set(base, seen + 1);
+      return seen === 0 ? base : `${base}-${seen}`;
+    };
     return {
+      h1({ children }) { return <h1 id={nextHeadingId(children)}>{children}</h1>; },
+      h2({ children }) { return <h2 id={nextHeadingId(children)}>{children}</h2>; },
+      h3({ children }) { return <h3 id={nextHeadingId(children)}>{children}</h3>; },
+      h4({ children }) { return <h4 id={nextHeadingId(children)}>{children}</h4>; },
+      h5({ children }) { return <h5 id={nextHeadingId(children)}>{children}</h5>; },
+      h6({ children }) { return <h6 id={nextHeadingId(children)}>{children}</h6>; },
       pre({ node, children }) {
         const code = node?.children.find(child => child.type === 'element' && child.tagName === 'code');
         if (!code || code.type !== 'element') return <pre>{children}</pre>;
@@ -50,6 +123,34 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
         if (language.toLowerCase() === 'mermaid') return <MermaidBlock source={source} copyText={copy} />;
         return <CodeBlock text={source} language={language} copyText={copy} />;
       },
+      code({ className, children }) {
+        const inlineText = flattenNodeText(children).trim();
+        if (!className && openDocRef.current && INLINE_DOC_PATH_RE.test(inlineText)) {
+          return (
+            <code
+              role="button"
+              tabIndex={0}
+              title={`문서 열기: ${inlineText}`}
+              className="cursor-pointer underline decoration-accent/50 hover:text-accent"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openDocRef.current?.(inlineText);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openDocRef.current?.(inlineText);
+                }
+              }}
+            >
+              {children}
+            </code>
+          );
+        }
+        return <code className={className}>{children}</code>;
+      },
       blockquote({ node, children }) {
         const kind = typeof node?.properties?.dataCallout === 'string' ? node.properties.dataCallout : '';
         if (!kind) return <blockquote>{children}</blockquote>;
@@ -60,15 +161,70 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onOpenUrl, 
         </aside>;
       },
       a({ href, children }) {
-        const url = safeMarkdownUrl(href || '');
-        return url ? <a href={url} onClick={event => { event.preventDefault(); event.stopPropagation(); openUrlRef.current(url); }}>{children}</a> : <span>{children}</span>;
+        const rawHref = String(href || '');
+        const url = safeMarkdownUrl(rawHref);
+        if (url) {
+          return <a href={url} onClick={event => { event.preventDefault(); event.stopPropagation(); openUrlRef.current(url); }}>{children}</a>;
+        }
+        if (rawHref.startsWith('#') && headingIdsRef.current) {
+          return (
+            <a
+              href={rawHref}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const rawTarget = rawHref.slice(1);
+                let targetId = rawTarget;
+                try { targetId = decodeURIComponent(rawTarget); } catch { /* keep raw */ }
+                const container = rootRef.current;
+                if (!container || !targetId) return;
+                const normalized = slugifyMarkdownHeading(targetId);
+                const el =
+                  container.querySelector(`[id="${CSS.escape(targetId)}"]`) ??
+                  (normalized ? container.querySelector(`[id="${CSS.escape(normalized)}"]`) : null);
+                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+        const docTarget = openDocRef.current ? parseRelativeMarkdownLink(rawHref) : null;
+        if (docTarget && openDocRef.current) {
+          return (
+            <a
+              href={rawHref}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openDocRef.current?.(docTarget.path, docTarget.anchor || undefined);
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+        return <span>{children}</span>;
       },
-      img({ alt }) { return <span className="message-image-label">[이미지: {alt || '설명 없음'} · 자동 로딩 안 함]</span>; },
+      img({ src, alt }) {
+        const resolved = src && resolveImageRef.current ? resolveImageRef.current(src) : null;
+        if (resolved) {
+          return (
+            <img
+              src={resolved}
+              alt={alt || ''}
+              loading="lazy"
+              className="my-2 max-h-[32rem] max-w-full rounded-lg border border-line/60 object-contain"
+            />
+          );
+        }
+        return <span className="message-image-label">[이미지: {alt || '설명 없음'} · 자동 로딩 안 함]</span>;
+      },
       table({ children }) { return <div className="message-table-scroll"><table>{children}</table></div>; },
       input({ checked }) { return <input type="checkbox" checked={checked ?? false} disabled readOnly aria-label="표시용 체크리스트" />; },
     };
   }, []);
-  return <div className="message-markdown">
-    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={safeMarkdownUrl} components={components}>{text}</ReactMarkdown>
+  return <div ref={rootRef} className="message-markdown">
+    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={transformMarkdownUrl} components={components}>{text}</ReactMarkdown>
   </div>;
 });

@@ -2403,6 +2403,42 @@ export class ChatStreamDisconnectedError extends Error {
   }
 }
 
+export async function askDocumentMemo(opts: {
+  selection: string;
+  question: string;
+  documentPath?: string;
+  model?: string;
+  sessionId?: string;
+  signal?: AbortSignal;
+}): Promise<{ answer: string; model: string }> {
+  const sessionId = opts.sessionId ?? (await ensureSession());
+  const res = await fetch('/chat/document-memo', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      [SESSION_HEADER]: sessionId,
+    },
+    signal: opts.signal,
+    body: JSON.stringify({
+      selection: opts.selection,
+      question: opts.question,
+      ...(opts.documentPath ? { documentPath: opts.documentPath } : {}),
+      ...(opts.model ? { model: opts.model } : {}),
+    }),
+  });
+  const doc = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    answer?: string;
+    model?: string;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok || !doc.ok) {
+    throw new Error(doc.message || doc.error || `AI 메모 요청 실패 (HTTP ${res.status})`);
+  }
+  return { answer: String(doc.answer ?? ''), model: String(doc.model ?? '') };
+}
+
 export async function streamChat(
   opts: {
     message: string;
@@ -2424,6 +2460,8 @@ export async function streamChat(
     /** Image/video option panel values for this turn (validated by core against the model contract). */
     media_options?: Record<string, MediaOptionValue>;
     media_options_interpret?: boolean;
+    media_follow_up_mode?: 'auto' | 'edit' | 'new';
+    media_target_url?: string;
   },
   handlers: StreamHandlers,
 ): Promise<void> {
@@ -2440,6 +2478,8 @@ export async function streamChat(
   if (opts.omit_pinned_instructions) body.omit_pinned_instructions = true;
   if (opts.media_options && Object.keys(opts.media_options).length) body.media_options = opts.media_options;
   if (opts.media_options_interpret) body.media_options_interpret = true;
+  if (opts.media_follow_up_mode) body.media_follow_up_mode = opts.media_follow_up_mode;
+  if (opts.media_target_url) body.media_target_url = opts.media_target_url;
 
   const res = await fetch('/chat/stream', {
     method: 'POST',

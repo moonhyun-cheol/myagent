@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-09T07:10:24.582Z",
+  "generated_at": "2026-12-11T02:03:26.182Z",
   "note": "Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs",
   "layout": {
     "primary_ui": "ui/workspace",
@@ -57,7 +57,7 @@
       "/debug",
       "/assets/"
     ],
-    "route_count": 134,
+    "route_count": 135,
     "routes": [
       {
         "method": "GET",
@@ -162,6 +162,11 @@
       {
         "method": "POST",
         "path": "/chat/cancel",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/chat/document-memo",
         "match": "exact"
       },
       {

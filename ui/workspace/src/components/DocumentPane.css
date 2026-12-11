@@ -32,7 +32,23 @@
 .document-pane [role=alert] { padding: 8px; color: var(--color-danger); }
 .document-pane [role=toolbar] button:focus-visible { outline: 2px solid var(--focus-ring); }
 @media (pointer: coarse) { .document-bubble button, .document-pane button { min-height: 44px; } }
-.rendered-document-editor { padding: 0; }
+.rendered-document-editor { padding: 0; font-size: 14px; }
 .rendered-document-editor .document-editor-shell { min-height: 100%; }
-.rendered-document-editor .tiptap { min-height: 100%; border: 0; border-radius: 0; padding: 20px; }
+.rendered-document-editor .tiptap { min-height: 100%; border: 0; border-radius: 0; padding: 16px 20px; line-height: 1.75; }
+.rendered-document-editor .tiptap h1,
+.rendered-document-editor .tiptap h2,
+.rendered-document-editor .tiptap h3,
+.rendered-document-editor .tiptap h4 { font-weight: 700; margin: 1em 0 .5em; line-height: 1.4; }
+.rendered-document-editor .tiptap h1 { font-size: 1.4em; }
+.rendered-document-editor .tiptap h2 { font-size: 1.25em; padding-bottom: .25em; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.rendered-document-editor .tiptap h3 { font-size: 1.1em; }
+.rendered-document-editor .tiptap p { margin: .6em 0; }
+.rendered-document-editor .tiptap ul,
+.rendered-document-editor .tiptap ol { padding-left: 1.6em; margin: .6em 0; }
+.rendered-document-editor .tiptap li { margin: .25em 0; }
+.rendered-document-editor .tiptap table { border-collapse: collapse; width: auto; min-width: 50%; table-layout: auto; margin: .8em 0; }
+.rendered-document-editor .tiptap th,
+.rendered-document-editor .tiptap td { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); padding: .45em .7em; }
+.rendered-document-editor .tiptap th { background: color-mix(in srgb, currentColor 8%, transparent); font-weight: 600; }
+.rendered-document-editor .tiptap tbody tr:nth-child(even) td { background: color-mix(in srgb, currentColor 3%, transparent); }
 .rendered-document-editor .tiptap[contenteditable=false] { cursor: default; }

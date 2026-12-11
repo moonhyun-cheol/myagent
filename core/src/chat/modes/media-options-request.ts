@@ -22,6 +22,10 @@ export interface MediaTurnOptions {
   panel?: MediaOptionValues;
   /** Read option values from the user's sentence before generating. */
   interpret?: boolean;
+  /** Explicit local-session follow-up mode ('edit' | 'new' | 'auto'). */
+  followUpMode?: 'auto' | 'edit' | 'new';
+  /** Specific generated media URL in this session to continue from. */
+  targetUrl?: string;
 }
 
 export interface PreparedMediaRequest {
@@ -54,7 +58,13 @@ export async function prepareMediaRequest(opts: {
           undefined,
           [],
           interpreterSystemPrompt(opts.contract),
-          { modelId: config.interpreter.model, timeoutMs: config.interpreter.timeout_ms, reasoningEffort: null, signal: opts.signal },
+          {
+            modelId: config.interpreter.model,
+            timeoutMs: config.interpreter.timeout_ms,
+            reasoningEffort: null,
+            signal: opts.signal,
+            skipDefaultSystemInstruction: true,
+          },
         );
         const parsed = parseInterpreterReply(out.content);
         if (!parsed) throw new Error('INTERPRETER_NO_JSON');

@@ -23,6 +23,40 @@ export async function handleChatRoutes(rc: RouteContext): Promise<RouteOutcome> 
   const { req, res, url, method } = rc;
   const { license, sessionStore, orchestrator } = rc.ctx;
 
+  if (method === 'POST' && url.pathname === '/chat/document-memo') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const session = sessionFromReq(req);
+    const body = await readBody(req);
+    let doc: { selection?: unknown; question?: unknown; documentPath?: unknown; model?: unknown };
+    try {
+      doc = JSON.parse(body) as typeof doc;
+    } catch {
+      return sendJson(res, 400, { error: 'INVALID_JSON' });
+    }
+    const selection = typeof doc.selection === 'string' ? doc.selection.trim() : '';
+    if (!selection) return sendJson(res, 400, { error: 'MISSING_SELECTION', message: '선택 구간이 비어 있습니다.' });
+    const signal = clientAbortSignal(req, res);
+    try {
+      const result = await orchestrator.handleDocumentMemo(
+        {
+          selection,
+          question: typeof doc.question === 'string' ? doc.question : '',
+          documentPath: typeof doc.documentPath === 'string' ? doc.documentPath : undefined,
+          model: typeof doc.model === 'string' ? doc.model : undefined,
+        },
+        session,
+        { signal },
+      );
+      return sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      return sendJson(res, 500, {
+        error: 'DOCUMENT_MEMO_FAILED',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   if (method === 'POST' && url.pathname === '/chat/tool-approval') {
     license.assertWritable();
     license.assertFeature('chat');

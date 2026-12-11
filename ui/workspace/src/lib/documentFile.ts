@@ -118,12 +118,37 @@ export function isDocumentScratchPath(relPath: string): boolean {
   return p === DOCUMENT_SCRATCH.scratchDir || p.startsWith(prefix);
 }
 
-/** AI mutate → document tab: only project docs/, never scratch or README spam. */
+/**
+ * AI mutate → document tab: allow project Markdown documents across root and subfolders,
+ * excluding scratch, hidden dot-directories, vendor/build trees, and product-memory AGENTS.md.
+ */
 export function isAiDocumentOpenPath(relPath: string): boolean {
   const p = normalizeRelPath(relPath);
   if (!isAllowedDocumentPath(p) || isDocumentScratchPath(p)) return false;
-  const docs = DOCUMENT_SCRATCH.projectDocsDir.replace(/\/+$/, '');
-  return p === docs || p.startsWith(`${docs}/`);
+  const parts = p.split('/');
+  if (parts.some((seg) => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) return false;
+  const top = parts[0].toLowerCase();
+  if (['node_modules', 'dist', 'build', 'runtime', 'logs', 'test-results'].includes(top)) return false;
+  if (p.toLowerCase() === 'agents.md') return false;
+  return true;
+}
+
+/** Resolve a relative path (`./sub/a.md` or `../img.png`) against a workspace-relative document path. */
+export function resolveRelativeWorkspacePath(baseDocPath: string | null | undefined, targetRel: string): string | null {
+  const raw = String(targetRel || '').trim().replace(/\\/g, '/');
+  if (!raw || raw.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  const baseParts = normalizeRelPath(baseDocPath || '').split('/').filter(Boolean);
+  if (baseParts.length > 0) baseParts.pop();
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+      continue;
+    }
+    baseParts.push(seg);
+  }
+  return baseParts.length > 0 ? baseParts.join('/') : null;
 }
 
 export function documentTitleFromPath(relPath: string): string {

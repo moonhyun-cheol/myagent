@@ -20,7 +20,8 @@ import { createLlmUsageCollector, withLlmUsageContext } from '../../providers/ll
 import {
   decideImageFollowUp,
   findPreviousGeneratedImage,
-  FOLLOW_UP_UNDECIDED_LINE,
+  IMAGE_FOLLOW_UP_CONFIRM_MESSAGE,
+  PREVIOUS_IMAGE_SELECTED_LINE,
   PREVIOUS_IMAGE_USED_LINE,
   readImageDataUrl,
 } from './image-edit-context.js';
@@ -31,11 +32,14 @@ interface ImageFollowUp {
   /** Previous generated image as a data URL when the interpreter judged an edit. */
   reference?: string;
   notes: string[];
+  /** Non-empty when ambiguity could not be resolved safely — stop before paid generation. */
+  confirmMessage?: string;
 }
 
 /**
  * Without an attached image, a follow-up in a conversation that already produced an
- * image is judged by the interpreter model (edit vs new). Explicit attachments win.
+ * image uses an explicit local-session pointer when provided (no classifier AI), or asks
+ * the interpreter model (edit vs new). If undecided, halts before paid submission.
  */
 async function resolveImageFollowUp(opts: {
   hasImageAttachment: boolean;
@@ -47,23 +51,44 @@ async function resolveImageFollowUp(opts: {
   imageOut: string;
   sessionId: string;
   message: string;
+  followUpMode?: 'auto' | 'edit' | 'new';
+  targetUrl?: string;
   signal?: AbortSignal;
 }): Promise<ImageFollowUp> {
   const plain: ImageFollowUp = { prompt: opts.message, notes: [] };
-  if (opts.hasImageAttachment || !opts.canReference) return plain;
+  if (opts.hasImageAttachment || opts.followUpMode === 'new') return plain;
+  if (!opts.canReference) {
+    if (opts.followUpMode === 'edit') {
+      throw new Error('이 이미지 모델은 이전 이미지를 참고로 받지 않습니다. 참고 이미지를 지원하는 모델을 선택해 주세요.');
+    }
+    return plain;
+  }
   let messages: import('../../sessions/types.js').SessionMessage[] | undefined;
-  try { messages = opts.sessionStore.load(opts.sessionId)?.messages; } catch { messages = undefined; }
-  const previous = findPreviousGeneratedImage(messages, opts.imageOut, opts.sessionId);
-  if (!previous) return plain;
+  try { messages = opts.sessionStore.load?.(opts.sessionId)?.messages; } catch { messages = undefined; }
+  const previous = findPreviousGeneratedImage(messages, opts.imageOut, opts.sessionId, opts.targetUrl);
+  if (!previous) {
+    if (opts.followUpMode === 'edit') {
+      throw new Error('이어서 수정할 이전 생성 이미지를 이 대화에서 찾지 못했습니다.');
+    }
+    return plain;
+  }
+  if (opts.followUpMode === 'edit') {
+    const reference = readImageDataUrl(previous.absPath, previous.mime);
+    if (!reference) {
+      throw new Error('선택한 이전 이미지 파일을 읽지 못했습니다. 파일을 다시 확인하거나 새로 생성해 주세요.');
+    }
+    return { prompt: opts.message, reference, notes: [PREVIOUS_IMAGE_SELECTED_LINE] };
+  }
   const decision = await decideImageFollowUp({
     cloudChat: opts.cloudChat, providerId: opts.providerId, cqrRoot: opts.cqrRoot,
     previousPrompt: previous.prompt, message: opts.message, signal: opts.signal,
   });
-  if (!decision) return { prompt: opts.message, notes: [FOLLOW_UP_UNDECIDED_LINE] };
+  if (!decision) return { prompt: opts.message, notes: [], confirmMessage: IMAGE_FOLLOW_UP_CONFIRM_MESSAGE };
   if (!decision.edit) return plain;
   const reference = readImageDataUrl(previous.absPath, previous.mime);
-  if (!reference) return { prompt: opts.message, notes: [FOLLOW_UP_UNDECIDED_LINE] };
-  return { prompt: decision.prompt, reference, notes: [PREVIOUS_IMAGE_USED_LINE] };
+  if (!reference) return { prompt: opts.message, notes: [], confirmMessage: IMAGE_FOLLOW_UP_CONFIRM_MESSAGE };
+  // Reference image already carries visual details; keep the user's exact request text intact.
+  return { prompt: opts.message, reference, notes: [PREVIOUS_IMAGE_USED_LINE] };
 }
 
 function resolveInitImage(
@@ -98,6 +123,7 @@ async function requestOwuiImage(opts: {
   resolved: ResolvedModelRoute & { route: { type: 'provider'; providerId: string; modelId?: string } };
   systemPrompt?: string;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }): Promise<{ content: string; imageUrls: string[]; model: string; media: import('../../media/media-store.js').MediaRecord[] }> {
   const { cloudChat, providerStore, cqrRoot, imageOut, message, sessionId, resolved } = opts;
   // Usage log: counted as image generation, not chat.
@@ -110,7 +136,10 @@ async function requestOwuiImage(opts: {
       [],
       opts.systemPrompt,
       {
-        modelId: resolved.route.modelId, timeoutMs: 300_000,
+        modelId: resolved.route.modelId,
+        timeoutMs: 300_000,
+        skipDefaultSystemInstruction: true,
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.imageDataUrls?.length ? { imageDataUrls: opts.imageDataUrls } : {}),
       },
     ),
@@ -150,6 +179,7 @@ async function generateImageViaOwui(opts: {
   sessionId: string;
   resolved: ResolvedModelRoute;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }): Promise<Awaited<ReturnType<typeof requestOwuiImage>>> {
   const { resolved } = opts;
   if (resolved.route.type !== 'provider') {
@@ -250,11 +280,19 @@ export async function handleImageGenMode(opts: {
           return `data:${mime};base64,${bytes.toString('base64')}`;
         });
         const contract = openRouterMediaContract(cqrRoot, model, 'image', providerId);
+        let haltedConfirm: string | undefined;
         media = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'image', collect: collector.collect }, async () => {
           const followUp = await resolveImageFollowUp({
             hasImageAttachment: refs.length > 0, canReference: max >= 1, sessionStore, cloudChat, providerId,
-            cqrRoot, imageOut, sessionId, message, signal: opts.signal,
+            cqrRoot, imageOut, sessionId, message,
+            followUpMode: opts.mediaOptions?.followUpMode,
+            targetUrl: opts.mediaOptions?.targetUrl,
+            signal: opts.signal,
           });
+          if (followUp.confirmMessage) {
+            haltedConfirm = followUp.confirmMessage;
+            return undefined;
+          }
           if (followUp.reference) references.push(followUp.reference);
           if (references.length < min || references.length > max) throw refRangeError();
           const prepared = await prepareMediaRequest({
@@ -271,6 +309,16 @@ export async function handleImageGenMode(opts: {
           }).concat(followUp.notes.map((n) => `- ${n}`));
           return saved;
         });
+        if (haltedConfirm) {
+          const usage = collector.result();
+          const content = appendAssistantReply(sessionStore, sessionId, {
+            content: haltedConfirm,
+            model: resolved.display,
+            mode: 'image_gen',
+            ...(usage ? { usage } : {}),
+          });
+          return { role: 'assistant', content, mode: 'image_gen', routing, model: resolved.display, ...(usage ? { usage } : {}) };
+        }
       } catch (e) {
         if (opts.signal?.aborted) throw e;
         failure = e instanceof Error ? e.message : String(e);
@@ -302,6 +350,7 @@ export async function handleImageGenMode(opts: {
           const bytes = attachments.readBytes(id, sessionId);
           return bytes?.length && bytes.length <= 20 * 1024 * 1024 ? [`data:${mime};base64,${bytes.toString('base64')}`] : [];
         }).slice(0, 4);
+        let owuiConfirm: string | undefined;
         const owui = await withLlmUsageContext({
           cqrRoot, sessionId, purpose: 'image', collect: usageCollector.collect,
           ...(resolved.route.type === 'provider' ? { providerId: resolved.route.providerId } : {}),
@@ -309,8 +358,15 @@ export async function handleImageGenMode(opts: {
           const followUp = await resolveImageFollowUp({
             hasImageAttachment: attachedImages.length > 0, canReference: true, sessionStore, cloudChat,
             providerId: resolved.route.type === 'provider' ? resolved.route.providerId : '',
-            cqrRoot, imageOut, sessionId, message, signal: opts.signal,
+            cqrRoot, imageOut, sessionId, message,
+            followUpMode: opts.mediaOptions?.followUpMode,
+            targetUrl: opts.mediaOptions?.targetUrl,
+            signal: opts.signal,
           });
+          if (followUp.confirmMessage) {
+            owuiConfirm = followUp.confirmMessage;
+            return null;
+          }
           owuiSentPrompt = followUp.prompt;
           owuiNotes = followUp.notes;
           const images = followUp.reference ? [followUp.reference] : attachedImages;
@@ -322,10 +378,21 @@ export async function handleImageGenMode(opts: {
             message: followUp.prompt,
             sessionId,
             resolved,
+            signal: opts.signal,
             ...(images.length ? { imageDataUrls: images } : {}),
           });
         });
-        if (owui.imageUrls.length > 0) {
+        if (owuiConfirm) {
+          const usage = usageCollector.result();
+          const content = appendAssistantReply(sessionStore, sessionId, {
+            content: owuiConfirm,
+            model: resolved.display,
+            mode: 'image_gen',
+            ...(usage ? { usage } : {}),
+          });
+          return { role: 'assistant', content, mode: 'image_gen', routing, model: resolved.display, ...(usage ? { usage } : {}) };
+        }
+        if (owui && owui.imageUrls.length > 0) {
           const usage = usageCollector.result();
           const content = appendAssistantReply(sessionStore, sessionId, {
             content: [owui.content || '이미지를 생성했습니다.', ...(owuiNotes.length ? ['', ...owuiNotes.map((n) => `- ${n}`)] : [])].join('\n'),
@@ -348,8 +415,9 @@ export async function handleImageGenMode(opts: {
           };
         }
         owuiFail = '이미지 모델이 이미지 대신 텍스트로 답했습니다.';
-        modelReply = owui.content.trim() || null;
+        modelReply = owui?.content.trim() || null;
       } catch (e: unknown) {
+        if (opts.signal?.aborted) throw e;
         owuiFail = e instanceof Error ? e.message : String(e);
       }
       const failUsage = usageCollector.result();

@@ -71,6 +71,10 @@ export interface ChatRequest {
   media_options?: Record<string, string | number | boolean>;
   /** Also read option values from the message sentence (optional interpreter). */
   media_options_interpret?: boolean;
+  /** Explicit local-session follow-up mode ('edit' | 'new') so the classifier AI is skipped. */
+  media_follow_up_mode?: 'auto' | 'edit' | 'new';
+  /** Specific generated media URL in this session (`/outputs/images|videos/<session>/<file>`) to continue from. */
+  media_target_url?: string;
 }
 
 export interface ChatResponse {

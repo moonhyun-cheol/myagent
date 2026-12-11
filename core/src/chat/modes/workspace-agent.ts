@@ -26,6 +26,8 @@ import { ensureDebugLogGitignore } from '../../sessions/workspace-scratch-gitign
 import { isSelfWorkspace, stripCqrSelfSkillSections } from '../../agent/agent-product-memory.js';
 import { formatDebugIngestNote, registerDebugIngest } from '../../agent/agent-debug-ingest.js';
 import { resolveLlmSkillMode, resolveSkillSystemPromptWithResources } from '../../skills/chat-skill-flow.js';
+import { isOrgSkillMode } from '../../skills/organization-skill-store.js';
+import { isUserSkillMode } from '../../skills/user-skill-store.js';
 import { appendBrandManualIfNeeded } from '../../providers/brand-manual-context.js';
 import { runMarOrCodeAgent } from '../../agent/agent-mar-runtime.js';
 
@@ -74,13 +76,14 @@ export function shouldUseWorkspaceAgentRuntime(
   return mode === 'chat'
     || mode === 'web_dev'
     || mode === 'code_agent'
-    || mode.startsWith('user:');
+    || isUserSkillMode(mode)
+    || isOrgSkillMode(mode);
 }
 
 /**
  * Tool plane entry — explicit execution_policy only (not message regex).
  * Ask answers from the workspace snippet without entering the tool loop.
- * Without a bound folder only Agent enters (web tool pack); Plan/Debug/Ask stay plain chat.
+ * Without a bound folder, Agent and Plan enter (web / read-only web pack); Ask stays plain chat.
  */
 export function shouldEnterWorkspaceToolPlane(
   workspaceAgentAvailable: boolean,
@@ -88,7 +91,10 @@ export function shouldEnterWorkspaceToolPlane(
   webOnlyAgentAvailable = false,
 ): boolean {
   if (workspaceAgentAvailable) return shouldUseWorkspaceToolPlane(resolveWorkspaceBehavior(policy));
-  if (webOnlyAgentAvailable) return resolveWorkspaceBehavior(policy) === 'agent';
+  if (webOnlyAgentAvailable) {
+    const behavior = resolveWorkspaceBehavior(policy);
+    return behavior === 'agent' || behavior === 'plan';
+  }
   return false;
 }
 
@@ -104,7 +110,10 @@ export function shouldUseWebOnlyAgentRuntime(
   mode: ChatMode,
 ): boolean {
   if (resolveWorkspaceRootForSession(sessionStore, projectStore, sessionId)) return false;
-  return mode === 'chat' || mode === 'code_agent';
+  return mode === 'chat'
+    || mode === 'code_agent'
+    || isUserSkillMode(mode)
+    || isOrgSkillMode(mode);
 }
 
 /** App-data scratch dir for a no-folder agent run (same folder save_web_asset writes to). */
@@ -239,7 +248,7 @@ export async function runWorkspaceCodeAgent(opts: {
     req.execution_policy,
     sessionStore.loadMeta(sessionId)?.execution_policy,
   ));
-  if (!workspaceRoot && preRequestedBehavior === 'agent') {
+  if (!workspaceRoot && (preRequestedBehavior === 'agent' || preRequestedBehavior === 'plan')) {
     workspaceRoot = webOnlyScratchRoot(cqrRoot, sessionId);
   }
   if (!workspaceRoot) {

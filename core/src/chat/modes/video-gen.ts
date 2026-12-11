@@ -22,7 +22,7 @@ import {
   findPreviousGeneratedMedia,
   PREVIOUS_IMAGE_MAX_BYTES,
   readImageDataUrl,
-  VIDEO_FOLLOW_UP_UNDECIDED_LINE,
+  VIDEO_FOLLOW_UP_CONFIRM_MESSAGE,
   VIDEO_FRAME_FROM_ATTACHMENT_LINE,
   VIDEO_FRAME_FROM_PREVIOUS_LINE,
   VIDEO_FRAME_UNSUPPORTED_MESSAGE,
@@ -37,6 +37,7 @@ interface VideoFollowUp {
   prompt: string;
   frames: FrameImage[];
   notes: string[];
+  confirmMessage?: string;
 }
 
 const FRAME_MIME_RE = /^image\/(png|jpeg|webp)$/;
@@ -73,6 +74,8 @@ async function resolveVideoFollowUp(opts: {
   imageOut?: string;
   sessionId: string;
   message: string;
+  followUpMode?: 'auto' | 'edit' | 'new';
+  targetUrl?: string;
   signal?: AbortSignal;
 }): Promise<VideoFollowUp> {
   const supported = new Set(opts.contract.frame_images ?? []);
@@ -85,23 +88,56 @@ async function resolveVideoFollowUp(opts: {
     else if (opts.attached.length > 1) notes.push('이 모델은 마지막 장면을 받지 않아 첫 번째 첨부 이미지만 썼습니다.');
     return { prompt: opts.message, frames, notes };
   }
-  if (!opts.cloudChat || !opts.imageOut) return plain;
+  if (opts.followUpMode === 'new') return plain;
+  if (!opts.imageOut) return plain;
   let messages: import('../../sessions/types.js').SessionMessage[] | undefined;
-  try { messages = opts.sessionStore.load(opts.sessionId)?.messages; } catch { messages = undefined; }
-  const previous = findPreviousGeneratedMedia(messages, opts.imageOut, opts.sessionId);
-  if (!previous) return plain;
+  try { messages = opts.sessionStore.load?.(opts.sessionId)?.messages; } catch { messages = undefined; }
+  const previous = findPreviousGeneratedMedia(messages, opts.imageOut, opts.sessionId, opts.targetUrl);
+  if (!previous) {
+    if (opts.followUpMode === 'edit') {
+      throw new Error('이어서 수정할 이전 생성 결과를 이 대화에서 찾지 못했습니다.');
+    }
+    return plain;
+  }
   const frame = previous.kind === 'image' && supported.has('first_frame');
+  if (opts.followUpMode === 'edit') {
+    if (previous.kind === 'image' && frame) {
+      const url = readImageDataUrl(previous.absPath, previous.mime);
+      if (!url) throw new Error('선택한 이전 이미지 파일을 읽지 못했습니다.');
+      return { prompt: opts.message, frames: [{ url, frameType: 'first_frame' }], notes: [VIDEO_FRAME_FROM_PREVIOUS_LINE] };
+    }
+    // Stateless video continuation without a reference frame needs previous prompt + requested delta.
+    let mergedPrompt = `${previous.prompt}\n\n변경 요청: ${opts.message}`;
+    if (opts.cloudChat) {
+      const decision = await decideImageFollowUp({
+        cloudChat: opts.cloudChat, providerId: opts.providerId, cqrRoot: opts.cqrRoot,
+        previousPrompt: previous.prompt, message: opts.message, signal: opts.signal,
+        systemPrompt: [
+          'Combine PREVIOUS_PROMPT and NEW_MESSAGE into one complete standalone video prompt.',
+          'Keep every visual detail in PREVIOUS_PROMPT and apply the exact change requested in NEW_MESSAGE.',
+          'Reply with JSON only: {"mode": "edit", "prompt": "..."}',
+        ].join('\n'),
+      });
+      if (decision?.prompt) mergedPrompt = decision.prompt;
+    }
+    return {
+      prompt: mergedPrompt,
+      frames: [],
+      notes: [previous.kind === 'video' ? VIDEO_PROMPT_CONTINUED_LINE : VIDEO_IMAGE_PROMPT_ONLY_LINE],
+    };
+  }
+  if (!opts.cloudChat) return plain;
   const decision = await decideImageFollowUp({
     cloudChat: opts.cloudChat, providerId: opts.providerId, cqrRoot: opts.cqrRoot,
     previousPrompt: previous.prompt, message: opts.message, signal: opts.signal,
     systemPrompt: videoFollowUpSystemPrompt(previous.kind, frame),
   });
-  if (!decision) return { ...plain, notes: [VIDEO_FOLLOW_UP_UNDECIDED_LINE] };
+  if (!decision) return { ...plain, confirmMessage: VIDEO_FOLLOW_UP_CONFIRM_MESSAGE };
   if (!decision.edit) return plain;
   if (previous.kind === 'video') return { prompt: decision.prompt, frames: [], notes: [VIDEO_PROMPT_CONTINUED_LINE] };
   if (!frame) return { prompt: decision.prompt, frames: [], notes: [VIDEO_IMAGE_PROMPT_ONLY_LINE] };
   const url = readImageDataUrl(previous.absPath, previous.mime);
-  if (!url) return { ...plain, notes: [VIDEO_FOLLOW_UP_UNDECIDED_LINE] };
+  if (!url) return { ...plain, confirmMessage: VIDEO_FOLLOW_UP_CONFIRM_MESSAGE };
   return { prompt: decision.prompt, frames: [{ url, frameType: 'first_frame' }], notes: [VIDEO_FRAME_FROM_PREVIOUS_LINE] };
 }
 
@@ -311,12 +347,20 @@ export async function handleVideoGenMode(opts: {
     return reply(`**동영상 생성 실패**\n\n${VIDEO_FRAME_UNSUPPORTED_MESSAGE}`, model.id);
   }
   let details: string[] = [];
+  let haltedVideoConfirm: string | undefined;
   try {
     const out = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'video', collect: usageCollector.collect }, async () => {
       const followUp = await resolveVideoFollowUp({
         attached, contract, sessionStore, cloudChat: opts.cloudChat, providerId, cqrRoot,
-        imageOut: opts.imageOut, sessionId, message, signal: opts.signal,
+        imageOut: opts.imageOut, sessionId, message,
+        followUpMode: opts.mediaOptions?.followUpMode,
+        targetUrl: opts.mediaOptions?.targetUrl,
+        signal: opts.signal,
       });
+      if (followUp.confirmMessage) {
+        haltedVideoConfirm = followUp.confirmMessage;
+        return null;
+      }
       // Interpret once: a resubmission must send exactly the same prompt, options and frames.
       const prepared = await prepareMediaRequest({
         cqrRoot, contract, message: followUp.prompt, turn: opts.mediaOptions, cloudChat: opts.cloudChat, providerId, signal: opts.signal,
@@ -372,6 +416,9 @@ export async function handleVideoGenMode(opts: {
         }
       }
     });
+    if (haltedVideoConfirm || !out) {
+      return reply(haltedVideoConfirm ?? VIDEO_FOLLOW_UP_CONFIRM_MESSAGE, model.id);
+    }
     const mb = (out.bytes / (1024 * 1024)).toFixed(1);
     return reply(
       [`동영상을 생성했습니다. (${videoSummary(model, mb)})`, ...(details.length ? ['', ...details] : [])].join('\n'),

@@ -403,7 +403,10 @@ async function executeAgentToolInner(
     return { label: name, output: formatToolNotInPack(name, ctx.fileAccess) };
   }
 
-  if (ctx?.workspaceBehavior === 'plan' && isMutatingAgentTool(name)) {
+  if (
+    ctx?.workspaceBehavior === 'plan' &&
+    (isMutatingAgentTool(name) || name === 'scheduler_upsert' || name === 'scheduler_set_state')
+  ) {
     return {
       label: name,
       output: 'ERROR: WORKSPACE_BEHAVIOR_READ_ONLY — Plan mode forbids mutating tools. Switch to Agent mode to edit files.',

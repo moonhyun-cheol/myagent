@@ -25,14 +25,28 @@ export const WEB_PACK_CODE_TOOL_NAMES: readonly string[] = [
   'evidence_read',
 ];
 
+export const WEB_READ_ONLY_EXCLUDED_TOOL_NAMES = new Set<string>([
+  'scheduler_upsert',
+  'scheduler_set_state',
+  'memory_propose',
+  'browser_click',
+  'browser_drag',
+  'browser_fill',
+  'browser_evaluate',
+  'browser_press_key',
+  'browser_select',
+  'browser_download',
+]);
+
 export function getCodeAgentToolsForPack(
   pack: AgentToolPack,
   _browserRuntimeAvailable: boolean,
   cqrRoot?: string,
 ): AgentToolDefinition[] {
   if (pack === 'read_only') {
+    const all = [...CODE_AGENT_TOOLS, ...BROWSER_AGENT_TOOLS];
     const allow = cqrRoot ? readOnlyToolNames(cqrRoot) : new Set(CODE_AGENT_TOOLS.map((t) => t.function.name));
-    return CODE_AGENT_TOOLS.filter((t) => allow.has(t.function.name));
+    return all.filter((t) => allow.has(t.function.name));
   }
 
   // Browser schemas describe the host capability, not a momentary shell or
@@ -54,7 +68,7 @@ export function getCodeAgentToolsForPack(
 }
 
 export function packIncludesBrowser(pack: AgentToolPack): boolean {
-  return pack === 'browser' || pack === 'files+browser' || pack === 'web';
+  return pack === 'browser' || pack === 'files+browser' || pack === 'web' || pack === 'read_only';
 }
 
 /** Packs whose tool list is enforced at execution time (calls outside the schema fail). */

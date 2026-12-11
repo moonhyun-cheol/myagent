@@ -35,5 +35,6 @@ export function requiresSourceEditing(markdown: string): boolean {
   documentMarkdown.walkTokens(documentMarkdown.lexer(markdown), token => {
     if (['html','image','def'].includes(token.type) || (token.type === 'list_item' && 'task' in token && token.task)) unsupported = true;
   });
-  return unsupported || /^---\s*\n/.test(markdown);
+  const hasCallout = /^\s*>\s*\[![A-Za-z]+\]/m.test(markdown);
+  return unsupported || hasCallout || /^---\s*\n/.test(markdown);
 }

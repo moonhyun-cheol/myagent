@@ -23,7 +23,7 @@ const mutatingTools = [...mutatingBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[
 assert.ok(mutatingTools.length > 0, 'mutating_tools empty');
 
 const toolDefs = readText('core/src/agent/agent-tool-definitions.ts');
-const allToolNames = [...toolDefs.matchAll(/name: '([^']+)'/g)].map((m) => m[1]);
+const allToolNames = [...toolDefs.matchAll(/(?:name:\s*|extendedBrowserTool\(\s*)'([^']+)'/g)].map((m) => m[1]);
 assert.ok(allToolNames.length > 0, 'no tools in agent-tool-definitions.ts');
 
 const readOnlyInclude = [
@@ -42,12 +42,29 @@ const readOnlyInclude = [
   'ast_grep_search',
   'repomix_pack',
   'markitdown_convert',
+  'save_web_asset',
   'image_get',
   'conversation_image_get',
+  'ssh_list_servers',
+  'dataset_query',
   'plugin_list',
   'task_history_search',
   'task_history_detail',
   'active_task',
+  'todo_update',
+  'evidence_read',
+  'browser_targets',
+  'browser_lock',
+  'browser_unlock',
+  'browser_snapshot',
+  'browser_navigate',
+  'browser_screenshot',
+  'browser_scroll',
+  'browser_wait',
+  'browser_history',
+  'browser_find',
+  'browser_read_text',
+  'browser_console_logs',
 ];
 
 for (const name of readOnlyInclude) {

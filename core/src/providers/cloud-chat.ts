@@ -74,9 +74,10 @@ export class CloudChatService {
     systemPrompt?: string,
     hasWorkspaceContext = false,
     imageDataUrls: string[] = [],
+    opts?: { skipDefaultSystemInstruction?: boolean },
   ): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    const sysParts: string[] = [defaultChatSystemInstruction()];
+    const sysParts: string[] = opts?.skipDefaultSystemInstruction ? [] : [defaultChatSystemInstruction()];
     if (systemPrompt?.trim()) sysParts.push(systemPrompt.trim());
     if (hasWorkspaceContext) sysParts.push(workspaceSystemInstruction());
     if (sysParts.length) {
@@ -115,6 +116,7 @@ export class CloudChatService {
       sessionId?: string;
       reasoningEffort?: string | null;
       onThought?: (text: string) => void;
+      skipDefaultSystemInstruction?: boolean;
     },
   ): Promise<ChatUsageResult> {
     return this.completeAt(providerId, userMessage, attachmentContext, history, systemPrompt, opts);
@@ -136,6 +138,7 @@ export class CloudChatService {
       sessionId?: string;
       reasoningEffort?: string | null;
       onThought?: (text: string) => void;
+      skipDefaultSystemInstruction?: boolean;
     },
   ): Promise<ChatUsageResult> {
     return this.completeStreamAt(
@@ -164,6 +167,7 @@ export class CloudChatService {
       sessionId?: string;
       reasoningEffort?: string | null;
       onThought?: (text: string) => void;
+      skipDefaultSystemInstruction?: boolean;
     },
   ): Promise<ChatUsageResult> {
     const resolved = this.store.resolveProvider(providerId, opts?.modelId);
@@ -185,6 +189,7 @@ export class CloudChatService {
       systemPrompt,
       Boolean(opts?.hasWorkspaceContext),
       opts?.imageDataUrls ?? [],
+      { skipDefaultSystemInstruction: opts?.skipDefaultSystemInstruction },
     );
 
     await refreshOpenRouterChatCatalog(baseUrl, this.cqrRoot);
@@ -222,6 +227,7 @@ export class CloudChatService {
       sessionId?: string;
       reasoningEffort?: string | null;
       onThought?: (text: string) => void;
+      skipDefaultSystemInstruction?: boolean;
     },
   ): Promise<ChatUsageResult> {
     const resolved = this.store.resolveProvider(providerId, opts?.modelId);
@@ -235,9 +241,10 @@ export class CloudChatService {
       userMessage,
       attachmentContext,
       history,
-      systemPrompt,
+      enrichedSystemPrompt,
       Boolean(opts?.hasWorkspaceContext),
       opts?.imageDataUrls ?? [],
+      { skipDefaultSystemInstruction: opts?.skipDefaultSystemInstruction },
     );
 
     if (!secret.api_key.startsWith('stub:')) await refreshOpenRouterChatCatalog(baseUrl, this.cqrRoot);

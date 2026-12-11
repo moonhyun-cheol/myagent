@@ -2,29 +2,31 @@ import Editor, { DiffEditor, type OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { setDevWorkspace, readWorkspaceFsFile } from '../api/myAgentClient';
+import { askDocumentMemo, readWorkspaceFsFile } from '../api/myAgentClient';
 import {
   DOCUMENT_SCRATCH,
   documentTitleFromPath,
   isAllowedDocumentPath,
   normalizeRelPath,
+  resolveRelativeWorkspacePath,
 } from '../lib/documentFile';
-import { DOCUMENT_MEMO_MARKER } from '../lib/documentMemo';
 import type { DocumentMemo } from '../lib/documentFile';
 import { confirmDialog } from '../lib/confirmDialog';
+import { openInAppBrowser } from '../lib/inAppBrowserBridge';
+import { buildWorkspaceRawUrl } from '../lib/mediaUrl';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { ContextMenuPortal, useContextMenu, type ContextMenuItem } from './ContextMenu';
 import { DocumentSaveModal, type DocumentSaveMode } from './DocumentSaveModal';
 import { FolderBrowserModal } from './FolderBrowserModal';
-import { flattenWorkspaceFiles, QuickOpenModal } from './QuickOpenModal';
+import { flattenWorkspaceFiles, QuickOpenModal, type QuickOpenFile } from './QuickOpenModal';
 import { useTheme } from '../lib/theme';
 import { navigateTabs } from '../lib/tabNavigation';
 import { useAnchoredOverlay } from '../lib/useAnchoredOverlay';
-import { MessageMarkdown } from './MessageMarkdown';
+import { MessageMarkdown, slugifyMarkdownHeading } from './MessageMarkdown';
 import { DocumentCollaborationPanel } from './DocumentCollaborationPanel';
 import { RenderedMarkdownEditor, type RenderedMarkdownSelection } from './RenderedMarkdownEditor';
 import { requiresSourceEditing } from '../lib/documentMarkdown';
-import type { DocumentNote, DocumentRecord } from '../api/documentClient';
+import type { DocumentListResponse, DocumentNote, DocumentRecord } from '../api/documentClient';
 import { documentApi } from '../api/documentClient';
 
 type MemoRange = {
@@ -163,7 +165,8 @@ export function MarkdownDocument() {
   const openLastDump = useWorkspaceStore((s) => s.openLastDump);
   const refreshExplorer = useWorkspaceStore((s) => s.refreshExplorer);
   const flushDocumentAfterWorkspaceConnect = useWorkspaceStore((s) => s.flushDocumentAfterWorkspaceConnect);
-  const sendAiMessage = useWorkspaceStore((s) => s.sendAiMessage);
+  const activeSessionId = useWorkspaceStore((s) => s.activeSessionId);
+  const selectedModel = useWorkspaceStore((s) => s.selectedModel);
 
   const busy = useWorkspaceStore((s) => s.busy);
   const chat = useWorkspaceStore((s) => s.chat);
@@ -183,6 +186,10 @@ export function MarkdownDocument() {
   const [reviewDraft, setReviewDraft] = useState<string | null>(null);
   const [collaborationNotes, setCollaborationNotes] = useState<DocumentNote[]>([]);
   const [collaborationSelection, setCollaborationSelection] = useState<{ from: number; to: number; quote: string } | null>(null);
+  const [serverDocPaths, setServerDocPaths] = useState<string[]>([]);
+  const [previewSelection, setPreviewSelection] = useState<{ quote: string; x: number; y: number } | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const pendingAnchorRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -211,11 +218,42 @@ export function MarkdownDocument() {
   const { menu, openAt, close } = useContextMenu();
   const tabMenu = useContextMenu();
 
-  const documentFiles = useMemo(
-    () =>
-      flattenWorkspaceFiles(files).filter((file) => isAllowedDocumentPath(file.path)),
-    [files],
-  );
+  // DOC-6: Merge recursive project documents from GET /workspace/documents so deep/collapsed
+  // folders are searchable in Ctrl+O without expanding every tree node first.
+  useEffect(() => {
+    if (!docOpenOpen || !filesRoot?.trim() || !activeSessionId) return;
+    let cancelled = false;
+    void documentApi<DocumentListResponse>(activeSessionId)
+      .then((res) => {
+        if (cancelled) return;
+        const paths = (res.documents ?? [])
+          .map((d) => normalizeRelPath(d.path || d.title || ''))
+          .filter((p) => p && isAllowedDocumentPath(p));
+        setServerDocPaths(paths);
+      })
+      .catch(() => {
+        /* fallback to loaded explorer tree */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [docOpenOpen, filesRoot, activeSessionId]);
+
+  const documentFiles = useMemo<QuickOpenFile[]>(() => {
+    const merged = new Map<string, QuickOpenFile>();
+    for (const file of flattenWorkspaceFiles(files)) {
+      if (!isAllowedDocumentPath(file.path)) continue;
+      const norm = normalizeRelPath(file.path);
+      merged.set(norm.toLowerCase(), { path: norm, name: file.name });
+    }
+    for (const rel of serverDocPaths) {
+      const norm = normalizeRelPath(rel);
+      if (!merged.has(norm.toLowerCase())) {
+        merged.set(norm.toLowerCase(), { path: norm, name: documentTitleFromPath(norm) });
+      }
+    }
+    return [...merged.values()];
+  }, [files, serverDocPaths]);
 
   const hasWorkspace = Boolean(filesRoot?.trim());
   const ensureWorkspace = useCallback(async (): Promise<boolean> => {
@@ -523,34 +561,34 @@ export function MarkdownDocument() {
     const note = memosRef.current.find((m) => m.id === memoId);
     if (!note || note.pending) return;
     const q = note.question.trim() || '이 부분 짧게 설명해 줘.';
-    const message =
-      `${DOCUMENT_MEMO_MARKER}` +
-      `다음 문서 선택 구간에 대해 답해 줘. 짧고 메모처럼 설명해.\n\n"""\n${note.selection}\n"""\n\n질문: ${q}`;
     setDocumentSelection(note.selection);
     useWorkspaceStore.setState({ mode: 'document' });
-    const beforeIds = new Set(useWorkspaceStore.getState().chat.map((t) => t.id));
     setMemos((prev) =>
       prev.map((m) =>
-        m.id === memoId ? { ...m, pending: true, open: true, answer: m.answer || '답변 작성 중…' } : m,
+        m.id === memoId ? { ...m, pending: true, open: true, turnId: null, answer: '답변 작성 중…' } : m,
       ),
     );
-    await sendAiMessage(message, undefined, { uiSurface: 'document-memo' });
-    const assistant = useWorkspaceStore
-      .getState()
-      .chat.filter((t) => t.role === 'assistant' && !beforeIds.has(t.id))
-      .at(-1);
-    setMemos((prev) =>
-      prev.map((m) =>
-        m.id === memoId
-          ? {
-              ...m,
-              pending: true,
-              turnId: assistant?.id ?? null,
-              answer: assistant?.text || m.answer || '답변 작성 중…',
-            }
-          : m,
-      ),
-    );
+    try {
+      const res = await askDocumentMemo({
+        selection: note.selection,
+        question: q,
+        documentPath: documentRelPath ?? undefined,
+        model: selectedModel !== 'auto' ? selectedModel : undefined,
+        sessionId: activeSessionId ?? undefined,
+      });
+      setMemos((prev) =>
+        prev.map((m) =>
+          m.id === memoId ? { ...m, pending: false, turnId: null, answer: res.answer } : m,
+        ),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setMemos((prev) =>
+        prev.map((m) =>
+          m.id === memoId ? { ...m, pending: false, turnId: null, answer: `[오류] ${msg}` } : m,
+        ),
+      );
+    }
   };
 
   const collapseMemo = (id: string) => {
@@ -613,9 +651,144 @@ export function MarkdownDocument() {
 
   const onConnectFolder = async (root: string) => {
     setBrowseOpen(false);
-    await setDevWorkspace(root);
+    await useWorkspaceStore.getState().setSessionWorkspaceProject({ folder_path: root });
+    window.dispatchEvent(new Event('cqr:workspace-tree-changed'));
     await refreshExplorer();
     await flushDocumentAfterWorkspaceConnect();
+  };
+
+  const openDocumentExternalUrl = useCallback((rawUrl: string) => {
+    if (openInAppBrowser(rawUrl)) return;
+    const store = useWorkspaceStore.getState();
+    store.setPreviewPaneOpen(true);
+    store.setMode('browser');
+    store.navigateBrowser(rawUrl);
+  }, []);
+
+  const copyPlainText = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const resolvePreviewImageSrc = useCallback(
+    (src: string): string | null => {
+      const trimmed = String(src || '').trim();
+      if (!trimmed || /^https?:\/\//i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
+      if (trimmed.startsWith('/attachments/') || trimmed.startsWith('/outputs/') || trimmed.startsWith('/fs/workspace-raw')) {
+        return trimmed;
+      }
+      if (!filesRoot?.trim()) return null;
+      const resolvedRel = resolveRelativeWorkspacePath(documentRelPath, trimmed);
+      if (!resolvedRel) return null;
+      return buildWorkspaceRawUrl(resolvedRel, activeSessionId);
+    },
+    [filesRoot, documentRelPath, activeSessionId],
+  );
+
+  const handleOpenRelativeDocument = useCallback(
+    async (targetRel: string, anchor?: string) => {
+      const resolved = resolveRelativeWorkspacePath(documentRelPath, targetRel) ?? normalizeRelPath(targetRel);
+      if (!resolved) return;
+      pendingAnchorRef.current = anchor?.trim() || null;
+      await openDocumentPath(resolved);
+    },
+    [documentRelPath, openDocumentPath],
+  );
+
+  useEffect(() => {
+    if (view !== 'preview' || !pendingAnchorRef.current) return;
+    const anchor = pendingAnchorRef.current;
+    pendingAnchorRef.current = null;
+    const raf = window.requestAnimationFrame(() => {
+      const container = previewContainerRef.current;
+      if (!container) return;
+      const slug = slugifyMarkdownHeading(anchor);
+      const el =
+        container.querySelector(`[id="${CSS.escape(anchor)}"]`) ??
+        (slug ? container.querySelector(`[id="${CSS.escape(slug)}"]`) : null);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [view, activeDocument?.id, documentContent]);
+
+  useEffect(() => {
+    if (view !== 'preview') setPreviewSelection(null);
+  }, [view, activeDocument?.id]);
+
+  const toDocumentSelection = useCallback(
+    (quote: string): RenderedMarkdownSelection => {
+      const idx = documentContent.indexOf(quote);
+      return idx >= 0
+        ? { from: idx, to: idx + quote.length, quote }
+        : { from: 0, to: quote.length, quote };
+    },
+    [documentContent],
+  );
+
+  const updatePreviewSelection = useCallback(() => {
+    const container = previewContainerRef.current;
+    const sel = window.getSelection();
+    if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setPreviewSelection(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      setPreviewSelection(null);
+      return;
+    }
+    const quote = sel.toString().trim();
+    if (!quote) {
+      setPreviewSelection(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const x = Math.max(8, Math.min(rect.left, window.innerWidth - 260));
+    const y = Math.max(8, rect.top - 40);
+    setPreviewSelection({ quote, x, y });
+    setDocumentSelection(quote);
+    setCollaborationSelection(toDocumentSelection(quote));
+  }, [setDocumentSelection, toDocumentSelection]);
+
+  const openPreviewContextMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const selText = window.getSelection()?.toString().trim() || previewSelection?.quote || '';
+    const items: ContextMenuItem[] = [
+      {
+        id: 'copy',
+        label: '복사',
+        disabled: !selText,
+        onSelect: () => { if (selText) void navigator.clipboard.writeText(selText); },
+      },
+      {
+        id: 'edit-with-ai',
+        label: 'AI에게 수정 요청',
+        disabled: readOnly || !selText,
+        onSelect: () => {
+          if (selText) {
+            setPreviewSelection(null);
+            requestDocumentEdit(toDocumentSelection(selText));
+          }
+        },
+      },
+      {
+        id: 'ask-ai',
+        label: 'AI에게 묻기',
+        disabled: !selText,
+        onSelect: () => {
+          if (selText) {
+            setPreviewSelection(null);
+            openAiMemo(selText, { x: event.clientX, y: event.clientY });
+          }
+        },
+      },
+    ];
+    openAt(event, items);
   };
 
   const onEditorMount: OnMount = (editor) => {
@@ -886,8 +1059,12 @@ export function MarkdownDocument() {
                       disabled={askNote.pending}
                     />
                     {askNote.answer ? (
-                      <div className="rounded border border-line/80 bg-ink/60 px-2 py-1.5 text-[12px] leading-relaxed text-text whitespace-pre-wrap">
-                        {askNote.answer}
+                      <div className="rounded border border-line/80 bg-ink/60 px-2 py-1.5 text-[12px] leading-relaxed text-text">
+                        <MessageMarkdown
+                          text={askNote.answer}
+                          onOpenUrl={openDocumentExternalUrl}
+                          copyText={copyPlainText}
+                        />
                       </div>
                     ) : (
                       <p className="text-[10px] text-muted">
@@ -1357,8 +1534,11 @@ export function MarkdownDocument() {
           requiresSourceEditing(documentContent) ? (
             <div className="ui-empty">
               <h2>원문 편집이 필요한 문서입니다</h2>
-              <p>이미지·HTML·작업 목록 등 손실 없이 왕복할 수 없는 구문이 포함되어 있습니다.</p>
-              <button type="button" className="ui-primary" onClick={() => setDocumentView('source')}>원문 편집 열기</button>
+              <p>콜아웃·이미지·체크리스트·HTML 등 손실 없이 왕복할 수 없는 서식이 포함되어 있습니다.</p>
+              <div className="flex items-center justify-center gap-2">
+                <button type="button" className="ui-secondary" onClick={() => setDocumentView('preview')}>읽기 보기</button>
+                <button type="button" className="ui-primary" onClick={() => setDocumentView('source')}>원문 편집 열기</button>
+              </div>
             </div>
           ) : (
             <RenderedMarkdownEditor
@@ -1375,11 +1555,61 @@ export function MarkdownDocument() {
           )
         ) : null}
         {view === 'preview' ? (
-          <div className="document-reading h-full overflow-auto px-5 py-4 text-sm leading-7 text-text" tabIndex={0}>
-            {documentContent.trim() ? <MessageMarkdown text={documentContent}
-              onOpenUrl={url => window.open(url, '_blank', 'noopener,noreferrer')}
-              copyText={async text => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }} />
-              : (
+          <div
+            ref={previewContainerRef}
+            className="document-reading h-full overflow-auto px-5 py-4 text-sm leading-7 text-text"
+            tabIndex={0}
+            onMouseUp={updatePreviewSelection}
+            onKeyUp={updatePreviewSelection}
+            onScroll={() => { if (previewSelection) setPreviewSelection(null); }}
+            onContextMenu={openPreviewContextMenu}
+          >
+            {previewSelection?.quote ? createPortal(
+              <div
+                className="fixed z-[430] flex items-center gap-1 rounded-md border border-line bg-panel px-1 py-1 text-[11px] shadow-lg"
+                style={{ left: previewSelection.x, top: previewSelection.y }}
+                role="toolbar"
+                aria-label="문서 읽기 선택 작업"
+                data-testid="document-preview-selection-toolbar"
+              >
+                <button
+                  type="button"
+                  className="rounded px-2 py-1 text-text hover:bg-ink"
+                  disabled={readOnly}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const q = previewSelection.quote;
+                    setPreviewSelection(null);
+                    requestDocumentEdit(toDocumentSelection(q));
+                  }}
+                >
+                  AI에게 수정 요청
+                </button>
+                <button
+                  type="button"
+                  className="rounded px-2 py-1 text-text hover:bg-ink"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const { quote, x, y } = previewSelection;
+                    setPreviewSelection(null);
+                    openAiMemo(quote, { x, y });
+                  }}
+                >
+                  AI에게 묻기
+                </button>
+              </div>,
+              document.body,
+            ) : null}
+            {documentContent.trim() ? (
+              <MessageMarkdown
+                text={documentContent}
+                onOpenUrl={openDocumentExternalUrl}
+                copyText={copyPlainText}
+                onOpenDocumentPath={handleOpenRelativeDocument}
+                resolveImageSrc={resolvePreviewImageSrc}
+                enableHeadingIds
+              />
+            ) : (
                 <div className="ui-empty">
                   <p>내용이 없는 문서입니다.</p>
                   <button type="button" className="ui-primary" onClick={() => setDocumentView('rendered')}>작성 시작</button>
