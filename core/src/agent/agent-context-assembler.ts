@@ -132,6 +132,12 @@ const FULL_REBUILD_AT = 0.85;
  */
 const REBUILD_TARGET = 0.45;
 const RETRY_REBUILD_TARGET = 0.40;
+/**
+ * Minimum variable evidence window above fixed overhead (F) when F is already large,
+ * capped well below REBUILD_TRIGGER (0.80) so rebuilds do not thrash every step.
+ */
+const MIN_VARIABLE_EVIDENCE_SHARE = 0.15;
+const MAX_REBUILD_CEILING = 0.68;
 /** Evidence references are bounded too: long runs accumulate hundreds of records. */
 const REFERENCE_SHARE = 0.08;
 const COMPACT_REFERENCE_SHARE = 0.04;
@@ -282,12 +288,12 @@ export function prepareAgentContextForRequest(
     records.filter(runtimeMustRetain).slice(-12).map((record) => record.evidenceId),
   );
   const todoView = formatTodoView(input.todoLedger, input.phase);
-  const targetTokens = Math.floor(
+  const baseTargetTokens = Math.floor(
     budgetTokens * (input.phase === 'retry' ? RETRY_REBUILD_TARGET : REBUILD_TARGET),
   );
   // Everything the rebuilt request carries counts, not only the evidence bodies —
   // including the tool definitions sent next to the messages (B50).
-  let projectedTokens = (
+  const fixedFloorTokens = (
     estimateMessagesTokens(systemMessages)
     + (workspaceContext ? estimateMessagesTokens([workspaceContext]) : 0)
     + (turnContext ? estimateMessagesTokens([turnContext]) : 0)
@@ -296,6 +302,14 @@ export function prepareAgentContextForRequest(
     + estimateTextTokens(todoView)
     + toolTokens
   ) * ratio;
+  let projectedTokens = fixedFloorTokens;
+  const targetTokens = Math.max(
+    baseTargetTokens,
+    Math.min(
+      Math.floor(budgetTokens * MAX_REBUILD_CEILING),
+      Math.ceil(fixedFloorTokens + budgetTokens * MIN_VARIABLE_EVIDENCE_SHARE),
+    ),
+  );
 
   const blockById = new Map<string, string>();
   const exactCandidates: EvidenceRecord[] = [];

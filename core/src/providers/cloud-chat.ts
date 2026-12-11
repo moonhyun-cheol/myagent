@@ -17,6 +17,7 @@ import {
   workspaceSystemInstruction,
   defaultChatSystemInstruction,
 } from '../chat/chat-context.js';
+import { loadUserAgentsPromptBlock } from '../config/user-agents-store.js';
 
 interface ChatUsageResult {
   content: string;
@@ -77,9 +78,14 @@ export class CloudChatService {
     opts?: { skipDefaultSystemInstruction?: boolean },
   ): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    const sysParts: string[] = opts?.skipDefaultSystemInstruction ? [] : [defaultChatSystemInstruction()];
-    if (systemPrompt?.trim()) sysParts.push(systemPrompt.trim());
+    const sysParts: string[] = [];
+    if (!opts?.skipDefaultSystemInstruction) {
+      const layer1 = loadUserAgentsPromptBlock(this.cqrRoot);
+      if (layer1) sysParts.push(layer1);
+      sysParts.push(defaultChatSystemInstruction());
+    }
     if (hasWorkspaceContext) sysParts.push(workspaceSystemInstruction());
+    if (systemPrompt?.trim()) sysParts.push(systemPrompt.trim());
     if (sysParts.length) {
       messages.push({ role: 'system', content: sysParts.join('\n\n') });
     }

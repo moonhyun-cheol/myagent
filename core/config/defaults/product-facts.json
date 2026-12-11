@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-11T02:03:26.182Z",
+  "generated_at": "2026-12-11T03:13:05.413Z",
   "note": "Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs",
   "layout": {
     "primary_ui": "ui/workspace",
@@ -57,7 +57,7 @@
       "/debug",
       "/assets/"
     ],
-    "route_count": 135,
+    "route_count": 138,
     "routes": [
       {
         "method": "GET",
@@ -267,6 +267,21 @@
       {
         "method": "PUT",
         "path": "/config/ui-state",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/config/user-agents",
+        "match": "exact"
+      },
+      {
+        "method": "PUT",
+        "path": "/config/user-agents",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/config/user-agents/reset",
         "match": "exact"
       },
       {

@@ -145,10 +145,10 @@ await check('V1-b new-video follow-up: message unchanged, no note', async () => 
   assert.equal(r.posts[0].prompt, '바다 위 요트 영상');
   assert.doesNotMatch(r.stored.content, /이전/);
 });
-await check('V1-c interpreter failure: new video + visible note', async () => {
+await check('V1-c interpreter failure: halts paid video generation and asks user to confirm', async () => {
   const r = await runVideoTurn({ messages: afterVideo, message: '더 밝게', throwDecision: true });
-  assert.equal(r.posts[0].prompt, '더 밝게');
-  assert.match(r.stored.content, /판단하지 못해 새로 만들었습니다/);
+  assert.equal(r.posts.length, 0);
+  assert.match(r.stored.content, /유료 동영상 생성을 멈췄습니다/);
 });
 await check('V1-d first video of a conversation: no interpreter call; reply stores media_prompt', async () => {
   const r = await runVideoTurn({ messages: [], message: '고양이 영상' });

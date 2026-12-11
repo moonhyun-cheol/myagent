@@ -36,6 +36,11 @@ import { remoteGitInspect } from './remote-git-inspect.js';
 import { markDebugLog, readDebugLog } from './agent-debug-ingest.js';
 import { runAstGrepSidecarAsync, runRepomixSidecarAsync } from '../sidecars/cli-search-sidecars.js';
 import { runMarkitdownSidecarAsync } from '../sidecars/markitdown-sidecar.js';
+import {
+  listPersistedOrganizationContextDocs,
+  queryOrganizationContextDoc,
+  readPersistedOrganizationContextDoc,
+} from '../providers/organization-context-cache.js';
 import path from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import {
@@ -1420,6 +1425,50 @@ async function executeAgentToolInner(
         if (!ctx?.cqrRoot) throw new Error('CQR root is unavailable');
         // Read-only: deployed definitions + shared-folder snapshot; no path, network or SSH.
         return runDatasetQueryTool(ctx.cqrRoot, args);
+      }
+      case 'org_context_read': {
+        if (!ctx?.cqrRoot) throw new Error('CQR root is unavailable');
+        const sourceId = typeof args.source_id === 'string' ? args.source_id.trim().toLowerCase() : '';
+        if (!sourceId) {
+          const sources = listPersistedOrganizationContextDocs(ctx.cqrRoot);
+          return {
+            label: 'org_context_read (list)',
+            output: JSON.stringify({
+              ok: true,
+              sources,
+              note: sources.length
+                ? 'Pass source_id with query or start_line/end_line to inspect a reference document.'
+                : 'No organization reference documents are cached in this environment.',
+            }, null, 2),
+          };
+        }
+        const doc = readPersistedOrganizationContextDoc(ctx.cqrRoot, sourceId);
+        if (!doc) {
+          const available = listPersistedOrganizationContextDocs(ctx.cqrRoot).map((s) => s.id);
+          return {
+            label: `org_context_read ${sourceId}`,
+            output: JSON.stringify({
+              ok: false,
+              error: `Unknown or uncached source_id: ${sourceId}`,
+              available_sources: available,
+            }, null, 2),
+          };
+        }
+        const result = queryOrganizationContextDoc(doc.meta, doc.content, {
+          query: typeof args.query === 'string' ? args.query : undefined,
+          start_line: typeof args.start_line === 'number' ? args.start_line : undefined,
+          end_line: typeof args.end_line === 'number' ? args.end_line : undefined,
+          max_lines: typeof args.max_lines === 'number' ? args.max_lines : undefined,
+        });
+        const qLabel = typeof args.query === 'string' && args.query.trim()
+          ? `${sourceId} "${args.query.trim().slice(0, 32)}"`
+          : Number.isFinite(args.start_line)
+            ? `${sourceId} L${args.start_line}-${args.end_line ?? ''}`
+            : sourceId;
+        return {
+          label: `org_context_read ${qLabel}`,
+          output: JSON.stringify(result, null, 2),
+        };
       }
       case 'save_web_asset': {
         const cqrRoot = ctx?.cqrRoot;

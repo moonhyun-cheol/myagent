@@ -50,6 +50,7 @@ const DEFAULT_READ_ONLY = [
   'conversation_image_get',
   'ssh_list_servers',
   'dataset_query',
+  'org_context_read',
   'plugin_list',
   'task_history_search',
   'task_history_detail',

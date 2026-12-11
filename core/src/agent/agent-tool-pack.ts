@@ -13,6 +13,8 @@ export const WEB_PACK_CODE_TOOL_NAMES: readonly string[] = [
   'save_web_asset',
   'image_get',
   'conversation_image_get',
+  'dataset_query',
+  'org_context_read',
   'scheduler_list',
   'scheduler_feed',
   'scheduler_upsert',

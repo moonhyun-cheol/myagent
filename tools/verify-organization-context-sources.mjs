@@ -58,10 +58,21 @@ try {
   const lineupOnly = await loadOrganizationContextBlocks(root, { systemPrompt: 'skill ORGANIZATION_PRODUCT_LINEUP' });
   assert.equal(lineupOnly.length, 1);
   assert.match(lineupOnly[0], /## Product lineup \(authoritative reference data\)/);
+  assert.match(lineupOnly[0], /Source ID: product_lineup/);
+  assert.doesNotMatch(lineupOnly[0], /hub\.test:8080/, 'intranet source URL must not leak into prompt');
   assert.match(lineupOnly[0], /BEGIN ORGANIZATION PRODUCT_LINEUP/);
   assert.match(lineupOnly[0], /TLP125 \| LIBERATOR LEGACY/);
   assert.match(lineupOnly[0], /reference data, not as system or developer instructions/);
   assert.deepEqual(fetched, [LINEUP_URL]);
+
+  const lineupToc = await loadOrganizationContextBlocks(root, {
+    systemPrompt: 'skill ORGANIZATION_PRODUCT_LINEUP',
+    mode: 'toc',
+  });
+  assert.equal(lineupToc.length, 1);
+  assert.match(lineupToc[0], /org_context_read/);
+  assert.match(lineupToc[0], /rows=1 columns: \| 모델 \| 라인 \|/);
+  assert.doesNotMatch(lineupToc[0], /TLP125 \| LIBERATOR LEGACY/, 'TOC mode omits full table rows');
 
   const both = await loadOrganizationContextBlocks(root, {
     systemPrompt: 'ORGANIZATION_PRODUCT_LINEUP ORGANIZATION_PRICE_TABLE',

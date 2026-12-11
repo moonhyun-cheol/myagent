@@ -7,6 +7,11 @@ import { assertDevWorkspaceRoot } from '../security/dev-workspace-guard.js';
 import { probeWorkspaceCapabilities } from '../security/workspace-capabilities.js';
 import { hasNasWriteConsent, buildNasWriteConsent } from '../security/nas-write-consent.js';
 import { saveUserOverrides } from '../config/user-overrides.js';
+import {
+  ensureUserAgentsMd,
+  resetUserAgentsMdToTemplate,
+  saveUserAgentsMd,
+} from '../config/user-agents-store.js';
 import { getErrorReportPublicConfig, sendErrorReportNow } from '../support/error-report-service.js';
 import type { ErrorReportSettings } from '../config/user-overrides.js';
 import { sendJson, readBody } from '../http/json.js';
@@ -298,6 +303,30 @@ export async function handleConfigRoutes(rc: RouteContext): Promise<RouteOutcome
       approved_at: consent?.approved_at ?? null,
       approved_by: consent?.approved_by ?? null,
     });
+  }
+
+  if (method === 'GET' && url.pathname === '/config/user-agents') {
+    license.assertFeature('chat');
+    return sendJson(res, 200, ensureUserAgentsMd(cqrRoot, userConfigPath));
+  }
+
+  if (method === 'PUT' && url.pathname === '/config/user-agents') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    const body = JSON.parse(await readBody(req)) as { content?: unknown };
+    if (typeof body.content !== 'string') {
+      return sendJson(res, 400, { error: 'INVALID_CONTENT', message: 'AGENTS.md 본문(content) 문자열이 필요합니다.' });
+    }
+    if (body.content.length > 60_000) {
+      return sendJson(res, 400, { error: 'CONTENT_TOO_LARGE', message: '개인화 지침은 60,000자 이하로 작성해 주세요.' });
+    }
+    return sendJson(res, 200, saveUserAgentsMd(cqrRoot, body.content, userConfigPath));
+  }
+
+  if (method === 'POST' && url.pathname === '/config/user-agents/reset') {
+    license.assertWritable();
+    license.assertFeature('chat');
+    return sendJson(res, 200, resetUserAgentsMdToTemplate(cqrRoot, userConfigPath));
   }
 
   return NEXT_ROUTE;

@@ -298,6 +298,8 @@ export async function runWorkspaceCodeAgent(opts: {
   const systemPrompt = await appendBrandManualIfNeeded(
     cqrRoot,
     skillPrompt?.text,
+    signal,
+    { mode: 'toc' },
   );
   // Always-on agent-tier index (tree + repo-map); query hits added inside code-agent.
   const editorSnippet = buildEditorContextSnippet(req?.editor_context);

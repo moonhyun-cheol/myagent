@@ -1740,6 +1740,41 @@ export interface ApprovalReviewerSettings {
   candidates: Array<{ value: string; label: string; note: string }>;
 }
 
+export interface UserAgentsSettings {
+  path: string;
+  content: string;
+  template_content: string;
+  is_customized: boolean;
+  template_update_available: boolean;
+  migrated_from_root: boolean;
+  max_chars: number;
+}
+
+export async function fetchUserAgentsSettings(): Promise<UserAgentsSettings> {
+  const res = await fetch('/config/user-agents', { cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || `개인화 지침 로드 실패 (${res.status})`);
+  return data as UserAgentsSettings;
+}
+
+export async function saveUserAgentsSettings(content: string): Promise<UserAgentsSettings> {
+  const res = await fetch('/config/user-agents', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || `개인화 지침 저장 실패 (${res.status})`);
+  return data as UserAgentsSettings;
+}
+
+export async function resetUserAgentsSettings(): Promise<UserAgentsSettings> {
+  const res = await fetch('/config/user-agents/reset', { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || `개인화 지침 초기화 실패 (${res.status})`);
+  return data as UserAgentsSettings;
+}
+
 export async function fetchApprovalReviewer(): Promise<ApprovalReviewerSettings> {
   const res = await fetch('/config/approval-reviewer', { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
@@ -2030,6 +2065,13 @@ export interface OrganizationModuleStatus {
   } | null;
   feed_url?: string | null;
   can_check_remote?: boolean;
+  last_modified_backup?: {
+    backup_path: string;
+    previous_sequence: number;
+    new_sequence: number;
+    modified_files: string[];
+    created_at: string;
+  } | null;
 }
 export interface OrganizationModuleComponent {
   id: string;

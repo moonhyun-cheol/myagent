@@ -6,6 +6,7 @@ import { ensureShippedProductPlugins } from './agent/agent-plugin-store.js';
 import { FileLicenseGate } from './license/file-license-gate.js';
 import { AttachmentService } from './attachments/attachment-service.js';
 import { loadUserOverrides } from './config/user-overrides.js';
+import { ensureUserAgentsMd } from './config/user-agents-store.js';
 import { migrateRetiredModelDefaults } from './config/retired-model-migration.js';
 import { ModelRegistry } from './models/model-registry.js';
 import { ModelUploadService } from './models/model-upload.js';
@@ -104,6 +105,11 @@ export async function createApiServer(port: number) {
   boot.lap('plugins');
   const license = new FileLicenseGate(paths.vaultDir, cqrRoot);
   const userConfigPath = path.join(paths.dataDir, 'config', 'user-overrides.json');
+  try {
+    ensureUserAgentsMd(cqrRoot, userConfigPath);
+  } catch (e: unknown) {
+    startLog(`user-agents-ensure failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
   const getOverrides = () => loadUserOverrides(userConfigPath);
   // `browser_blocked_urls` is re-read on change (mtime) by every browser URL check.
   configureBrowserUrlBlocklistFile(userConfigPath);

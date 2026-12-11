@@ -73,6 +73,7 @@ function assemble(combo, workspaceRoot) {
       workspaceRoot,
       userMessage: 'x',
       history: [],
+      workspaceBehavior: combo.behavior,
       ...(noFolder ? { fileAccess: 'none' } : {}),
     },
     {},

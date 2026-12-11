@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -261,6 +262,123 @@ export interface InstallOrganizationModuleInput {
 export interface InstallOrganizationModuleResult {
   installed: InstalledOrganizationModule;
   backupRoot: string | null;
+  modifiedFiles?: string[];
+}
+
+export interface OrganizationModuleModifiedBackup {
+  backup_path: string;
+  previous_sequence: number;
+  new_sequence: number;
+  modified_files: string[];
+  created_at: string;
+}
+
+function moduleInventoryPath(cqrRoot: string): string {
+  return path.join(cqrRoot, 'data', 'config', 'organization-module-inventory.json');
+}
+
+function moduleModifiedBackupNoticePath(cqrRoot: string): string {
+  return path.join(cqrRoot, 'data', 'config', 'organization-module-modified-backup.json');
+}
+
+function walkModuleRelativeFiles(rootDir: string, prefix = '', out: string[] = []): string[] {
+  if (!existsSync(rootDir)) return out;
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const abs = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) walkModuleRelativeFiles(abs, rel, out);
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
+
+function detectLocallyModifiedModuleFiles(cqrRoot: string, liveRoot: string, currentSeq: number): string[] {
+  if (!existsSync(liveRoot)) return [];
+  const invPath = moduleInventoryPath(cqrRoot);
+  const prefix = `${MODULE_INSTALL_ROOT}/`;
+  const liveFiles = walkModuleRelativeFiles(liveRoot).sort();
+  if (existsSync(invPath)) {
+    try {
+      const inv = JSON.parse(readFileSync(invPath, 'utf8')) as {
+        update_sequence?: number;
+        files?: Record<string, string>;
+      };
+      if (inv.update_sequence === currentSeq && inv.files && typeof inv.files === 'object') {
+        const modified: string[] = [];
+        for (const rel of liveFiles) {
+          const fullRel = `${prefix}${rel}`;
+          const expected = inv.files[fullRel];
+          const actual = sha256File(path.join(liveRoot, ...rel.split('/')));
+          if (!expected || expected !== actual) modified.push(rel);
+        }
+        return modified;
+      }
+    } catch {
+      /* fall through to mtime heuristic */
+    }
+  }
+  // Fallback when upgrading from a pre-inventory install: detect files edited well after module.json.
+  try {
+    const baseMtime = statSync(path.join(liveRoot, 'module.json')).mtimeMs;
+    const modified: string[] = [];
+    for (const rel of liveFiles) {
+      if (rel === 'module.json') continue;
+      const st = statSync(path.join(liveRoot, ...rel.split('/')));
+      if (st.mtimeMs > baseMtime + 5_000) modified.push(rel);
+    }
+    return modified;
+  } catch {
+    return [];
+  }
+}
+
+function saveInstalledModuleInventory(cqrRoot: string, payload: PayloadDocument): void {
+  try {
+    const files: Record<string, string> = {};
+    for (const f of payload.files) {
+      files[f.path.replaceAll('\\', '/')] = f.sha256.toLowerCase();
+    }
+    const target = moduleInventoryPath(cqrRoot);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(
+      target,
+      `${JSON.stringify({ update_sequence: payload.update_sequence, version: payload.version, files }, null, 2)}\n`,
+      'utf8',
+    );
+  } catch {
+    /* non-fatal */
+  }
+}
+
+function recordModifiedModuleBackup(
+  cqrRoot: string,
+  notice: OrganizationModuleModifiedBackup | null,
+): void {
+  try {
+    const target = moduleModifiedBackupNoticePath(cqrRoot);
+    if (!notice) {
+      if (existsSync(target)) rmSync(target, { force: true });
+      return;
+    }
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, `${JSON.stringify(notice, null, 2)}\n`, 'utf8');
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function readLastModifiedModuleBackup(cqrRoot: string): OrganizationModuleModifiedBackup | null {
+  const target = moduleModifiedBackupNoticePath(cqrRoot);
+  if (!existsSync(target)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(target, 'utf8')) as OrganizationModuleModifiedBackup;
+    if (!parsed || typeof parsed.backup_path !== 'string' || !Array.isArray(parsed.modified_files)) {
+      return null;
+    }
+    return parsed.modified_files.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export function installOrganizationModule(input: InstallOrganizationModuleInput): InstallOrganizationModuleResult {
@@ -349,6 +467,9 @@ export function installOrganizationModule(input: InstallOrganizationModuleInput)
     }
 
     const liveRoot = path.join(cqrRoot, ...MODULE_INSTALL_ROOT.split('/'));
+    const modifiedFiles = current
+      ? detectLocallyModifiedModuleFiles(cqrRoot, liveRoot, current.update_sequence)
+      : [];
     const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
     const backupRoot = current
       ? path.join(cqrRoot, 'data', 'backups', `organization-module-${current.update_sequence}-${stamp}`)
@@ -373,7 +494,19 @@ export function installOrganizationModule(input: InstallOrganizationModuleInput)
     if (!installed) {
       throw new OrganizationModuleError('MODULE_INSTALL', '설치 후 module.json을 읽지 못했습니다.');
     }
-    return { installed, backupRoot };
+    saveInstalledModuleInventory(cqrRoot, payload);
+    if (current && backupRoot && modifiedFiles.length > 0) {
+      recordModifiedModuleBackup(cqrRoot, {
+        backup_path: path.relative(cqrRoot, backupRoot).replaceAll('\\', '/'),
+        previous_sequence: current.update_sequence,
+        new_sequence: installed.update_sequence,
+        modified_files: modifiedFiles,
+        created_at: new Date().toISOString(),
+      });
+    } else {
+      recordModifiedModuleBackup(cqrRoot, null);
+    }
+    return { installed, backupRoot, modifiedFiles };
   } finally {
     rmSync(stageRoot, { recursive: true, force: true });
   }
@@ -386,6 +519,7 @@ export function describeOrganizationModuleStatus(cqrRoot: string): {
   installed: InstalledOrganizationModule | null;
   feed_url: string | null;
   can_check_remote: boolean;
+  last_modified_backup: OrganizationModuleModifiedBackup | null;
 } {
   const rawFeedUrl = resolveOrganizationModuleFeedUrl(cqrRoot);
   // Show the effective primary mirror (legacy GitHub feed URLs are read from Gitea first).
@@ -396,6 +530,7 @@ export function describeOrganizationModuleStatus(cqrRoot: string): {
     installed: readInstalledOrganizationModule(cqrRoot),
     feed_url: feedUrl,
     can_check_remote: Boolean(feedUrl),
+    last_modified_backup: readLastModifiedModuleBackup(cqrRoot),
   };
 }
 

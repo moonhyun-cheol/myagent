@@ -136,16 +136,16 @@ await check('E1-b reply parser: edit / new / garbage', () => {
   assert.deepEqual(ctxMod.parseFollowUpReply('```json\n{"mode":"new","prompt":"x"}\n```', 'orig'), { edit: false, prompt: 'orig' });
   assert.equal(ctxMod.parseFollowUpReply('sure!', 'm'), null);
 });
-await check('E1-c edit follow-up sends the previous image as reference + edit prompt, stores media_prompt', async () => {
+await check('E1-c edit follow-up sends the previous image as reference + preserves exact user edit prompt', async () => {
   const r = await runImageTurn({ decision: { mode: 'edit', prompt: '이전 이미지에서 배경만 빨간색으로 바꾸고 나머지는 그대로' } });
   assert.equal(r.interpreterCalls.length, 1);
   assert.match(r.interpreterCalls[0].user, /PREVIOUS_PROMPT/);
   assert.equal(r.bodies.length, 1);
   assert.equal(r.bodies[0].input_references?.length, 1);
   assert.equal(r.bodies[0].input_references[0].image_url.url, `data:image/png;base64,${prevPng.toString('base64')}`);
-  assert.equal(r.bodies[0].prompt, '이전 이미지에서 배경만 빨간색으로 바꾸고 나머지는 그대로');
+  assert.equal(r.bodies[0].prompt, '배경만 빨갛게 바꿔줘');
   assert.match(r.stored.content, /이전에 생성한 이미지를 참고로/);
-  assert.equal(r.stored.media_prompt, '이전 이미지에서 배경만 빨간색으로 바꾸고 나머지는 그대로');
+  assert.equal(r.stored.media_prompt, '배경만 빨갛게 바꿔줘');
 });
 await check('E1-d new-picture follow-up sends no reference and the message unchanged', async () => {
   const r = await runImageTurn({ decision: { mode: 'new', prompt: 'ignored' } });
@@ -158,10 +158,10 @@ await check('E1-e explicit attachment wins: no interpreter call, attachment is t
   assert.equal(r.bodies[0].input_references?.length, 1);
   assert.notEqual(r.bodies[0].input_references[0].image_url.url, `data:image/png;base64,${prevPng.toString('base64')}`);
 });
-await check('E1-f interpreter failure: new image + visible note (no silent edit)', async () => {
+await check('E1-f interpreter failure: halts paid image generation and asks user to confirm', async () => {
   const r = await runImageTurn({ throwDecision: true });
-  assert.equal(r.bodies[0].input_references, undefined);
-  assert.match(r.stored.content, /판단하지 못해 새로 그렸습니다/);
+  assert.equal(r.bodies.length, 0);
+  assert.match(r.stored.content, /유료 생성을 멈췄습니다/);
 });
 await check('E1-g model without reference support: no interpreter call', async () => {
   const r = await runImageTurn({ decision: { mode: 'edit', prompt: 'x' }, modelId: 'test/no-ref' });

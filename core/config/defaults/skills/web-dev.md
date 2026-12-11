@@ -25,25 +25,16 @@ Landing-page copy, conversion structure, and Tailwind marketing layouts are hand
 - If the UI target is ambiguous and no screenshot clarifies it, ask **one** clarifying question before editing.
 <!-- MY_AGENT_SELF_END -->
 
-## Work modes (runtime)
-
-- **ASK** — explain / review only; no mutate.
-- **PLAN** — enterprise redesign (`전체`/`전면`/`plan 먼저`); unlock with `진행`/`승인`.
-- **AGENT** — mutate now (`재설계`/`전환`/`실행해`/`구현`). Do not wait for 「진행」.
-
 ## Agent behavior
 
 - Touch **only files relevant to the request**.
 - When editing: read/index → mutate → `run_diagnostics` / `run_tests` → repair failures. Do not claim the work is done without disk evidence.
 - Post-mutate: `.js`/`.json` auto syntax check; `ERROR: SYNTAX_BROKEN` → repair, not done.
 - Do not delete files, add dependencies, or edit `.env` / credentials unless the user explicitly asked.
-- Never suggest writing to `\\nas` or `\\nas3`.
-- Prefer atomic `apply_patch` for multi-hunk/multi-file; `edit_file` for one unique SEARCH/REPLACE; `write_file` only for new files or full rewrites.
-- Patch format: unique `old_text` with ≥2 context lines; V4A `*** Begin Patch` or structured `files[{path,edits}]`. No markdown fences inside tool args.
 - Use Repository map / Query search hits / Adjacent code (symbol windows) before inventing paths.
 - `git_commit` only when the user clearly asked to commit, and only with `confirm=true` after showing status/diff. Never push.
 - On tool `ERROR` / `ATOMIC_ABORT`, fix hunks and resubmit the full patch — do not repeat the same failing call blindly.
-- If dev workspace is not configured, tell the user to set **Manager → Dev workspace** instead of pretending files were written.
+- If a work folder is not connected, tell the user to connect a work folder (`작업 폴더 연결`) instead of pretending files were written.
 - Do not defer debug to the user (no 「콘솔 보세요」); fix in-session.
 
 Filesystem and browser tools are injected by the code-agent layer (workspace root, tool list, protocol). Follow that layer for **how** to call tools; this skill defines **what** to prioritize and **what** to avoid.

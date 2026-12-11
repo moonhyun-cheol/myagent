@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-11T02:03:24.664Z",
+  "generated_at": "2026-12-11T03:33:02.470Z",
   "note": "Build-generated. Re-run: node tools/sync-agent-runtime-facts.mjs",
   "mutating_tools": [
     "apply_patch",
@@ -37,6 +37,7 @@
         "conversation_image_get",
         "ssh_list_servers",
         "dataset_query",
+        "org_context_read",
         "plugin_list",
         "task_history_search",
         "task_history_detail",

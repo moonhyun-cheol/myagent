@@ -150,6 +150,25 @@ export function OrganizationModuleLibrary({
             </ul>
           </div>
         ) : null}
+
+        {status?.last_modified_backup && status.last_modified_backup.modified_files.length > 0 ? (
+          <div
+            data-testid="organization-module-modified-backup"
+            className="border-t border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-text"
+          >
+            <p className="font-semibold">
+              이전 모듈에서 직접 수정했던 파일({status.last_modified_backup.modified_files.length}개)이 백업되었습니다.
+            </p>
+            <p className="mt-1 text-muted">
+              백업 위치: <span className="font-mono">{status.last_modified_backup.backup_path}</span> · 파일:{' '}
+              <span className="font-mono">{status.last_modified_backup.modified_files.slice(0, 5).join(', ')}</span>
+              {status.last_modified_backup.modified_files.length > 5
+                ? ` 외 ${status.last_modified_backup.modified_files.length - 5}개`
+                : ''}
+              . 개인화 규칙은 「설정 → 에이전트 → 개인화 지침(AGENTS.md)」으로 옮기면 업데이트 후에도 보존됩니다.
+            </p>
+          </div>
+        ) : null}
       </article>
     </section>
   );

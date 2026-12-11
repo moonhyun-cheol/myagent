@@ -1081,6 +1081,24 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'org_context_read',
+      description:
+        'Read exact sections or rows from a cached organization reference document (e.g. brand_manual, product_lineup) shown as a TOC in the system prompt. Call without source_id to list cached sources. Pass source_id with query (section heading, model code, keyword) or 1-based start_line/end_line. Read-only; no approval needed; works with or without a bound work folder.',
+      parameters: {
+        type: 'object',
+        properties: {
+          source_id: { type: 'string', description: 'Source ID from the prompt TOC (e.g. brand_manual, product_lineup); omit to list cached sources' },
+          query: { type: 'string', description: 'Section heading, SKU/model code, or keyword to search' },
+          start_line: { type: 'number', description: 'Optional 1-based inclusive start line from TOC [Lstart-Lend]' },
+          end_line: { type: 'number', description: 'Optional 1-based inclusive end line' },
+          max_lines: { type: 'number', description: 'Max lines to return (default 120, max 250)' },
+        },
+      },
+    },
+  },
 ];
 
 export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [

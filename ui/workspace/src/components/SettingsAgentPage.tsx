@@ -4,9 +4,13 @@ import {
   agentAutopilotModeFromConfig,
   fetchAppConfig,
   fetchApprovalReviewer,
+  fetchUserAgentsSettings,
+  resetUserAgentsSettings,
   saveApprovalReviewer,
+  saveUserAgentsSettings,
   testApprovalReviewer,
   type ApprovalReviewerSettings,
+  type UserAgentsSettings,
   setAgentAutopilot,
   setAgentExecutionPreset,
   setAgentReasoning,
@@ -30,6 +34,57 @@ export function SettingsAgentPage({ readOnly, onManageWorkspaces }: SettingsAgen
   const [message, setMessage] = useState('');
   const [reviewer, setReviewer] = useState<ApprovalReviewerSettings | null>(null);
   const [reviewerTest, setReviewerTest] = useState('');
+  const [userAgents, setUserAgents] = useState<UserAgentsSettings | null>(null);
+  const [userAgentsDraft, setUserAgentsDraft] = useState('');
+  const [showTemplateCompare, setShowTemplateCompare] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchUserAgentsSettings()
+      .then((settings) => {
+        if (!active) return;
+        setUserAgents(settings);
+        setUserAgentsDraft(settings.content);
+        if (settings.template_update_available) setShowTemplateCompare(true);
+      })
+      .catch(() => { /* older core: section stays hidden */ });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveUserAgents = async () => {
+    if (!userAgents) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await saveUserAgentsSettings(userAgentsDraft);
+      setUserAgents(next);
+      setUserAgentsDraft(next.content);
+      setMessage('개인화 지침(AGENTS.md)을 저장했습니다.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '개인화 지침 저장 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetUserAgents = async () => {
+    if (!userAgents) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await resetUserAgentsSettings();
+      setUserAgents(next);
+      setUserAgentsDraft(next.content);
+      setShowTemplateCompare(false);
+      setMessage('개인화 지침을 기본 양식으로 되돌렸습니다.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '개인화 지침 초기화 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -322,16 +377,125 @@ export function SettingsAgentPage({ readOnly, onManageWorkspaces }: SettingsAgen
                   {workspaceRoot ?? '선택된 작업 폴더 없음'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onManageWorkspaces}
-                className="shrink-0 rounded-lg border border-line px-3 py-2 text-xs text-muted hover:border-accent/50 hover:text-text"
-              >
-                관리
-              </button>
+            <button
+              type="button"
+              onClick={onManageWorkspaces}
+              className="shrink-0 rounded-lg border border-line px-3 py-2 text-xs text-muted hover:border-accent/50 hover:text-text"
+            >
+              관리
+            </button>
             </div>
           </div>
         </section>
+
+        {userAgents ? (
+          <section className="space-y-4 border-t border-line pt-6" data-testid="settings-user-agents-section">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-medium">개인화 지침 (AGENTS.md)</h3>
+                  <span
+                    data-testid="settings-user-agents-badge"
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      userAgents.is_customized
+                        ? 'border border-accent/40 bg-accent/10 text-accent'
+                        : 'border border-line bg-ink text-muted'
+                    }`}
+                  >
+                    {userAgents.is_customized ? '사용자 수정본 보존 중' : '기본 양식 사용 중'}
+                  </span>
+                  {userAgents.migrated_from_root ? (
+                    <span className="rounded-full border border-line bg-ink px-2.5 py-0.5 text-[11px] text-muted">
+                      기존 루트 AGENTS.md 이관됨
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-sm text-muted">
+                  모든 대화의 1층 개인화 영역에 전달됩니다(말투·설명 깊이·짧은 지시 해석·작업 습관). 업데이트·재설치 시 직접 수정한 내용은 덮어쓰지 않고 보존됩니다.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="settings-user-agents-compare-toggle"
+                  onClick={() => setShowTemplateCompare((prev) => !prev)}
+                  className="rounded-lg border border-line px-3 py-1.5 text-xs text-muted hover:border-accent/50 hover:text-text"
+                >
+                  {showTemplateCompare ? '기본 양식 비교 닫기' : '기본 양식과 비교'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-user-agents-reset"
+                  disabled={busy || readOnly || !userAgents.is_customized}
+                  onClick={() => void handleResetUserAgents()}
+                  className="rounded-lg border border-line px-3 py-1.5 text-xs text-muted hover:border-accent/50 hover:text-text disabled:opacity-50"
+                >
+                  기본 양식 복원
+                </button>
+              </div>
+            </div>
+
+            {userAgents.template_update_available ? (
+              <div
+                data-testid="settings-user-agents-update-notice"
+                className="rounded-xl border border-accent/40 bg-accent/5 px-4 py-3 text-xs leading-5 text-text"
+              >
+                앱 업데이트로 새 기본 양식이 제공되었지만, 직접 수정한 <code className="font-mono">AGENTS.md</code> 본문은 덮어쓰지 않고 그대로 보존했습니다. 아래에서 비교 후 필요한 문구만 선택해 반영하거나 「저장」을 눌러 현재 본문을 유지하세요.
+              </div>
+            ) : null}
+
+            <div className="rounded-2xl border border-line bg-panel p-5 shadow-sm">
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted">
+                <span className="truncate font-mono" title={userAgents.path}>{userAgents.path}</span>
+                <span>
+                  {userAgentsDraft.length.toLocaleString()} / {userAgents.max_chars.toLocaleString()}자 (초과 시 요약 주입)
+                </span>
+              </div>
+              <textarea
+                data-testid="settings-user-agents-textarea"
+                value={userAgentsDraft}
+                disabled={busy || readOnly}
+                onChange={(event) => setUserAgentsDraft(event.target.value)}
+                rows={10}
+                placeholder="# 개인화 지침 (AGENTS.md)"
+                className="w-full rounded-xl border border-line bg-[#fafbf8] p-3 font-mono text-xs leading-5 text-text outline-none focus:border-accent"
+              />
+              {showTemplateCompare ? (
+                <div className="mt-4 rounded-xl border border-line bg-ink p-3" data-testid="settings-user-agents-template-box">
+                  <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted">
+                    <span>제품 기본 양식 (읽기 전용 비교본)</span>
+                    <button
+                      type="button"
+                      disabled={busy || readOnly}
+                      onClick={() => setUserAgentsDraft(userAgents.template_content)}
+                      className="text-accent hover:underline disabled:opacity-50"
+                    >
+                      편집창에 불러오기
+                    </button>
+                  </div>
+                  <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-muted">
+                    {userAgents.template_content}
+                  </pre>
+                </div>
+              ) : null}
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="settings-user-agents-save"
+                  disabled={
+                    busy
+                    || readOnly
+                    || (userAgentsDraft === userAgents.content && !userAgents.template_update_available)
+                  }
+                  onClick={() => void handleSaveUserAgents()}
+                  className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  저장
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : null}
       </div>
     </div>
   );

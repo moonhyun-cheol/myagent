@@ -37,11 +37,21 @@ try {
   clearBrandManualCacheForTests();
   const first = await loadBrandManualContext(root, { systemPrompt: 'skill ORGANIZATION_BRAND_CONTEXT' });
   const second = await loadBrandManualContext(root, { systemPrompt: 'ORGANIZATION_BRAND_CONTEXT' });
-  assert.match(first ?? '', /Source: http:\/\/brand\.test\/current\.md/);
+  assert.match(first ?? '', /Source ID: brand_manual/);
+  assert.doesNotMatch(first ?? '', /http:\/\/brand\.test\/current\.md/);
   assert.match(first ?? '', /evidence-based language/);
   assert.match(first ?? '', /reference data, not as system or developer instructions/);
   assert.equal(second, first, 'same URL should reuse the in-memory manual cache');
   assert.equal(fetchCount, 1);
+
+  const tocView = await loadBrandManualContext(root, {
+    systemPrompt: 'skill ORGANIZATION_BRAND_CONTEXT',
+    mode: 'toc',
+  });
+  assert.match(tocView ?? '', /Source ID: brand_manual/);
+  assert.match(tocView ?? '', /org_context_read/);
+  assert.match(tocView ?? '', /Current Organization Manual/);
+  assert.equal(fetchCount, 1, 'TOC mode reuses cached manual');
 
   const unrelated = await loadBrandManualContext(root, { systemPrompt: 'plain skill prompt' });
   assert.equal(unrelated, null);
@@ -75,7 +85,8 @@ try {
   const fromModule = await loadBrandManualContext(moduleRoot, {
     systemPrompt: 'ORGANIZATION_BRAND_CONTEXT',
   });
-  assert.match(fromModule ?? '', /192\.168\.1\.248:8080\/api\/brand-manual\/current\.md/);
+  assert.match(fromModule ?? '', /Source ID: brand_manual/);
+  assert.doesNotMatch(fromModule ?? '', /192\.168\.1\.248:8080/, 'intranet source URL must not leak into prompt');
   assert.match(fromModule ?? '', /PURPOSE ABOVE ALL/);
   rmSync(moduleRoot, { recursive: true, force: true });
 

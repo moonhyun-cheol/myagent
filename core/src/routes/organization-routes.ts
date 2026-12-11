@@ -171,7 +171,11 @@ export async function handleOrganizationRoutes(rc: RouteContext): Promise<RouteO
         cqrRoot,
         zipPath: body.zip_path.trim().replace(/^"|"$/g, ''),
       });
-      return sendJson(res, 201, { installed: result.installed });
+      return sendJson(res, 201, {
+        installed: result.installed,
+        backup_root: result.backupRoot,
+        modified_files: result.modifiedFiles ?? [],
+      });
     } catch (e: unknown) {
       if (e instanceof OrganizationModuleError) {
         return sendJson(res, 400, { error: e.code, message: e.message });

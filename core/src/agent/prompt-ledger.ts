@@ -40,8 +40,14 @@ export interface PromptFragmentSpec {
 }
 
 export const PROMPT_FRAGMENTS = [
+  { id: 'user_agents_md', label: '개인화 지침 AGENTS.md', placement: 'system', source: 'data/config/AGENTS.md via core/src/config/user-agents-store.ts',
+    limit: 6_000, unit: 'chars', overflow: 'digest_noted', shippedMustFit: true },
   { id: 'skill_prompt', label: '스킬 설명서', placement: 'system', source: 'core/src/skills/skill-prompt-shaping.ts',
     limit: 120_000, unit: 'chars', overflow: 'cut_noted', shippedMustFit: true },
+  { id: 'org_context_toc', label: '조직 참조 데이터 목차', placement: 'system', source: 'core/src/providers/organization-context-sources.ts',
+    limit: 4_000, unit: 'chars', overflow: 'cut_noted' },
+  { id: 'org_context_inline', label: '조직 참조 데이터 본문', placement: 'system', source: 'core/src/providers/organization-context-sources.ts',
+    limit: 100_000, unit: 'chars', overflow: 'cut_noted' },
   { id: 'agents_md', label: '제품 메모 AGENTS.md', placement: 'system', source: 'AGENTS.md via core/src/agent/agent-product-memory.ts',
     limit: 7_500, unit: 'chars', overflow: 'digest_noted', shippedMustFit: true },
   { id: 'product_api_roots', label: '제품 API 최상위 경로', placement: 'system', source: 'product-facts.json api.roots',

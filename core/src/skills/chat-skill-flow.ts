@@ -104,10 +104,10 @@ export function resolveSkillSystemPromptWithResources(
 
 ---
 
-## Organization skill turn lock
-Ignore prior chat turns that were not produced under this same org skill mode.
-Do not continue casual fashion-list / blog-concept formats from earlier messages.
-Follow this skill's OUTPUT CONTRACT / CONCEPT_CORE (or equivalent) exactly for this turn.`;
+## Organization skill scope & continuity
+- Preserve factual context, inspected files, and task findings from earlier turns in this conversation.
+- When the current user request falls within this organization skill's domain, follow its domain policies and output contract rather than casual formats from earlier turns.
+- When the current user request is outside this skill's domain (for example general coding, workspace inspection, or system/tool tasks), answer directly with active tools and verified facts without forcing this skill's output template.`;
   }
   return { text: base, readRoots: shaped?.readRoots ?? [] };
 }
