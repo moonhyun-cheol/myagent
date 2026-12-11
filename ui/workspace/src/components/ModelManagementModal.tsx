@@ -124,20 +124,27 @@ export function ModelManagementModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose, companyModelsOpen]);
 
+  const company = providers.find((p) => p.id === COMPANY_ID);
+  const defaultProvider = providers.find((p) => p.is_default);
+  const defaultProviderModel = defaultProvider?.model_id || defaultProvider?.default_model || '';
+
   const onChangeDefaultModel = async (value: string) => {
     const prev = defaultModel;
     setDefaultModel(value);
     try {
       await saveDefaultModelOverride(value);
-      setMessage(value === 'auto' ? '대화 기본 모델을 자동 선택(auto)으로 설정했습니다.' : `대화 기본 모델을 ${value}(으)로 설정했습니다.`);
+      const selectedLabel = pickerModels.find((model) => model.id === value)?.label || value;
+      setMessage(
+        value === 'auto'
+          ? '대화 기본 모델을 자동 선택(기본 연결 모델)으로 설정했습니다.'
+          : `대화 기본 모델을 ${selectedLabel}(으)로 설정했습니다.`,
+      );
       void refreshModelPicker();
     } catch (err) {
       setDefaultModel(prev);
-      setMessage(err instanceof Error ? err.message : '대화 기본 모델 저장 실패');
+      setMessage(err instanceof Error ? err.message : '대화 기본 모델을 저장하지 못했습니다.');
     }
   };
-
-  const company = providers.find((p) => p.id === COMPANY_ID);
   const personal = PERSONAL_IDS.map((id) => providers.find((p) => p.id === id)).filter(
     (p): p is ProviderPublic => Boolean(p),
   );
@@ -618,7 +625,9 @@ export function ModelManagementModal({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="max-w-2xl">
                 <h3 id="global-default-model-title" className="text-sm font-semibold">대화 기본 모델</h3>
-                <p className="mt-1 text-xs text-muted">새 대화를 시작할 때 적용되는 기본 모델입니다. 이미 열려 있는 대화의 모델은 유지되며, 「자동 선택」은 요청에 맞춰 알맞은 모델을 고릅니다.</p>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  대화나 작업 폴더에 별도 모델을 지정하지 않았을 때 사용하는 기본 모델입니다. 모델을 직접 골라 둔 대화는 그대로 유지되며, 「자동 선택」은 질문마다 모델을 바꾸지 않고 현재 기본 연결의 대표 모델{defaultProviderModel ? `(${defaultProviderModel})` : ''}을 사용합니다.
+                </p>
               </div>
               <select
                 value={defaultModel}
