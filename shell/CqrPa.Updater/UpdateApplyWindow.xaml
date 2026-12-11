@@ -27,7 +27,7 @@
     <TextBlock x:Name="StatusText"
                Grid.Row="1"
                Margin="0,10,0,0"
-               Text="업데이트를 준비하는 중…"
+               Text="업데이트 준비 중…"
                TextWrapping="Wrap"
                FontSize="12"
                Foreground="#4f5d57" />
@@ -44,7 +44,7 @@
                Grid.Row="3"
                Margin="0,8,0,0"
                FontSize="11"
-               Text="이 창을 닫지 마세요."
+               Text="완료될 때까지 잠시만 기다려 주세요. (창을 닫지 마세요)"
                Foreground="#4f5d57" />
   </Grid>
 </Window>

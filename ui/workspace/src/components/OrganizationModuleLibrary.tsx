@@ -51,12 +51,12 @@ export function OrganizationModuleLibrary({
   })();
 
   const statusLine = (() => {
-    if (checking) return '서버에서 받을 수 있는지 확인하고 있습니다.';
-    if (pending?.first_install) return `버전 ${pending.version} · 받기만 누르면 설치됩니다.`;
-    if (pending) return `새 버전 ${pending.version} · 업데이트를 누르면 자동으로 받습니다.`;
+    if (checking) return '배포 서버에서 최신 버전을 확인하고 있습니다…';
+    if (pending?.first_install) return `버전 ${pending.version} · 받기를 누르면 서명 검증 후 설치됩니다.`;
+    if (pending) return `새 버전 ${pending.version} · 업데이트를 누르면 자동으로 적용됩니다.`;
     if (installed) return `설치됨 · ${installed.version} (업데이트 ${installed.update_sequence})`;
-    if (!canRemote) return '이 PC에서 조직 모듈을 받을 수 없습니다. 관리자에게 문의하세요.';
-    return '아직 라이브러리에 없습니다. 받기를 누르면 자동으로 설치됩니다.';
+    if (!canRemote) return '이 PC에서 조직 모듈을 받을 수 없습니다. 관리자에게 문의해 주세요.';
+    return '아직 설치되지 않았습니다. 받기를 누르면 자동으로 설치됩니다.';
   })();
 
   const primaryDisabled =
@@ -75,7 +75,7 @@ export function OrganizationModuleLibrary({
         <div>
           <h3 className="font-semibold">조직 모듈</h3>
           <p className="mt-0.5 text-xs text-muted">
-            회사에서 제공하는 기능 묶음입니다. 스팀처럼 라이브러리에서 받기만 하면 됩니다.
+            회사에서 배포하는 업무용 기능·스킬 묶음입니다. 받기나 업데이트를 누르면 서명 검증 후 자동으로 적용됩니다.
           </p>
         </div>
         <button
@@ -104,7 +104,7 @@ export function OrganizationModuleLibrary({
                 <h4 className="text-base font-semibold text-text">CQR 회사 모듈</h4>
                 {installed ? (
                   <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                    라이브러리에 있음
+                    설치됨
                   </span>
                 ) : (
                   <span className="rounded-md bg-ink px-2 py-0.5 text-[10px] font-medium text-muted">
@@ -165,7 +165,7 @@ export function OrganizationModuleLibrary({
               {status.last_modified_backup.modified_files.length > 5
                 ? ` 외 ${status.last_modified_backup.modified_files.length - 5}개`
                 : ''}
-              . 개인화 규칙은 「설정 → 에이전트 → 개인화 지침(AGENTS.md)」으로 옮기면 업데이트 후에도 보존됩니다.
+              . 개인화 규칙은 「설정 → 동작·승인 → 개인화 지침(AGENTS.md)」으로 옮기면 업데이트 후에도 보존됩니다.
             </p>
           </div>
         ) : null}

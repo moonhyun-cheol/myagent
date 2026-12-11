@@ -49,10 +49,10 @@ export function SettingsInstallRootSection() {
         <h3 className="text-sm font-semibold text-text">설치 폴더</h3>
       </div>
       <p className="text-xs leading-5 text-muted">
-        MY Agent의 프로그램·설정·작업 키트 데이터가 있는 설치 루트입니다.
-        문제 해결이나 수동 실행이 필요할 때 복사하거나, 환경 변수{' '}
+        MY Agent 프로그램 파일과 개인 설정·대화 데이터가 저장된 설치 폴더입니다.
+        문제 해결이나 경로 확인이 필요할 때 복사하거나 환경 변수{' '}
         <code className="rounded bg-ink/40 px-1 py-0.5 text-[11px]">MY_AGENT_ROOT</code>
-        {' '}에 설정하세요.
+        {' '}에 지정할 수 있습니다.
       </p>
       {version ? (
         <p className="mt-2 text-[11px] text-muted">제품 버전 {version}</p>

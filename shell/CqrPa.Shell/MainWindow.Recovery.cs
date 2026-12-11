@@ -67,7 +67,7 @@ public partial class MainWindow
     {
         _startupProblemShown = false;
         _startupFix = null;
-        StartupTitleText.Text = "MY Agent를 준비하고 있습니다";
+        StartupTitleText.Text = "MY Agent를 시작하고 있습니다";
         StartupStatusText.Text = status;
         StartupAdviceText.Visibility = Visibility.Collapsed;
         StartupRetryButton.Visibility = Visibility.Collapsed;
@@ -138,10 +138,10 @@ public partial class MainWindow
             ShellStartupLog.Write($"webview_recovery: gave up after {WebViewRecoveryBudget} recoveries in {WebViewRecoveryWindow.TotalSeconds:F0}s");
             ShowStartupProblem(
                 "화면이 반복해서 꺼집니다",
-                "작업 화면을 보여 주는 화면 엔진(WebView2)이 짧은 시간에 여러 번 종료됐습니다.",
+                "작업 화면 구성요소(WebView2)가 짧은 시간 안에 여러 번 비정상 종료되었습니다.",
                 ShellProblems.IsDiskLow(_cqrRoot)
-                    ? $"디스크 여유 공간이 부족합니다 (약 {ShellProblems.FreeDiskMb(_cqrRoot)}MB). 공간을 확보한 뒤 다시 시도해 주세요."
-                    : "다시 시도해 보고, 반복되면 PC를 다시 시작하거나 담당자에게 기록을 보내 주세요.",
+                    ? $"디스크 여유 공간이 부족합니다 (약 {ShellProblems.FreeDiskMb(_cqrRoot)}MB). 공간을 확보한 뒤 「다시 시도」를 눌러 주세요."
+                    : "「다시 시도」를 눌러 보고, 반복되면 PC를 다시 시작하거나 기록을 저장해 담당자에게 전달해 주세요.",
                 ShellProblems.IsDiskLow(_cqrRoot) ? ShellProblems.DiskCleanupAction() : null);
             return;
         }
@@ -176,8 +176,8 @@ public partial class MainWindow
             _workspaceNeedsRecreate = true;
             ShowStartupProblem(
                 "화면을 다시 열지 못했습니다",
-                "화면 엔진(WebView2)을 다시 준비하지 못했습니다.",
-                "다시 시도해 보고, 반복되면 MY Agent를 껐다가 다시 실행해 주세요.");
+                "화면 표시 구성요소(WebView2)를 다시 준비하지 못했습니다.",
+                "「다시 시도」를 눌러 보고, 반복되면 MY Agent를 완전히 종료한 뒤 다시 실행해 주세요.");
         }
     }
 
@@ -220,7 +220,7 @@ public partial class MainWindow
     }
 
     /// <summary>The local API keeps exiting; automatic restart stopped.</summary>
-    internal void OnApiGaveUp() => ShowApiStartupProblem("로컬 서비스가 반복해서 꺼집니다");
+    internal void OnApiGaveUp() => ShowApiStartupProblem("내부 실행 엔진이 반복해서 종료됩니다");
 
     private async Task RetryWorkspaceAsync()
     {

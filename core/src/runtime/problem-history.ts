@@ -96,21 +96,21 @@ const KINDS: Record<ProblemKind, KindInfo> = {
     repeatAdvice: '여러 번 반복됐습니다. ' + SEND_LOGS,
   },
   app_error: {
-    title: '창(프로그램)에서 오류가 발생함',
+    title: '프로그램 창에서 오류가 발생함',
     severity: 'error',
     advice: '프로그램을 다시 시작해 주세요. 반복되면 ' + SEND_LOGS,
   },
   app_hang: {
-    title: '창이 잠시 응답하지 않음',
+    title: '화면이 잠시 응답하지 않음',
     severity: 'recovered',
-    advice: '잠시 뒤 스스로 다시 움직였습니다. 큰 파일을 열거나 PC가 바쁠 때 생길 수 있습니다.',
+    advice: '잠시 뒤 정상 상태로 돌아왔습니다. 큰 파일을 열거나 PC 사용량이 높을 때 생길 수 있습니다.',
     repeatAt: 5,
     repeatAdvice: '자주 반복됩니다. 다른 무거운 프로그램을 닫아 보고, 그래도 계속되면 ' + SEND_LOGS,
   },
   screen_crash: {
-    title: '화면 엔진이 꺼짐',
+    title: '화면 구성요소가 재시작됨',
     severity: 'recovered',
-    advice: 'MY Agent가 화면을 자동으로 다시 불러왔습니다. 따로 할 일은 없습니다.',
+    advice: 'MY Agent가 화면을 자동으로 다시 불러왔습니다. 따로 조치하지 않아도 됩니다.',
     repeatAt: 3,
     repeatAdvice: '자주 반복됩니다. Microsoft Edge WebView2 런타임을 업데이트하거나 PC를 다시 시작해 보세요.',
   },
@@ -120,35 +120,35 @@ const KINDS: Record<ProblemKind, KindInfo> = {
     advice: 'PC를 다시 시작한 뒤 MY Agent를 열어 주세요. 계속되면 ' + SEND_LOGS,
   },
   service_crash: {
-    title: '로컬 서비스가 오류로 꺼짐',
+    title: '내부 실행 엔진이 오류로 종료됨',
     severity: 'warn',
-    advice: '자동으로 다시 시작되기 전에 MY Agent가 닫혔습니다. 지금 정상적으로 쓰고 있다면 따로 할 일은 없습니다.',
+    advice: '자동 재시작 전에 MY Agent가 닫혔습니다. 지금 정상적으로 사용 중이라면 따로 조치하지 않아도 됩니다.',
     repeatAt: 2,
     repeatAdvice: '여러 번 반복됐습니다. ' + SEND_LOGS,
   },
   service_restart: {
-    title: '로컬 서비스가 꺼졌다가 자동으로 다시 시작됨',
+    title: '내부 실행 엔진이 자동 복구됨',
     severity: 'recovered',
-    advice: '자동으로 복구됐습니다. 그때 진행 중이던 답변이 끊겼다면 다시 요청해 주세요.',
+    advice: '자동으로 다시 시작되어 복구됐습니다. 당시 진행 중이던 답변이 끊겼다면 다시 요청해 주세요.',
     repeatAt: 3,
     repeatAdvice: '자주 반복됩니다. ' + SEND_LOGS,
   },
   service_gave_up: {
-    title: '로컬 서비스가 반복해서 꺼져 자동 재시작을 멈춤',
+    title: '내부 실행 엔진이 반복해서 꺼져 자동 재시작을 멈춤',
     severity: 'error',
     advice: 'MY Agent를 완전히 종료(트레이 메뉴 → 종료)한 뒤 다시 열어 주세요. 계속되면 ' + SEND_LOGS,
   },
   service_unresponsive: {
-    title: '로컬 서비스가 한동안 응답하지 않음',
+    title: '내부 실행 엔진 응답이 잠시 지연됨',
     severity: 'recovered',
-    advice: '긴 작업 중이거나 PC가 바쁠 때 생길 수 있습니다. 대부분 스스로 다시 응답합니다.',
+    advice: '긴 작업 중이거나 PC가 바쁠 때 생길 수 있으며 스스로 복구됐습니다.',
     repeatAt: 5,
     repeatAdvice: '자주 반복됩니다. 계속되면 ' + SEND_LOGS,
   },
   service_stall: {
-    title: '로컬 서비스가 10초 넘게 멈춤',
+    title: '내부 실행 엔진이 10초 넘게 지연됨',
     severity: 'recovered',
-    advice: '큰 작업을 처리하는 동안 잠시 멈췄다가 다시 움직였습니다.',
+    advice: '대용량 작업을 처리하는 동안 잠시 지연되었다가 정상 복구됐습니다.',
     repeatAt: 5,
     repeatAdvice: '자주 반복됩니다. 계속되면 ' + SEND_LOGS,
   },
@@ -186,14 +186,14 @@ function startupFailure(kind: string | undefined): { cause: string; advice: stri
   switch (kind) {
     case 'FilesMissing':
       return {
-        cause: '프로그램 파일 일부가 없어 로컬 서비스를 시작하지 못했습니다.',
+        cause: '프로그램 파일 일부가 없어 내부 실행 엔진을 시작하지 못했습니다.',
         advice: '같은 문제가 다시 생기면 「설치 파일 받기」로 최신 설치 파일을 받아 MY Agent를 다시 설치해 주세요. 백신이 파일을 격리했다면 격리 목록에서 복원해도 됩니다.',
         download_url: MY_AGENT_RELEASES_URL,
       };
     case 'Blocked':
       return {
-        cause: '백신 프로그램이나 보안 정책이 로컬 서비스(node.exe) 실행을 막았습니다.',
-        advice: '같은 문제가 다시 생기면 백신 프로그램에서 MY Agent가 차단됐는지 확인하고, 회사 PC라면 ' + SEND_LOGS,
+        cause: '백신 프로그램이나 보안 정책이 내부 실행 파일(node.exe)을 차단했습니다.',
+        advice: '같은 문제가 다시 생기면 백신 프로그램 차단 내역을 확인하고, 회사 PC라면 ' + SEND_LOGS,
       };
     case 'InstallRoot':
       return {
@@ -202,7 +202,7 @@ function startupFailure(kind: string | undefined): { cause: string; advice: stri
         download_url: MY_AGENT_RELEASES_URL,
       };
     default:
-      return { cause: '로컬 서비스를 실행하지 못했습니다.', advice: KINDS.startup_failed.advice };
+      return { cause: '내부 실행 엔진을 시작하지 못했습니다.', advice: KINDS.startup_failed.advice };
   }
 }
 

@@ -473,24 +473,16 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   if (stickyClientReason && toolProtocol === 'client') {
     // Sticky after a real failure — reason visible for ops/debug (not "API 도구 없음" spam).
     reportStatus(
-      `툴 프로토콜: TEXT TOOL_CALL (sticky: ${String(stickyClientReason).slice(0, 80)})`,
-    );
-  } else if ((def.custom || opts.providerId === 'custom') && toolProtocol === 'api') {
-    reportStatus(
-      nativeToolsLocked
-        ? '툴 프로토콜: Responses native tools (구성 고정)'
-        : apiToolsTimeoutMs
-        ? `툴 프로토콜: API tools probe (${Math.round(apiToolsTimeoutMs / 1000)}s)`
-        : `툴 프로토콜: API tools`,
+      `텍스트 도구 호출 모드로 전환됨 (${String(stickyClientReason).slice(0, 80)})`,
     );
   } else if (
     (def.custom || opts.providerId === 'custom')
     && toolProtocol === 'client'
   ) {
     // First-step UX: status only before LLM stream (multi-file often 30–70s silent).
-    reportStatus('툴 프로토콜: TEXT TOOL_CALL · 첫 TOOL_CALL 대기…');
+    reportStatus('텍스트 도구 호출 대기 중…');
   }
-  reportStatus(`에이전트 실행${autopilot ? ' · Autopilot' : ''}`);
+  reportStatus(`에이전트 실행 중${autopilot ? ' · Autopilot' : ''}`);
   // Workspace scope is a developer diagnostic, not user-facing progress.
   // External folders (normal user projects) skip CQR product memory / ui-target-map;
   // record it in the audit ledger only so ordinary users never see internal jargon.
@@ -632,7 +624,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   if (activeTask) {
     appendTurnContext(messages, formatActiveTaskSystemNote(activeTask));
     pushThought(`Active task · ${activeTask.status} · ${activeTask.objective.slice(0, 72)}`);
-    reportStatus(`Active task · ${activeTask.objective.slice(0, 60)}`);
+    reportStatus(`진행 과제 · ${activeTask.objective.slice(0, 60)}`);
   }
   messages.splice(sysInsertAt, 0, {
     role: 'system',
@@ -674,7 +666,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       `Session continuity — readGate 시드 ${continuitySeedSelection.unchanged.length}개`
         + (continuitySeedSelection.changed.length ? ` · 변경/미확인 ${continuitySeedSelection.changed.length}개 재읽기 필요` : ''),
     );
-    reportStatus('Session continuity · 이전 읽기/수정 경로 재사용');
+    reportStatus('이전 작업 맥락 연결 · 확인된 파일 상태 재사용');
   }
   const modelSwitch = detectModelSwitch(opts.history ?? [], lastModel);
   if (modelSwitch) {
@@ -833,7 +825,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       `이전 실행 이어감 (resume ${resume.resumeCount}/${resume.max}) · readGate 시드 ${split.unchanged.length}개`
         + (split.changed.length ? ` · 재읽기 필요 ${split.changed.length}개` : ''),
     );
-    reportStatus('Session continuity · 이전 실행 이어감');
+    reportStatus('이전 중단 지점부터 이어서 진행');
     const note = formatSessionContinuitySystemNote({
       readPaths: snap?.readPaths ?? [],
       mutatedPaths: snap?.mutatedPaths ?? [],
@@ -1015,7 +1007,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       // A side run that neither resumed nor mutated must not overwrite the stored run.
       if (ownsContinuation) recordSessionContinuationSnapshot(opts.cqrRoot, opts.sessionId, snapshot);
       persistLiveSessionMeta();
-      reportStatus(continuationPersistStatus(ownsContinuation, '호스트 실행 제한 · TODO/Evidence 재개 상태 보존'));
+      reportStatus(continuationPersistStatus(ownsContinuation, '실행 단계 한도 도달 · 작업 재개 상태 저장'));
       return await finish({
         content: snapshot.lastModelOutput || '',
         model: snapshot.model ?? live.lastModel,
@@ -1023,10 +1015,10 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
         applicationNotice: {
           kind: 'continuation',
           reason: 'host_limit',
-          title: '실행 제한으로 중간 종료',
+          title: '단계 한도 도달 · 일시 정지',
           message: ownsContinuation
-            ? `누적 ${snapshot.step} 오케스트레이션 스텝까지 진행했습니다. TODO와 Evidence 기반 재개 상태를 보존했습니다.`
-            : `누적 ${snapshot.step} 오케스트레이션 스텝까지 진행했습니다. ${CONTINUATION_UNSAVED_NOTICE}`,
+            ? `지금까지 총 ${snapshot.step}단계를 진행하고 재개 상태를 저장했습니다. 같은 대화에서 「이어서 진행」으로 계속할 수 있습니다.`
+            : `지금까지 총 ${snapshot.step}단계를 진행했습니다. ${CONTINUATION_UNSAVED_NOTICE}`,
           model: snapshot.model ?? live.lastModel,
           elapsedMs: snapshot.elapsedMs,
           step: snapshot.step,

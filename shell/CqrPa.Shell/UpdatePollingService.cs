@@ -53,13 +53,13 @@ internal static class UpdateApplyCoordinator
         }
 
         var notes = string.IsNullOrWhiteSpace(update.ReleaseNotes)
-            ? "안정성 개선 및 최신 구성요소가 포함되어 있습니다."
+            ? "기능 개선 및 안정화 패치가 포함되어 있습니다."
             : update.ReleaseNotes.Trim();
         if (notes.Length > 1200) notes = notes[..1200] + "…";
         var accepted = MessageBox.Show(
             owner,
             $"MY Agent {update.Version} 업데이트가 있습니다.\n\n{notes}\n\n"
-            + "지금 다운로드하고 다시 시작할까요?",
+            + "지금 업데이트를 내려받고 앱을 다시 시작할까요?\n(대화 기록과 설정은 그대로 유지됩니다.)",
             "MY Agent 업데이트",
             MessageBoxButton.YesNo,
             MessageBoxImage.Information,
@@ -94,7 +94,7 @@ internal static class UpdateApplyCoordinator
                 progressWindow.Close();
                 progressWindow = null;
                 owner.IsEnabled = true;
-                ShowUpdateInfo(owner, "지금은 안전하게 설치할 수 없어 업데이트를 미뤘습니다. 설치 가능한 상태가 되면 다시 안내합니다.");
+                ShowUpdateInfo(owner, "진행 중인 작업이 감지되어 업데이트 적용을 잠시 미뤘습니다. 작업이 모두 끝난 뒤 다시 안내합니다.");
                 return;
             }
             downloadCancellation.Token.ThrowIfCancellationRequested();
@@ -131,7 +131,7 @@ internal static class UpdateApplyCoordinator
             updateService.LogFailure("network", error);
             ShowUpdateMessage(
                 owner,
-                "업데이트를 다운로드하지 못했습니다. 네트워크를 확인한 뒤 다시 시작해 주세요.\n\n"
+                "업데이트 파일을 내려받지 못했습니다. 인터넷 연결을 확인한 뒤 잠시 후 다시 시도해 주세요.\n\n"
                 + error.Message);
             throw;
         }
@@ -142,7 +142,7 @@ internal static class UpdateApplyCoordinator
             {
                 ShowUpdateMessage(
                     owner,
-                    "업데이트 다운로드가 너무 오래 걸려 중단되었습니다. 네트워크를 확인한 뒤 다시 시작해 주세요.");
+                    "업데이트 다운로드 시간이 초과되어 중단되었습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.");
             }
             throw;
         }
@@ -404,7 +404,7 @@ internal sealed class UpdatePollingService : IDisposable
             if (manual)
                 UpdateApplyCoordinator.ShowUpdateInfo(
                     _owner,
-                    $"MY Agent {pending.Version} 업데이트가 준비되어 있습니다. 진행 중인 작업과 자동화가 끝나면 설치 여부를 물어봅니다.");
+                    $"MY Agent {pending.Version} 업데이트가 있습니다. 현재 진행 중인 대화·자동화 작업이 끝나면 설치 안내 창이 열립니다.");
             return;
         }
 

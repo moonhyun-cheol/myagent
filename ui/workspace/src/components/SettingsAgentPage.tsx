@@ -201,7 +201,7 @@ export function SettingsAgentPage({ readOnly, onManageWorkspaces }: SettingsAgen
       await setAgentExecutionPreset();
       setAutopilotMode('on');
       setApprovalMode('auto_review');
-      setMessage('나 대신 진행을 켰습니다. 연속 실행과 Responses Auto Review가 함께 적용됩니다.');
+      setMessage('나 대신 진행을 켰습니다. 연속 실행(Autopilot)과 판단 모델 자동 검토가 함께 적용됩니다.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '나 대신 진행 설정 실패');
     } finally {
@@ -232,7 +232,7 @@ export function SettingsAgentPage({ readOnly, onManageWorkspaces }: SettingsAgen
                   <ShieldCheck size={21} className="text-accent" />
                   <h4 className="font-semibold">나 대신 진행</h4>
                 </div>
-                <p className="mt-2 text-sm leading-6 text-muted">작업을 연속 실행하고, 안전한 워크스페이스 파일 변경은 Responses Auto Review가 대신 검토합니다.</p>
+                <p className="mt-2 text-sm leading-6 text-muted">조사·수정·검증을 끊김 없이 이어가고, 작업 폴더 안의 안전한 파일 변경은 판단 모델이 대신 검토합니다.</p>
                 <p className="mt-1 text-xs text-muted">외부 쓰기·삭제·터미널·Office 파일은 계속 직접 승인이 필요합니다.</p>
               </div>
               <button

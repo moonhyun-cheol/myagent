@@ -1798,14 +1798,14 @@ export function ChatPane() {
               <PolicyChoices testId="chat-workspace-behavior" label="작업 방식 선택"
                 value={activeExecutionPolicy.workspace_behavior ?? 'agent'} disabled={busy || policySaving}
                 options={[
-                  { value: 'agent', label: 'Agent', description: activeWorkspaceProjectId ? '도구로 바로 실행' : '웹 검색·브라우저·자동화 등록 (파일 접근 없음)' },
-                  { value: 'plan', label: 'Plan', description: '계획만 · 수정 전 확인' },
-                  { value: 'ask', label: 'Ask', description: '설명·질문 중심 · 도구 최소' },
-                  { value: 'debug', label: 'Debug', description: '임시 로그로 재현·수정 반복 · 끝나면 로그 제거' },
+                  { value: 'agent', label: 'Agent', description: activeWorkspaceProjectId ? '파일 수정·터미널·웹 도구로 직접 실행' : '웹 검색·조직 자료 조회·자동화 실행' },
+                  { value: 'plan', label: 'Plan', description: activeWorkspaceProjectId ? '파일 수정 없이 조사·설계만 진행' : '수정 없이 웹·자료 조사와 계획 수립' },
+                  { value: 'ask', label: 'Ask', description: '도구 실행 없이 빠른 설명·질문 답변' },
+                  { value: 'debug', label: 'Debug', description: '원인 추정 → 로그 확인 → 재현·수정 → 임시 로그 정리' },
                 ]} onSelect={(value) => void savePolicy({ workspace_behavior: value as WorkspaceBehavior })} />
               {!activeWorkspaceProjectId ? (
                 <p className="mt-2 text-[11px] leading-5 text-muted" data-testid="chat-workspace-behavior-no-folder">
-                  작업 폴더가 없으면 Agent만 웹·자동화 도구를 쓰고, Plan·Debug는 작업 폴더를 연결해야 동작합니다.
+                  작업 폴더가 없어도 Agent·Plan에서 웹 검색과 조직 자료 조회가 가능합니다. 로컬 파일 수정과 Debug는 작업 폴더를 연결해야 사용할 수 있습니다.
                 </p>
               ) : null}
             </>) : policyTarget === 'chat-reasoning-level' ? (<>
@@ -1832,9 +1832,9 @@ export function ChatPane() {
               <PolicyChoices testId="chat-approval-level" label="작업 승인 선택"
                 value={activeExecutionPolicy.approval} disabled={busy || policySaving}
                 options={[
-                  { value: 'autopilot', label: 'Autopilot', description: '안전 범위 완전 위임' },
-                  { value: 'delegate', label: '나 대신 승인', description: '선택한 판단 모델이 위험 판단' },
-                  { value: 'ask', label: '작업 시 승인 요청', description: '승인이 필요한 작업은 직접 확인' },
+                  { value: 'autopilot', label: 'Autopilot', description: '작업 폴더 안의 안전한 수정·검증을 자동으로 진행' },
+                  { value: 'delegate', label: '나 대신 승인', description: '판단 모델이 작업 의도와 위험도를 검토해 대신 승인' },
+                  { value: 'ask', label: '작업 시 승인 요청', description: '파일 변경·명령 실행 전마다 승인 카드로 직접 확인' },
                 ]} onSelect={(value) => void savePolicy({ approval: value as ApprovalLevel,
                   autopilot: value === 'autopilot' ? 'on' : value === 'delegate' ? 'auto' : 'off' })} />
               <p className="mt-2 text-[11px] leading-5 text-muted">외부 쓰기·삭제·롤백·플러그인 변경·Office 원본 변경·NAS 수정은 판단 모델에 위임하지 않고 사용자에게 확인합니다.</p>
@@ -2296,8 +2296,8 @@ export function ChatPane() {
                     </button>
                     <span className="text-[11px] text-muted">
                       {turn.planConstraintsLocked === false
-                        ? 'P0 미추출 · 그래도 Build 가능'
-                        : '새 Agent 대화에서 PLAN 구현'}
+                        ? '필수 제약 없음 · 바로 구현 시작 가능'
+                        : '이 설계안으로 새 Agent 대화에서 구현 시작'}
                     </span>
                     {planBuildTurnId === turn.id && activeSessionId ? (
                       <PlanBuildDialog
@@ -2372,19 +2372,19 @@ export function ChatPane() {
                         ? 'border-info/35 bg-info/5 text-info'
                         : 'border-danger/35 bg-danger/5 text-danger'
                   }`}
-                  aria-label="애플리케이션 안내"
+                  aria-label="실행 상태 안내"
                 >
-                  <p className="font-medium">애플리케이션 · {turn.applicationNotice.title}</p>
+                  <p className="font-medium">실행 안내 · {turn.applicationNotice.title}</p>
                   <p className="mt-1 text-text/80">{turn.applicationNotice.message}</p>
                   {(turn.applicationNotice.model || formatElapsedRuntime(turn.applicationNotice.elapsedMs)) ? (
                     <p className="mt-1.5 text-[11px] text-muted">
                       {[
                         turn.applicationNotice.model ? `모델 ${turn.applicationNotice.model}` : '',
                         formatElapsedRuntime(turn.applicationNotice.elapsedMs)
-                          ? `누적 작업시간 ${formatElapsedRuntime(turn.applicationNotice.elapsedMs)}`
+                          ? `누적 시간 ${formatElapsedRuntime(turn.applicationNotice.elapsedMs)}`
                           : '',
                         typeof turn.applicationNotice.step === 'number'
-                          ? `${turn.applicationNotice.step} 스텝`
+                          ? `${turn.applicationNotice.step}단계`
                           : '',
                       ].filter(Boolean).join(' · ')}
                     </p>
@@ -2623,7 +2623,7 @@ export function ChatPane() {
                     </button>
                   </div>
                 ) : (
-                  <span className="text-muted">이전 생성 결과가 있습니다 · 방식을 직접 지정하면 판정 AI 없이 바로 실행됩니다</span>
+                  <span className="text-muted">이 대화에 생성된 결과물이 있습니다 · 이어서 수정할지 새로 만들지 선택할 수 있습니다</span>
                 )}
                 <div className="inline-flex items-center gap-1">
                   <button

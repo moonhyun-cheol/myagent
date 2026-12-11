@@ -765,8 +765,8 @@ function formatStopRunningTools(progress?: ChatRunStopProgress): string {
 
 function formatStopPending(job: { stopRequestedAt?: number; stopProgress?: ChatRunStopProgress }): string {
   const since = job.stopRequestedAt ? Math.max(0, Math.round((Date.now() - job.stopRequestedAt) / 1000)) : 0;
-  const running = formatStopRunningTools(job.stopProgress) || '작업 정리 중';
-  return `정지 요청 후 ${since}초 · 서버 작업이 아직 끝나지 않음 · ${running} · 다음 작업 보류 · 자동 확인 중`;
+  const running = formatStopRunningTools(job.stopProgress) || '진행 중인 작업 정리';
+  return `중지 요청 후 ${since}초 경과 · 실행 중인 작업을 안전하게 마무리하고 있습니다 (${running})`;
 }
 
 /** In-flight jobs keyed by session. Different sessions may run concurrently. */
@@ -1311,7 +1311,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     job.stopRefusals = (job.stopRefusals ?? 0) + 1;
     if (job.transportLost || job.stopRefusals < STOP_REFUSALS_OFFLINE) return;
     job.transportLost = true;
-    const message = '로컬 AI 서비스에 연결할 수 없습니다. 서비스가 다시 켜지면 중지 여부를 다시 확인합니다.';
+    const message = '프로그램 내부 실행 엔진과 연결이 끊어졌습니다. 다시 연결되면 중지 상태를 자동으로 확인합니다.';
     job.statusText = message;
     if (get().activeSessionId === sid) {
       set({ apiOnline: false, apiError: message });

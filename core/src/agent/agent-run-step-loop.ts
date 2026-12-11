@@ -327,7 +327,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   const finishKeptRun = (content: string, title: string) => {
     const persisted = persistContinuationSnapshot();
     const message = persisted.saved
-      ? '작업을 멈췄습니다. TODO와 Evidence 기반 재개 상태를 저장했습니다. 같은 대화에서 이어서 진행할 수 있습니다.'
+      ? '작업을 일시 멈추고 지금까지의 진행 상태를 저장했습니다. 같은 대화에서 「이어서 진행」을 보내면 이어서 처리합니다.'
       : CONTINUATION_UNSAVED_NOTICE;
     state.reportStatus(continuationPersistStatus(persisted.saved, `${title} · 재개 상태 저장`));
     return state.finish({
@@ -357,10 +357,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   if (state.steps === 0) {
     state.reportStatus(
       state.toolProtocol === 'client'
-        ? '에이전트 시작 · TEXT TOOL_CALL'
+        ? '모델에 첫 요청을 보내는 중… (텍스트 도구 모드)'
         : state.apiToolsTimeoutMs
-          ? `에이전트 시작 · API tools probe (${Math.round(state.apiToolsTimeoutMs / 1000)}s)`
-          : '에이전트 시작 · 모델 호출',
+          ? `모델 응답 및 도구 연결 확인 중… (최대 ${Math.round(state.apiToolsTimeoutMs / 1000)}초)`
+          : '모델에 첫 요청을 보내는 중…',
     );
   }
 
@@ -370,7 +370,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     const elapsedMs = runElapsedMs();
     state.reportStatus(trigger === 'time'
       ? `작업 ${Math.round(elapsedMs / 60_000)}분 경과 · 진행 상황 검토 중`
-      : `실행 예산 ${budget.stepLimit} 스텝 도달 · 추가 예산 검토 중`);
+      : `작업 ${budget.stepLimit}단계 도달 · 자동 연장 여부 검토 중`);
     const ledger = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).todoLedger;
     const todoSummary = (ledger?.todos ?? [])
       .map((todo) => `[${todo.status}] ${todo.text}`)
@@ -529,14 +529,14 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           const afterKb = Math.max(1, Math.round(retryContext.usedChars / 1024));
           const dropped = Math.max(0, beforeChars - retryContext.usedChars);
           state.reportStatus(
-            `${label} · ${overflow ? '모델 입력 한도 초과' : '인프라 타임아웃'} → Context View 재조립(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 재시도…`,
+            `${label} · ${overflow ? '입력 한도 초과' : '응답 지연'} → 문맥 정리(-${Math.round(dropped / 1024)}KB→${afterKb}KB) 후 재시도…`,
           );
           const endRetry = diagnostic?.span('model', { step: state.steps, kind: 'same-step-retry' });
           noteRunClockRetry('sameStep');
           try {
             return await awaitWithWaitStatus(
               state.reportStatus,
-              `${label} · infra-retry`,
+              `${label} · 재시도 중`,
               work,
               state.opts.signal,
             );
@@ -664,7 +664,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         result.content,
       );
       if (lifted.length) {
-        state.reportStatus(`모델 텍스트에서 도구 ${lifted.length}개 파싱`);
+        state.reportStatus(`응답에서 도구 호출 ${lifted.length}건 확인`);
         result = {
           ...result,
           tool_calls: lifted,
@@ -676,7 +676,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     if (!result.tool_calls.length) {
       let text = (result.content ?? '').trim();
       if (!text) {
-        state.reportStatus('빈 응답 — TODO/Evidence 최종 Context View로 재시도');
+        state.reportStatus('응답 본문이 비어 있어 작업 기록을 바탕으로 최종 답변을 다시 요청합니다');
         const finalContext = prepareAgentContextForRequest({
           phase: 'final',
           messages: [
@@ -856,7 +856,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       const execCall = compat.toolCall;
 
       if (compat.reroutedFrom) {
-        state.reportStatus(`Tool: ${compat.reroutedFrom} → ${execCall.function.name}`);
+        state.reportStatus(`도구 자동 연결 · ${compat.reroutedFrom} → ${execCall.function.name}`);
       }
 
       const admit = loopGuard.admit(execCall);
@@ -871,8 +871,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           admit.errorClass === 'command_failed'
             ? `같은 명령 반복 실패 · ${toolStatusLabel(execCall)} — 코드 수정 후 재실행`
             : isSoftLoopGuardStop(admit)
-              ? `탐색 재호출 차단 · ${toolStatusLabel(execCall)} — 읽기/수정으로 전환`
-              : `Tool loop guard: ${execCall.function.name}`,
+              ? `중복 탐색 방지 · ${toolStatusLabel(execCall)} — 다음 단계로 전환`
+              : `반복 오류 감지 · ${toolStatusLabel(execCall)} 중단`,
         );
         pushBatchToolResult(execCall.id, output, execCall.function.name);
         if (isSoftLoopGuardStop(admit)) {
@@ -905,7 +905,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (packAllow && !packAllow.has(execCall.function.name)) {
         const output = formatToolNotInPack(execCall.function.name, state.toolCtx.fileAccess);
         loopGuard.noteResult(execCall, output);
-        state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (이 대화에서 사용 불가)`);
+        state.reportStatus(`도구 제한 · ${toolStatusLabel(execCall)} (현재 모드에서 사용 불가)`);
         pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
@@ -1158,7 +1158,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         const output = formatToolSelfCorrection(execCall.function.name, readBlock, state.toolNames, { writeFailStreak: state.writeFailStreak,
         });
         loopGuard.noteResult(execCall, output);
-        state.reportStatus(`Tool: ${toolStatusLabel(execCall)} (read-before-write)`);
+        state.reportStatus(`수정 전 원본 확인 필요 · ${toolStatusLabel(execCall)}`);
         pushBatchToolResult(execCall.id, output, execCall.function.name);
         continue;
       }
@@ -1243,7 +1243,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           } else if (!focusPaths.length) {
             if (firstAttempt) {
               state.reportStatus(
-                'checkpoint skipped: 대상 경로 없음 (전체 폴더 스냅샷 생략 — 지연 방지)',
+                '복원 지점 생략 · 수정 대상 파일 미지정',
               );
             }
             state.autoCheckpointTaken = true;
@@ -1261,11 +1261,11 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               sessionId: state.opts.sessionId,
               detail: meta.id,
             });
-            state.reportStatus(`checkpoint ${meta.id} (${meta.fileCount} files)`);
+            state.reportStatus(`수정 전 복원 지점 저장 (${meta.fileCount}개 파일)`);
           }
         } catch (e: unknown) {
           const note = e instanceof Error ? e.message : String(e);
-          state.reportStatus(`checkpoint skipped: ${note.slice(0, 120)}`);
+          state.reportStatus(`복원 지점 저장 생략 · ${note.slice(0, 100)}`);
         }
       }
 
@@ -1622,7 +1622,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
 
     if (syntaxBrokenThisStep && state.silentVerifyAttempts < state.maxVerify) {
-      state.reportStatus('verify · syntax gate (broken)');
+      state.reportStatus('문법 오류 감지 · 자동 보정 요청 중');
       state.evidenceDiagOk = false;
       state.silentVerifyAttempts += 1;
       state.ranVerifyCommand = true;
@@ -1671,11 +1671,11 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   // tool call has no text, and the empty-reply fallback would hide why it stopped.
   const stopLine = budgetStopReason
     ? `멈춘 이유: ${budgetStopReason}`
-    : `멈춘 이유: 실행 단계 상한(${budget.stepLimit} 스텝)에 도달했습니다.`;
+    : `멈춘 이유: 실행 단계 한도(${budget.stepLimit}단계)에 도달했습니다.`;
   const stopBody = modelContent
     ? `${modelContent}\n\n> ${stopLine}`
     : persisted.saved
-      ? `${stopLine}\n\n「이어서 진행」이라고 보내면 저장된 재개 상태에서 이어갑니다.`
+      ? `${stopLine}\n\n「이어서 진행」이라고 보내면 저장된 상태에서 바로 이어갑니다.`
       : stopLine;
   return state.finish({
     content: stopBody,
@@ -1684,10 +1684,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     applicationNotice: {
       kind: 'continuation',
       reason: deadlineStop ? 'task_deadline' : 'step_limit',
-      title: deadlineStop ? '작업 시간 제한으로 중간 종료' : '실행 제한으로 중간 종료',
+      title: deadlineStop ? '작업 시간 한도 도달 · 일시 정지' : '단계 한도 도달 · 일시 정지',
       message: (persisted.saved
-        ? `누적 ${persisted.snapshot.step} 오케스트레이션 스텝까지 진행했습니다. TODO와 Evidence 기반 재개 상태를 저장했습니다.`
-        : `누적 ${persisted.snapshot.step} 오케스트레이션 스텝까지 진행했습니다. ${CONTINUATION_UNSAVED_NOTICE}`)
+        ? `지금까지 총 ${persisted.snapshot.step}단계를 진행하고 재개 상태를 저장했습니다. 같은 대화에서 「이어서 진행」으로 계속할 수 있습니다.`
+        : `지금까지 총 ${persisted.snapshot.step}단계를 진행했습니다. ${CONTINUATION_UNSAVED_NOTICE}`)
         + (budgetStopReason ? ` ${budgetStopReason}` : ''),
       model: persisted.snapshot.model ?? state.lastModel,
       elapsedMs: persisted.snapshot.elapsedMs,

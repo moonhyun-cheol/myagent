@@ -34,7 +34,7 @@ internal sealed class UpdateRunner
                     : Path.Combine(root, "MYAgent.exe"));
 
             InitializeLog(root);
-            Status(reportStatus, "업데이트를 준비하는 중…");
+            Status(reportStatus, "업데이트 준비 중…");
             Log($"Updater starting. verify_only={verifyOnly}");
             ValidateInputs(root, feedPath, zipPath, publicKeyPath, restartExe, verifyOnly);
 
@@ -48,7 +48,7 @@ internal sealed class UpdateRunner
             Directory.CreateDirectory(stageRoot);
             try
             {
-                Status(reportStatus, "업데이트 파일 확인 중…");
+                Status(reportStatus, "업데이트 파일 검증 중…");
                 var update = UpdateProtocol.VerifyAndExtract(feedPath, zipPath, publicKeyPath, stageRoot);
                 Log($"Verified update sequence={update.Sequence} version={update.Version}");
                 if (verifyOnly)
@@ -72,13 +72,13 @@ internal sealed class UpdateRunner
                 try
                 {
                     restartRequired = true;
-                    Status(reportStatus, "MY Agent 종료 중…", "실행 중인 앱을 안전하게 종료합니다.");
+                    Status(reportStatus, "MY Agent 종료 중…", "실행 중인 앱을 안전하게 닫고 있습니다.");
                     ProductProcessStop.StopAll(root, parentPid, Log);
-                    Status(reportStatus, "업데이트 적용 중…", "파일을 교체하고 있습니다.");
+                    Status(reportStatus, "업데이트 적용 중…", "새 버전 파일을 설치하고 있습니다.");
                     transaction = TransactionalInstaller.Apply(root, update);
-                    Status(reportStatus, "앱 다시 시작 중…", "MY Agent를 실행합니다.");
+                    Status(reportStatus, "MY Agent 다시 시작 중…", "새 버전으로 프로그램을 실행합니다.");
                     restarted = StartProduct(restartExe, root);
-                    Status(reportStatus, "시작 확인 중…", "업데이트가 정상 적용됐는지 확인합니다.");
+                    Status(reportStatus, "정상 실행 확인 중…", "업데이트가 정상적으로 적용되었는지 확인합니다.");
                     if (!WaitForHealthAsync(
                             root,
                             update.Version,
@@ -97,7 +97,7 @@ internal sealed class UpdateRunner
                     var recoveryErrors = new List<Exception>();
                     if (transaction is not null)
                     {
-                        Status(reportStatus, "업데이트를 되돌리는 중…");
+                        Status(reportStatus, "이전 버전으로 복구하는 중…", "오류가 발생해 업데이트 전 상태로 되돌리고 있습니다.");
                         try
                         {
                             transaction.Rollback();
@@ -160,15 +160,15 @@ internal sealed class UpdateRunner
             : _logPath;
         if (ContainsException<UnauthorizedAccessException>(error))
         {
-            return "설치 폴더에 파일을 교체할 권한이 없습니다. "
-                + $"현재 사용자에게 폴더 수정 권한을 부여한 뒤 다시 시도하세요. 로그: {logHint}";
+            return "설치 폴더에 쓰기 권한이 없어 파일을 교체하지 못했습니다. "
+                + $"폴더 권한이나 백신 차단을 확인한 뒤 다시 시도해 주세요.\n로그: {logHint}";
         }
         if (ContainsException<IOException>(error))
         {
-            return "설치 파일이 다른 프로그램이나 보안 소프트웨어에 의해 사용 중이거나 저장 공간이 부족합니다. "
-                + $"잠시 후 다시 시도하세요. 로그: {logHint}";
+            return "설치 파일이 다른 프로그램이나 백신에서 사용 중이거나 저장 공간이 부족합니다. "
+                + $"잠시 후 다시 시도해 주세요.\n로그: {logHint}";
         }
-        return $"이전 버전 복구를 시도했습니다. 자세한 내용: {logHint}";
+        return $"이전 버전으로 자동 복구를 시도했습니다. 문제가 계속되면 로그를 확인해 주세요.\n로그: {logHint}";
     }
 
     private static bool ContainsException<T>(Exception error) where T : Exception

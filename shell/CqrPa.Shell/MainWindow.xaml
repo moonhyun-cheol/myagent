@@ -174,7 +174,7 @@
                        Foreground="{DynamicResource ShellAccentTextBrush}" />
           </Border>
           <TextBlock x:Name="StartupTitleText"
-                     Text="MY Agent를 준비하고 있습니다"
+                     Text="MY Agent를 시작하고 있습니다"
                      Margin="0,18,0,6"
                      TextAlignment="Center"
                      TextWrapping="Wrap"
@@ -182,7 +182,7 @@
                      FontWeight="SemiBold"
                      Foreground="{DynamicResource ShellTextBrush}" />
           <TextBlock x:Name="StartupStatusText"
-                     Text="로컬 서비스를 시작하는 중…"
+                     Text="내부 실행 엔진을 시작하는 중…"
                      TextAlignment="Center"
                      TextWrapping="Wrap"
                      FontSize="12"

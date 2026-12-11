@@ -111,7 +111,7 @@ export async function ensureOpenClawDeviceToken(opts: {
     return {
       ok: false,
       written: false,
-      error: 'OpenClaw /cqr/adapter/auth/bootstrap 없음 — Adapter API를 최신으로 재기동하세요',
+      error: 'OpenClaw /cqr/adapter/auth/bootstrap 경로가 없습니다 — Adapter API를 최신 버전으로 다시 시작해 주세요',
     };
   }
   if (!res.ok) {

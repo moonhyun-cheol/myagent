@@ -105,8 +105,8 @@ export function contentLooksLikeLeakedRoleInfraFailure(content: string): boolean
  */
 export const TOOL_PLANE_NO_WORKSPACE_REFUSAL =
   '이 대화에는 연결된 작업 폴더가 없습니다. '
-  + '이 대화에 작업 폴더를 연결하면 파일·터미널 도구를 쓸 수 있습니다. '
-  + '웹 검색·브라우저·자동화 등록은 작업 방식을 Agent로 두면 폴더 없이도 사용할 수 있습니다.';
+  + '상단 「작업폴더 연결」에서 폴더를 지정하면 로컬 파일 수정과 터미널·Debug 모드를 사용할 수 있습니다. '
+  + '웹 검색·조직 자료 조회·자동화 기능은 폴더 없이도 Agent·Plan 모드에서 바로 사용할 수 있습니다.';
 
 /** True when an error string is the legacy thrown no-workspace message (or current refusal). */
 export function isNoWorkspaceBoundError(err: unknown): boolean {
@@ -136,11 +136,11 @@ export function formatToolPlaneFailureAssistant(opts: {
   const kind = opts.kind ?? 'other';
   const lines: string[] = [];
   if (kind === 'stopped') {
-    lines.push('코드 작업이 중지되었습니다.');
+    lines.push('작업이 중지되었습니다.');
   } else if (kind === 'infra') {
     lines.push('AI 공급자 오류로 작업이 중단되었습니다. 도구 연결과 작업 상태는 그대로 유지됩니다.');
   } else {
-    lines.push('코드 작업이 오류로 중단되었습니다.');
+    lines.push('오류로 인해 작업이 중단되었습니다.');
   }
   const model = failureModelLabel(opts.model);
   if (model) lines.push(`작업 모델: ${model}`);

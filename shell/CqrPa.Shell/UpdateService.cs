@@ -133,7 +133,7 @@ internal sealed class UpdateService
         if (_currentSequence < update.MinimumSupportedSequence)
         {
             throw new UpdateTooOldException(
-                "현재 설치 버전이 너무 오래되어 자동 업데이트할 수 없습니다. 최신 설치본으로 다시 설치하세요.");
+                "현재 설치된 버전이 오래되어 자동 업데이트를 지원하지 않습니다. 최신 설치 파일(ZIP)을 내려받아 설치해 주세요.");
         }
         return update;
     }
@@ -212,7 +212,7 @@ internal sealed class UpdateService
             progress?.Report(new UpdateDownloadProgress(
                 update.Asset.Size,
                 update.Asset.Size,
-                "다운로드를 확인하고 설치를 준비하는 중…"));
+                "내려받은 파일을 검증하고 설치를 준비하는 중…"));
             File.Copy(_installedUpdaterPath, updaterPath, overwrite: false);
             return new DownloadedUpdate(
                 update,

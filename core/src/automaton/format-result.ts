@@ -26,7 +26,7 @@ export function formatAutomatonError(err: unknown): string {
         ].join('\n');
       case 'MCP_SPAWN_FAILED':
         return [
-          '**Automaton 프로세스 기동 실패**',
+          '**Automaton 실행 실패**',
           '',
           err.message,
           '',

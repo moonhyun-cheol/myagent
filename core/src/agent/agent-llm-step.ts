@@ -100,7 +100,7 @@ export async function completeAgentStepClientProtocol(
 
   // Stream so UI is not frozen until the full reply arrives.
   const t0 = Date.now();
-  opts.onStatus?.('도구 호출 생성 중 — 모델 스트리밍…');
+  opts.onStatus?.('도구 호출 내용을 생성하는 중…');
   let buf = '';
   let lastUi = 0;
   try {
@@ -123,15 +123,15 @@ export async function completeAgentStepClientProtocol(
     );
     const raw = (streamed.content || buf).trim();
     if (raw) {
-      opts.onStatus?.('도구 호출 수신 · 파싱 중…');
+      opts.onStatus?.('도구 호출 내용을 확인하는 중…');
       return finishFromRaw(raw, streamed.model);
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    opts.onStatus?.(`스트림 실패, 재시도… (${msg.slice(0, 80)})`);
+    opts.onStatus?.(`응답 수신 지연 · 다시 시도 중… (${msg.slice(0, 80)})`);
     // Partial TOOL_CALL already buffered — use it instead of waiting on a dead upstream.
     if (buf.trim() && /TOOL_CALL\s*:/i.test(buf)) {
-      opts.onStatus?.('스트림 중단 — 버퍼된 TOOL_CALL로 계속');
+      opts.onStatus?.('연결 끊김 · 이미 받은 도구 호출로 계속 진행');
       return finishFromRaw(buf.trim(), modelId);
     }
     // Connection drop: skip long non-stream wait (often another 3–4 min → 504).

@@ -494,7 +494,7 @@ export async function dispatchAutomatonToolRemote(
   if (res.status === 404 && useCqrEntry) {
     throw new AutomatonDispatchError(
       'MCP_SPAWN_FAILED',
-      'OpenClaw /cqr/adapter/request 없음 — Adapter API를 최신으로 재기동하세요',
+      'OpenClaw /cqr/adapter/request 경로가 없습니다 — Adapter API를 최신 버전으로 다시 시작해 주세요',
     );
   }
   if (res.status === 403) {

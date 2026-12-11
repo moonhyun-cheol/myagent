@@ -379,12 +379,14 @@ export async function runWorkspaceCodeAgent(opts: {
     effective: { reasoning: reasoningEffort, autopilot: autopilot === true, approval: requestedPolicy.approval },
   });
   callbacks?.onStatus?.(workspaceBehavior === 'debug'
-    ? 'Debug 모드 · 가설 → 임시 로그 → 재현 → 수정 → 로그 정리 순서로 진행합니다'
+    ? 'Debug 모드 · 원인 가설 → 임시 로그 → 재현·수정 → 로그 정리 순으로 진행합니다'
     : workspaceBehavior === 'plan'
-      ? 'Plan 모드 · 읽기 전용으로 코드를 살펴보고 설계만 합니다'
+      ? (fileAccess === 'none'
+        ? 'Plan 모드 · 웹 조사와 실행 계획 수립만 진행합니다'
+        : 'Plan 모드 · 파일을 수정하지 않고 조사·설계만 진행합니다')
       : fileAccess === 'none'
-        ? 'Agent runtime · 작업 폴더 없음 — 웹·자동화 도구만 사용합니다'
-        : 'Agent runtime · 모델이 도구 사용과 작업 완결성을 판단합니다');
+        ? '요청 분석 중 · 웹 검색·문서 조회·자동화 도구를 사용합니다'
+        : '요청 분석 중 · 작업 폴더와 도구를 확인하고 있습니다');
 
   const usedLanes = new Set<string>();
   const agent = await runMarOrCodeAgent({

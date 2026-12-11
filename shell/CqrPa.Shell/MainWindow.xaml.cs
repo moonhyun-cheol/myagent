@@ -344,9 +344,16 @@ public partial class MainWindow : Window
             "objects", "document", "canvas", "media", "browser",
         };
         var safeMode = mode is not null && allowedModes.Contains(mode) ? mode : "objects";
+        var modeLabel = safeMode.ToLowerInvariant() switch
+        {
+            "document" or "canvas" => "문서",
+            "media" => "미디어",
+            "browser" => "웹",
+            _ => "작업물",
+        };
         var preview = new Window
         {
-            Title = $"MY Agent · {safeMode} 프리뷰",
+            Title = $"MY Agent · {modeLabel}",
             Width = 960,
             Height = 720,
             MinWidth = 480,
@@ -428,20 +435,20 @@ public partial class MainWindow : Window
             NotifyProviderAuthBlocked(uri);
             return;
         }
-        UpdateBrowserState("OpenRouter 로그인 창은 자동으로 열지 않습니다. Manager/Vault API 키를 확인하세요.");
+        UpdateBrowserState("OpenRouter 로그인 창은 자동으로 열지 않습니다. 설정 → 모델·프로바이더에서 API 키를 확인해 주세요.");
     }
 
     private void NotifyProviderAuthBlocked(Uri uri)
     {
         UpdateBrowserState(
-            "OpenRouter 로그인 창은 자동으로 열지 않습니다. Manager → Providers/Vault에서 API 키를 설정하세요.");
+            "OpenRouter 로그인 창은 자동으로 열지 않습니다. 설정 → 모델·프로바이더에서 API 키를 설정해 주세요.");
         if (WebView.CoreWebView2 is null) return;
         var payload = JsonSerializer.Serialize(new
         {
             type = "providerAuth.blocked",
             host = uri.Host,
             url = uri.AbsoluteUri,
-            message = "OpenRouter 팝업이 차단되었습니다. Vault/Manager에서 API 키를 설정하세요.",
+            message = "OpenRouter 자동 팝업을 차단했습니다. 설정 → 모델·프로바이더에서 API 키를 확인해 주세요.",
         });
         WebView.CoreWebView2.PostWebMessageAsJson(payload);
     }
@@ -472,7 +479,7 @@ public partial class MainWindow : Window
         _workspaceLoading = true;
         StartupOverlay.Visibility = Visibility.Visible;
         HideHwndWorkspaceWebViewForOverlay();
-        ResetStartupOverlay("로컬 서비스를 시작하는 중…");
+        ResetStartupOverlay("내부 실행 엔진을 시작하는 중…");
         var healthFailed = false;
         try
         {
@@ -484,17 +491,17 @@ public partial class MainWindow : Window
                 // Slow but alive (large data, AV scan right after boot): keep waiting instead of
                 // showing a failure screen while node is about to answer.
                 ShellStartupLog.Write($"api: health slow, {_api.DescribeNodeProcess()} — extending wait {ApiProcessHost.SlowStartGrace.TotalSeconds:0}s");
-                StartupStatusText.Text = "로컬 서비스 시작이 늦어지고 있어요. 조금만 더 기다려 주세요…";
+                StartupStatusText.Text = "시작 준비가 평소보다 조금 걸리고 있습니다. 백신 검사나 데이터 확인 중일 수 있으니 잠시만 기다려 주세요…";
                 healthy = await _api.WaitForHealthAsync(ApiProcessHost.SlowStartGrace, stopWhenOwnedExited: true);
                 if (healthy) ShellStartupLog.Write("api: health ready after extended wait");
             }
             if (!healthy)
             {
                 healthFailed = true;
-                throw new InvalidOperationException("로컬 서비스가 제한 시간 안에 준비되지 않았습니다.");
+                throw new InvalidOperationException("내부 실행 엔진이 제한 시간 안에 준비되지 않았습니다.");
             }
 
-            StartupStatusText.Text = "화면 엔진을 준비하는 중…";
+            StartupStatusText.Text = "화면 구성요소를 준비하는 중…";
             if (WebView.CoreWebView2 is null)
             {
                 var userData = Path.Combine(_cqrRoot, "data", "webview-user-data");
@@ -541,9 +548,9 @@ public partial class MainWindow : Window
             else if (ex is WebView2RuntimeNotFoundException)
             {
                 ShowStartupProblem(
-                    "화면 엔진이 설치돼 있지 않습니다",
-                    "MY Agent 화면을 보여 주는 Microsoft Edge WebView2 Runtime을 찾지 못했습니다.",
-                    "WebView2 Runtime을 설치한 뒤 다시 시도해 주세요.",
+                    "화면 표시 구성요소가 설치되어 있지 않습니다",
+                    "MY Agent 화면을 표시하는 Microsoft Edge WebView2 런타임을 찾지 못했습니다.",
+                    "「설치 페이지 열기」에서 WebView2 런타임을 설치한 뒤 「다시 시도」를 눌러 주세요.",
                     new ShellProblemAction("설치 페이지 열기", () => Process.Start(new ProcessStartInfo(
                         "https://developer.microsoft.com/microsoft-edge/webview2/") { UseShellExecute = true })));
             }
@@ -552,15 +559,15 @@ public partial class MainWindow : Window
                 ShowStartupProblem(
                     "화면을 준비하지 못했습니다",
                     $"디스크 여유 공간이 부족합니다 (약 {ShellProblems.FreeDiskMb(_cqrRoot)}MB).",
-                    "필요 없는 파일을 지운 뒤 다시 시도해 주세요.",
+                    "필요 없는 파일을 정리한 뒤 「다시 시도」를 눌러 주세요.",
                     ShellProblems.DiskCleanupAction());
             }
             else
             {
                 ShowStartupProblem(
                     "화면을 준비하지 못했습니다",
-                    "화면 엔진(WebView2)을 시작하지 못했습니다.",
-                    "다시 시도해 보고, 반복되면 PC를 다시 시작하거나 담당자에게 기록을 보내 주세요.");
+                    "화면 표시 구성요소(WebView2)를 시작하지 못했습니다.",
+                    "「다시 시도」를 눌러 보고, 반복되면 PC를 다시 시작하거나 기록을 저장해 담당자에게 전달해 주세요.");
             }
         }
         finally
@@ -582,7 +589,7 @@ public partial class MainWindow : Window
 
         var dialog = new OpenFileDialog
         {
-            Title = purpose == "organizationModuleZip" ? "설치할 회사 팩 ZIP 선택" : "설치할 스킬 ZIP 선택",
+            Title = purpose == "organizationModuleZip" ? "설치할 조직 모듈 ZIP 선택" : "설치할 스킬 ZIP 선택",
             Filter = "ZIP 압축 파일 (*.zip)|*.zip",
             DefaultExt = ".zip",
             AddExtension = true,

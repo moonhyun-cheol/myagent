@@ -105,15 +105,15 @@ export function PlanBuildDialog(props: {
             새 대화에서 구현
           </h2>
           <p className="mt-2 text-[13px] leading-5 text-muted">
-            PLAN 블록과 P0 제약만 새 Agent 대화로 넘깁니다. 구현에 쓸 모델과 추론 수준을 고르세요.
+            정리된 설계안(PLAN)과 핵심 제약 조건만 새 Agent 대화로 넘겨 구현을 시작합니다. 사용할 모델과 추론 수준을 선택하세요.
           </p>
           {blockMissing ? (
             <p data-testid="plan-build-block-missing" className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] leading-5 text-text">
-              이 답변에는 PLAN 블록이 없어 새 대화로 넘길 내용이 없습니다. 「PLAN으로 정리 요청」을 누르면 이 대화에서 지금까지의 내용을 PLAN 형식으로 다시 받습니다.
+              이 답변에는 PLAN 블록이 없어 새 대화로 넘길 수 없습니다. 「PLAN으로 정리 요청」을 누르면 지금까지의 논의를 구현용 설계안으로 정리합니다.
             </p>
           ) : preview?.status === 'incomplete' ? (
             <p data-testid="plan-build-incomplete" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] leading-5 text-text">
-              PLAN이 불완전합니다. 빠진 항목: {preview.missingFields.join(', ')}. 변경분만 담긴 답변이면 구현 대화가 빠진 내용을 모릅니다. 다시 정리하거나 그대로 Build할 수 있습니다.
+              설계안에 일부 항목이 빠져 있습니다({preview.missingFields.join(', ')}). 방금 답변에 변경 사항만 적혀 있다면 「PLAN으로 정리 요청」으로 전체 계획을 합친 뒤 시작하는 것을 권장합니다.
             </p>
           ) : notBuildable ? (
             <p data-testid="plan-build-not-buildable" className="mt-3 text-[12px] font-semibold leading-snug text-danger">

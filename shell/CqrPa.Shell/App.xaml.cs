@@ -197,9 +197,9 @@ public partial class App : Application
                     ShellProblems.ShowDialog(
                         null,
                         root,
-                        "업데이트를 마무리하는 중입니다",
-                        "MY Agent가 업데이트 파일을 바꾸고 있어 지금은 새로 열 수 없습니다.",
-                        "업데이트가 끝난 뒤 다시 실행해 주세요. 보통 1~2분 걸립니다.");
+                        "업데이트를 적용하고 있습니다",
+                        "새 버전 파일을 설치하는 중이라 지금은 새로 열 수 없습니다.",
+                        "업데이트가 끝나면 자동으로 다시 시작됩니다. (약 1~2분 소요)");
                     return false;
                 }
 
@@ -242,10 +242,10 @@ public partial class App : Application
                 var answer = MessageBox.Show(
                     (hung
                         ? "이미 열려 있는 MY Agent 창이 '응답 없음' 상태입니다.\n"
-                        : "이미 실행 중인 MY Agent가 응답하지 않습니다. 무거운 작업 중이라 늦어지는 것일 수도 있습니다.\n")
-                    + "\n멈춘 MY Agent를 끝내고 새로 시작할까요?\n"
-                    + "진행 중인 대화 응답과 저장하지 않은 입력은 사라질 수 있습니다.\n\n"
-                    + "[아니요]를 누르면 기존 창을 그대로 둡니다.",
+                        : "이미 실행 중인 MY Agent 창이 응답하지 않습니다. (대용량 작업 처리 중이라 잠시 늦어지는 것일 수 있습니다.)\n")
+                    + "\n기존 창을 닫고 새로 시작할까요?\n"
+                    + "진행 중인 답변 생성과 전송 전 입력 내용은 중단될 수 있습니다.\n\n"
+                    + "[아니요]를 누르면 기존 창을 그대로 유지합니다.",
                     "MY Agent",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning,
