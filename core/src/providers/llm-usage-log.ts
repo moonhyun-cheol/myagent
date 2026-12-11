@@ -163,7 +163,7 @@ function requestPurpose(pathname: string, ctx: LlmUsageContext | undefined): Llm
 }
 
 /** Name fallback for image generators (`google/gemini-3-pro-image`, `openai/gpt-image-1`, `imagen-4`, `flux.2-pro`). */
-const IMAGE_MODEL_RE = /(?:^|[/_.:-])(?:image|gpt-image|dall-e|imagen|flux)(?:[-_.:]|$)/i;
+const IMAGE_MODEL_RE = /(?:^|[/_.:-])(?:image|gpt-image|gemini-nano-banana|dall-e|imagen|flux)(?:[-_.:]|$)/i;
 /**
  * The provider's `/models` listing decides first (`architecture.output_modalities` includes "image", persisted
  * with the price table); the id pattern is used only for models that listing does not describe.

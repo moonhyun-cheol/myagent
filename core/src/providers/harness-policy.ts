@@ -110,10 +110,10 @@ export function normalizeReasoningEffortForModel(
 export function modelRejectsReasoningEffort(modelId?: string | null): boolean {
   const m = String(modelId || '').toLowerCase();
   if (!m) return false;
-  if (/gemini-3-pro-image|gemini.*-image|[-_/]image(?:-|$)|image-gen|imagen/i.test(m)) {
+  if (/gemini-3-pro-image|gemini-nano-banana|gemini.*-image|[-_/]image(?:-|$)|image-gen|imagen/i.test(m)) {
     return true;
   }
-  if (/thinking|reasoner|\br1\b|o1|o3|o4|gpt-5|opus-4|sonnet-4|gemini-2\.5|gemini-3/i.test(m)) {
+  if (/thinking|reasoner|\br1\b|o1|o3|o4|gpt-[56]|opus-[45]|sonnet-[45]|fable-5|gemini-(?:2\.5|3|4)/i.test(m)) {
     return false;
   }
   return /qwen2\.5(?!.*thinking)|qwen2:|llama3|llama-3|mistral|phi-?3|gemma|codellama|deepseek-coder|yi-|tinyllama/i.test(

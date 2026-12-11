@@ -115,12 +115,15 @@ try {
   assert.equal(requests.find((r) => r.url === 'https://cdn.example.com/i.png').headers, undefined);
   imageMode = 'reject';
   const before = requests.length;
-  const failure = await handleImageGenMode({ ...imageDeps, routing: (await select(banana)).routing, resolved: resolved(banana), attachmentIds: [] });
+  const halted = await handleImageGenMode({ ...imageDeps, routing: (await select(banana)).routing, resolved: resolved(banana), attachmentIds: [] });
+  assert.match(halted.content, /이전 이미지 수정 여부를 확인해 주세요/);
+  assert.equal(requests.slice(before).filter((r) => r.method === 'POST').length, 0, 'undecided follow-up halts before paid POST');
+  const failure = await handleImageGenMode({ ...imageDeps, routing: (await select(banana)).routing, resolved: resolved(banana), attachmentIds: [], mediaOptions: { followUpMode: 'new' } });
   assert.match(failure.content, /HTTP 404/);
   assert.equal(failure.image, undefined);
   assert.equal(requests.slice(before).filter((r) => r.method === 'POST').length, 1, 'no paid retry');
 
-  const videoDeps = { sessionStore, providerStore, cqrRoot: root, videoOut: path.join(root, 'outputs/videos'), sessionId, message: '빙벽', routing };
+  const videoDeps = { sessionStore, providerStore, cqrRoot: root, videoOut: path.join(root, 'outputs/videos'), sessionId, message: '빙벽', routing, mediaOptions: { followUpMode: 'new' } };
   const blocked = await handleVideoGenMode({ ...videoDeps, resolved: resolved(omni), model: (await select(omni)).videoModel });
   assert.match(blocked.content, /조직 모듈/);
   assert.ok(!requests.some((r) => r.url === `${base}/videos`));

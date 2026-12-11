@@ -45,7 +45,12 @@ try {
   assert.equal(resolveSessionReasoningEffort('medium', {}, { providerId: 'anthropic', modelId: 'claude-opus-4-8' }), 'medium');
   assert.equal(resolveSessionReasoningEffort('max', {}, { modelId: 'anthropic/claude-fable-5.1' }), 'max');
   assert.equal(resolveSessionReasoningEffort('high', {}, { providerId: 'anthropic', modelId: 'claude-3-haiku' }), null);
+  assert.equal(resolveSessionReasoningEffort('max', {}, { modelId: 'gpt-6.2-sol' }), 'max');
+  assert.equal(resolveSessionReasoningEffort('minimal', {}, { modelId: 'openai/gpt-6-luna' }), 'minimal');
+  assert.equal(resolveSessionReasoningEffort('medium', {}, { providerId: 'anthropic', modelId: 'claude-sonnet-5-5' }), 'medium');
+  assert.equal(resolveSessionReasoningEffort('max', {}, { providerId: 'google', modelId: 'gemini-4-neon' }), 'xhigh');
   assert.equal(resolveSessionReasoningEffort('high', {}, { modelId: 'google/gemini-3-pro-image' }), null);
+  assert.equal(resolveSessionReasoningEffort('high', {}, { modelId: 'google/gemini-nano-banana-3' }), null);
 
   const ui = readFileSync(path.join(root, 'ui/workspace/src/components/ChatPane.tsx'), 'utf8');
   const client = readFileSync(path.join(root, 'ui/workspace/src/api/myAgentClient.ts'), 'utf8');

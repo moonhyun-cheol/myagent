@@ -37,7 +37,7 @@ export function isReasoningLevel(value: unknown): value is ReasoningLevelWire {
 export function modelOmitsReasoningEffort(modelId?: string | null): boolean {
   const m = String(modelId || '').toLowerCase();
   if (!m) return false;
-  return /gemini-3-pro-image|gemini.*-image|[-_/]image(?:-|$)|image-gen|imagen/i.test(m);
+  return /gemini-3-pro-image|gemini-nano-banana|gemini.*-image|[-_/]image(?:-|$)|image-gen|imagen/i.test(m);
 }
 
 /**
@@ -84,6 +84,8 @@ export function modelSupportedReasoningLevels(modelId?: string | null): Reasonin
   if (/deepseek/.test(m)) return ['low', 'high', 'max'];
   if (/sonar-deep-research|perplexity/.test(m)) return ['low', 'medium', 'high'];
   if (/grok/.test(m)) return ['low', 'medium', 'high', 'xhigh'];
+  if (/gemini-4-(?:neon|hydrogen)/.test(m)) return ['low', 'medium', 'high', 'xhigh'];
+  if (/gemini-(?:4-(?:argon|carbon)|3\.1-pro)/.test(m)) return ['low', 'medium', 'high'];
   if (/claude|anthropic|fable|mythos|opus|sonnet/.test(m)) {
     if (/(?:opus-(?:4[-_.](?:5|6|7|8)|5)|sonnet-(?:4[-_.]6|5)|fable|mythos)/.test(m)) {
       return ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -119,7 +121,7 @@ export function modelReasoningCapability(modelId?: string | null, baseUrl?: stri
 
 function isKnownReasoningFamily(modelId?: string | null): boolean {
   const m = String(modelId || '').toLowerCase();
-  return /deepseek|perplexity|sonar|grok|claude|anthropic|fable|mythos|opus|sonnet|gpt-5|\bo[1-4](?:[-_.]|$)|codex|\bgpt[-_. ](?![34]\b|[34][-_.]|4o\b)/.test(m);
+  return /deepseek|perplexity|sonar|grok|gemini-(?:4|3\.1-pro)|claude|anthropic|fable|mythos|opus|sonnet|gpt-5|\bo[1-4](?:[-_.]|$)|codex|\bgpt[-_. ](?![34]\b|[34][-_.]|4o\b)/.test(m);
 }
 
 /**

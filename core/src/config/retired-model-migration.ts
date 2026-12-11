@@ -24,6 +24,39 @@ export const RETIRED_MODEL_MIGRATIONS: readonly RetiredModelMigration[] = [
     },
     company: { 'openai/gpt-5.6-sol': 'openai/gpt-6.1-sol', 'openai.gpt-5.6-sol': 'openai/gpt-6.1-sol' },
   },
+  {
+    id: 'sol-6.1-to-6.2',
+    providers: {
+      openai: {
+        'gpt-6.1-sol': 'gpt-6.2-sol',
+        'gpt-5.6-luna': 'gpt-6-luna',
+      },
+      anthropic: {
+        'claude-opus-4-8': 'claude-sonnet-5-5',
+      },
+      google: {
+        'gemini-3.1-pro-preview': 'gemini-4-neon',
+      },
+      custom: {
+        'openai/gpt-6.1-sol': 'openai/gpt-6.2-sol',
+        'openai.gpt-6.1-sol': 'openai/gpt-6.2-sol',
+        'openai/gpt-5.6-luna': 'openai/gpt-6-luna',
+        'openai.gpt-5.6-luna': 'openai/gpt-6-luna',
+      },
+    },
+    company: {
+      'openai/gpt-6.1-sol': 'openai/gpt-6.2-sol',
+      'openai.gpt-6.1-sol': 'openai/gpt-6.2-sol',
+      'openai/gpt-5.6-luna': 'openai/gpt-6-luna',
+      'openai.gpt-5.6-luna': 'openai/gpt-6-luna',
+      'anthropic/claude-fable-5.1': 'anthropic/claude-fable-5.2',
+      'anthropic.claude-fable-5.1': 'anthropic/claude-fable-5.2',
+      'anthropic/claude-opus-5': 'anthropic/claude-opus-5.5',
+      'anthropic.claude-opus-5': 'anthropic/claude-opus-5.5',
+      'x-ai/grok-4.6': 'x-ai/grok-4.7',
+      'x-ai.grok-4.6': 'x-ai/grok-4.7',
+    },
+  },
 ];
 
 function migratePickPreference(value: string | undefined, m: RetiredModelMigration): string | undefined {

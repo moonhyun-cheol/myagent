@@ -70,7 +70,7 @@ export interface UserOverrides {
 }
 const DEFAULT_MAX = 20 * 1024 * 1024;
 const DEFAULT_MODEL_MAX = 32 * 1024 * 1024 * 1024;
-export const DEFAULT_SCHEDULER_MODEL = 'provider:custom@openai%2Fgpt-5.6-luna';
+export const DEFAULT_SCHEDULER_MODEL = 'provider:custom@openai%2Fgpt-6-luna';
 
 function withDefaults(doc: UserOverrides): UserOverrides {
   return {

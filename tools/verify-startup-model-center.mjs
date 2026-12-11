@@ -101,14 +101,14 @@ assert.ok(
 assert.deepEqual(
   curateConfig.pinned_suffixes,
   [
-    'openai.gpt-6.1-sol',
-    'openai.gpt-5.6-luna',
-    'anthropic.claude-fable-5.1',
-    'anthropic.claude-opus-5',
-    'deepseek.deepseek-v4-pro',
+    'openai.gpt-6.2-sol',
+    'openai.gpt-6-luna',
+    'anthropic.claude-fable-5.2',
+    'anthropic.claude-opus-5.5',
+    'anthropic.claude-sonnet-5.5',
     'perplexity.sonar-deep-research',
-    'x-ai.grok-4.6',
-    'google.gemini-3-pro-image',
+    'x-ai.grok-4.7',
+    'google.gemini-nano-banana-3',
   ],
 );
 assert.equal(

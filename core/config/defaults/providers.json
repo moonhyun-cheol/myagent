@@ -6,7 +6,7 @@
       "name": "OpenAI",
       "kind": "openai_compatible",
       "base_url": "https://api.openai.com/v1",
-      "default_model": "gpt-6.1-sol",
+      "default_model": "gpt-6.2-sol",
       "wire_api": "responses"
     },
     {
@@ -14,7 +14,7 @@
       "name": "Anthropic",
       "kind": "openai_compatible",
       "base_url": "https://api.anthropic.com/v1",
-      "default_model": "claude-opus-4-8",
+      "default_model": "claude-sonnet-5-5",
       "wire_api": "messages",
       "note": "Anthropic native Messages API"
     },
@@ -23,7 +23,7 @@
       "name": "Google Gemini",
       "kind": "openai_compatible",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-      "default_model": "gemini-3.1-pro-preview",
+      "default_model": "gemini-4-neon",
       "wire_api": "chat_completions"
     },
     {
@@ -31,7 +31,7 @@
       "name": "OpenRouter",
       "kind": "openai_compatible",
       "base_url": "https://openrouter.ai/api/v1",
-      "default_model": "openai/gpt-6.1-sol",
+      "default_model": "openai/gpt-6.2-sol",
       "wire_api": "responses",
       "custom": true,
       "docs_url": "https://openrouter.ai/docs/api/api-reference/responses/create-responses",
