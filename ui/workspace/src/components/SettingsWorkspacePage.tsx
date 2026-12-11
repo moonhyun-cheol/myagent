@@ -28,7 +28,7 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
       setTree(next);
       onWorkspaceChanged?.(next.dev_workspace_root);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '워크스페이스 목록을 불러오지 못했습니다.');
+      setMessage(error instanceof Error ? error.message : '작업 폴더 목록을 불러오지 못했습니다.');
     } finally {
       setBusy(false);
     }
@@ -46,10 +46,10 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
     try {
       await setDevWorkspace(root);
       onWorkspaceChanged?.(root);
-      setMessage(`활성 워크스페이스: ${root}`);
+      setMessage(`활성 작업 폴더: ${root}`);
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '워크스페이스 활성화 실패');
+      setMessage(error instanceof Error ? error.message : '작업 폴더 활성화 실패');
     } finally {
       setBusy(false);
     }
@@ -62,10 +62,10 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
     try {
       await setDevWorkspace(root);
       onWorkspaceChanged?.(root);
-      setMessage(`워크스페이스를 추가하고 활성화했습니다: ${root}`);
+      setMessage(`작업 폴더를 추가하고 활성화했습니다: ${root}`);
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '워크스페이스 추가 실패');
+      setMessage(error instanceof Error ? error.message : '작업 폴더 추가 실패');
     } finally {
       setBusy(false);
     }
@@ -74,8 +74,8 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
   const removeWorkspace = async (node: WorkspaceNode) => {
     const root = node.folder_path || node.title;
     const ok = await confirmDialog({
-      title: '워크스페이스 제거',
-      message: `사전 승인 목록에서 "${root}"을(를) 제거할까요? 디스크의 파일은 삭제하지 않습니다.`,
+      title: '작업 폴더 등록 해제',
+      message: `사전 승인 목록에서 "${root}"을(를) 제거할까요? 내 PC의 실제 파일은 삭제되지 않습니다.`,
       confirmLabel: '제거',
       cancelLabel: '취소',
       danger: true,
@@ -85,10 +85,10 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
     setMessage('');
     try {
       await deleteProject(node.id, 'lift');
-      setMessage('워크스페이스를 제거했습니다.');
+      setMessage('사전 승인 목록에서 제거했습니다.');
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '워크스페이스 제거 실패');
+      setMessage(error instanceof Error ? error.message : '작업 폴더 제거 실패');
     } finally {
       setBusy(false);
     }
@@ -100,9 +100,9 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-ink px-8 py-7">
       <header className="mb-6 pr-12">
-        <h2 className="text-xl font-semibold">사전 승인 워크스페이스</h2>
+        <h2 className="text-xl font-semibold">사전 승인 작업 폴더</h2>
         <p className="mt-1 text-sm text-muted">
-          등록된 작업 폴더만 에이전트의 로컬 쓰기 및 승인 위임 대상이 됩니다.
+          여기에 등록된 작업 폴더 안에서만 안전한 파일 수정 자동 승인이 적용됩니다.
         </p>
       </header>
 
@@ -116,7 +116,7 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
               <h3 className="font-semibold">등록된 작업 폴더</h3>
             </div>
             <p className="mt-1 text-xs leading-5 text-muted">
-              현재 활성 폴더가 승인 정책의 기준입니다. 폴더를 활성화해 바꿀 수 있습니다.
+              현재 활성화된 폴더를 기준으로 파일 수정 승인 범위를 판단합니다.
             </p>
           </div>
           <button
@@ -133,8 +133,8 @@ export function SettingsWorkspacePage({ readOnly, onWorkspaceChanged }: Settings
         {busy && !tree ? <p className="py-5 text-sm text-muted">불러오는 중…</p> : null}
         {!busy && roots.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center">
-            <p className="text-sm text-muted">등록된 워크스페이스가 없습니다.</p>
-            <p className="mt-1 text-xs text-muted">폴더를 추가하면 승인 위임 정책을 사용할 수 있습니다.</p>
+            <p className="text-sm text-muted">등록된 작업 폴더가 없습니다.</p>
+            <p className="mt-1 text-xs text-muted">작업 폴더를 추가하면 폴더 안 파일 수정에 자동 승인 설정을 사용할 수 있습니다.</p>
           </div>
         ) : (
           <div className="space-y-2">

@@ -57,7 +57,7 @@ export function SchedulerSurface() {
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Feature</p>
           <h1 className="mt-1 text-xl font-semibold text-text">자동화</h1>
-          <p className="mt-1 text-sm text-muted">시간이나 동작 조건에 맞춰 개인화된 채팅 작업을 실행합니다.</p>
+          <p className="mt-1 text-sm text-muted">지정한 시간이나 주기에 맞춰 반복 업무를 자동으로 실행합니다.</p>
           {readOnlyNotice ? (
             <p role="status" className="mt-2 text-xs font-medium text-warning">{readOnlyNotice}</p>
           ) : null}
@@ -268,7 +268,7 @@ function ScheduleDashboard({
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
-        <SummaryCard label="예약 작업" value={String(rows.length)} detail="등록된 실제 작업" tone="accent" />
+        <SummaryCard label="예약 작업" value={String(rows.length)} detail="등록된 자동화 일정" tone="accent" />
         <SummaryCard label="다음 실행" value={nextRun.label} detail={nextRun.name} tone="blue" />
         <SummaryCard
           label="실행 오류"
@@ -285,7 +285,6 @@ function ScheduleDashboard({
             <p className="mt-1 text-xs leading-5 text-muted">작업 설명과 실행 조건을 확인하고, 결과는 작업 뉴스피드로 받습니다.</p>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-muted">
-            <span className="rounded-full border border-line bg-panel px-2.5 py-1 font-medium">실제 작업</span>
             <button
               type="button"
               disabled={!canMutate}

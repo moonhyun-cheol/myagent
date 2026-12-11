@@ -945,7 +945,7 @@ export function MarkdownDocument() {
     }
     const ok = await confirmDialog({
       title: '검토한 변경안 적용',
-      message: '오른쪽 변경안 전체로 현재 문서를 교체합니다. 설명이나 코드 울타리가 포함되지 않았는지 확인했나요?',
+      message: '오른쪽 변경안 전체로 현재 문서를 교체합니다. 불필요한 설명 문구나 코드 블록 기호(```)가 섞여 있지 않은지 확인해 주세요.',
       confirmLabel: '변경안 적용',
       cancelLabel: '취소',
     });
@@ -960,10 +960,10 @@ export function MarkdownDocument() {
   const handleOpenLastDump = async () => {
     if (!hasDump) return;
     const ok = await confirmDialog({
-      title: '최근 덤프로 바꾸기',
+      title: '수정 전 내용으로 되돌리기',
       message:
-        '에이전트가 덮어쓰기 직전 내용으로 현재 문서를 교체합니다. 저장하지 않은 편집은 사라질 수 있습니다. 비교만 하려면 「변경 비교」를 사용하세요.',
-      confirmLabel: '덤프 열기',
+        'AI가 덮어쓰기 직전의 내용으로 현재 문서를 교체합니다. 저장하지 않은 편집 내용은 사라질 수 있습니다. 차이만 보려면 「변경 비교」를 사용하세요.',
+      confirmLabel: '이전 내용으로 교체',
       cancelLabel: '취소',
     });
     if (!ok) return;
@@ -1320,7 +1320,7 @@ export function MarkdownDocument() {
                       </>
                     ) : null}
                     <button type="button" role="menuitem" disabled={!hasDump || reviewDraft != null} className="block w-full px-3 py-1.5 text-left text-[11px] text-text hover:bg-ink disabled:opacity-40"
-                      onClick={() => { closeMoreMenu(); void handleOpenLastDump(); }}>최근 덤프로 바꾸기…</button>
+                      onClick={() => { closeMoreMenu(); void handleOpenLastDump(); }}>수정 전 내용으로 되돌리기…</button>
                     <button
                       type="button"
                       role="menuitem"
@@ -1416,7 +1416,7 @@ export function MarkdownDocument() {
               className="ui-tab !min-h-[28px] whitespace-nowrap !px-2.5 !py-1 !text-[11px]" role="tab" aria-selected={view === id}
               tabIndex={view === id ? 0 : -1} aria-controls="document-content"
               onClick={() => setDocumentView(id)}
-              title={id === 'diff' ? '덤프 ↔ 현재' : undefined}
+              title={id === 'diff' ? '이전 내용과 현재 문서 비교' : undefined}
             >
               {id === 'source' ? '원문 편집' : id === 'rendered' ? '렌더링 편집' : id === 'preview' ? '읽기' : '변경 비교'}
             </button>
@@ -1494,7 +1494,7 @@ export function MarkdownDocument() {
       ) : null}
       {reviewDraft != null ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-100">
-          <span>이 AI 공동편집 요청에 연결된 변경안을 비교 중입니다. 설명·코드 울타리를 확인한 뒤 적용하세요.</span>
+          <span>요청한 AI 변경안을 비교하고 있습니다. 불필요한 설명이나 코드 블록 기호(```)가 없는지 확인한 뒤 적용하세요.</span>
           <div className="flex gap-1.5">
             <button type="button" className="rounded border border-amber-500/40 px-2 py-1" onClick={() => void applyReviewDraft()}>검토안 적용</button>
             <button type="button" className="rounded border border-line px-2 py-1" onClick={() => { setReviewDraft(null); setDocumentView('source'); }}>거절·닫기</button>
@@ -1503,7 +1503,7 @@ export function MarkdownDocument() {
       ) : null}
       {hasDump && reviewDraft == null ? (
         <p className="shrink-0 border-b border-line px-3 py-1 text-[10px] text-rose-300">
-          에이전트 덮어쓰기 덤프가 있습니다. 「변경 비교」에서 확인하세요.
+          AI가 수정하기 전 백업본이 있습니다. 「변경 비교」에서 바뀐 내용을 확인할 수 있습니다.
         </p>
       ) : null}
       {visibleDocumentStatus ? (
@@ -1642,7 +1642,7 @@ export function MarkdownDocument() {
               }}
             />
           ) : (
-            <p className="p-4 text-xs text-muted">비교할 덤프가 없습니다. 에이전트 덮어쓰기 후 사용할 수 있습니다.</p>
+            <p className="p-4 text-xs text-muted">비교할 이전 내용이 없습니다. AI가 문서를 수정하거나 변경안을 제안하면 비교할 수 있습니다.</p>
           )
         ) : null}
       </div>

@@ -272,7 +272,7 @@ function AutomationSidebarSummary({ unreadCount, onOpenFeed }: { unreadCount: nu
           <AutomationFeedMessage
             key={item.id}
             time={formatFeedTime(item.created_at)}
-            label={item.kind === 'error' ? '실행 오류' : item.outcome === 'blocked' ? '조치 필요 · 차단됨' : item.outcome === 'failed' ? '결과상 실패' : item.outcome === 'warning' ? '확인 필요' : item.kind === 'status' ? '진행 알림' : '정상 완료'}
+            label={item.kind === 'error' ? '실행 오류' : item.outcome === 'blocked' ? '조치 필요 · 차단됨' : item.outcome === 'failed' ? '목표 미달성' : item.outcome === 'warning' ? '확인 필요' : item.kind === 'status' ? '진행 알림' : '정상 완료'}
             title={item.title}
             tone={item.kind === 'error' || item.outcome === 'failed' || item.outcome === 'blocked' ? 'error' : item.outcome === 'warning' ? 'warning' : 'success'}
             browserUrl={item.attachments.find((attachment) => attachment.mime === 'application/x-my-agent-browser-handoff')?.browser_url}
@@ -331,7 +331,7 @@ function AutomationFeedMessage({
           className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-md bg-sky-700 px-2 py-1.5 text-[10px] font-bold text-white hover:bg-sky-800"
         >
           <Eye size={11} weight="bold" />
-          에이전트 백그라운드 작업 · 탭으로 보기
+          백그라운드 웹 작업 · 탭으로 보기
         </button>
       ) : null}
     </div>

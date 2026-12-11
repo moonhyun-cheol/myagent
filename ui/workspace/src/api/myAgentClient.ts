@@ -656,7 +656,7 @@ export async function fetchModelPicker(refreshRemote = false): Promise<{
   pricing_warming: boolean;
 }> {
   const res = await fetch(`/models/picker${refreshRemote ? '?refresh=1' : ''}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`모델 목록 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`모델 목록을 불러오지 못했습니다 (${res.status})`);
   const data = await res.json();
   const raw = Array.isArray(data.options)
     ? data.options
@@ -778,7 +778,7 @@ export interface OptionalRuntimesPayload {
 
 export async function fetchOptionalRuntimes(): Promise<OptionalRuntimesPayload> {
   const res = await fetch('/setup/optional-runtimes');
-  if (!res.ok) throw new Error(`기능 목록 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`기능 목록을 불러오지 못했습니다 (${res.status})`);
   return (await res.json()) as OptionalRuntimesPayload;
 }
 
@@ -826,7 +826,7 @@ export async function createSessionRecord(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.id) {
-    throw new Error(data.message || data.error || '세션 실패 · API 확인');
+    throw new Error(data.message || data.error || '대화를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.');
   }
   durableSetItem(SESSION_KEY, data.id);
   const { workspace_root_project_id: rootId, ...rec } = data as SessionRecord & { workspace_root_project_id?: string | null };
@@ -1118,7 +1118,7 @@ export async function browseFs(path?: string): Promise<FsBrowseResult> {
 
 export async function listSessions(): Promise<SessionSummary[]> {
   const res = await fetch('/sessions');
-  if (!res.ok) throw new Error(`세션 목록 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`대화 목록을 불러오지 못했습니다 (${res.status})`);
   const data = await res.json();
   return (data.sessions ?? []) as SessionSummary[];
 }
@@ -1142,7 +1142,7 @@ export async function fetchSessionTodos(id: string, signal?: AbortSignal): Promi
 export async function fetchSession(id: string, opts?: { recent?: number }): Promise<SessionRecord> {
   const q = opts?.recent ? `?recent=${opts.recent}` : '';
   const res = await fetch(`/sessions/${encodeURIComponent(id)}${q}`);
-  if (!res.ok) throw new Error(`세션 로드 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`대화를 불러오지 못했습니다 (${res.status})`);
   return (await res.json()) as SessionRecord;
 }
 
@@ -1171,7 +1171,7 @@ export async function fetchSessionTail(
   limit = 1,
 ): Promise<{ messages: SessionMessage[]; active_run?: SessionRecord['active_run'] }> {
   const res = await fetch(`/sessions/${encodeURIComponent(id)}/messages?limit=${limit}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`세션 로드 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`대화를 불러오지 못했습니다 (${res.status})`);
   const data = await res.json();
   return { messages: Array.isArray(data.messages) ? data.messages : [], ...(data.active_run ? { active_run: data.active_run } : {}) };
 }
@@ -2286,14 +2286,14 @@ export async function purgeLabSmokePlugins(): Promise<{
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || data.message || `랩 스모크 정리 실패 (${res.status})`);
+    throw new Error(data.error || data.message || `임시 플러그인 정리에 실패했습니다 (${res.status})`);
   }
   return data as { ok: boolean; removed?: string[]; count?: number; error?: string };
 }
 
 export async function listProviders(): Promise<ProviderPublic[]> {
   const res = await fetch('/providers');
-  if (!res.ok) throw new Error(`프로바이더 목록 실패 (${res.status})`);
+  if (!res.ok) throw new Error(`모델 연결 목록을 불러오지 못했습니다 (${res.status})`);
   const data = await res.json();
   return (data.providers ?? []) as ProviderPublic[];
 }

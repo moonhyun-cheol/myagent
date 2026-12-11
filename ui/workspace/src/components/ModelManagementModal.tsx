@@ -113,7 +113,7 @@ export function ModelManagementModal({
     void fetchModelPicker()
       .then((data) => setPickerModels(data.models))
       .catch(() => setPickerModels([]));
-    void refresh().catch((err) => setMessage(err instanceof Error ? err.message : '모델 목록 실패'));
+    void refresh().catch((err) => setMessage(err instanceof Error ? err.message : '모델 목록을 불러오지 못했습니다.'));
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (companyModelsOpen) setCompanyModelsOpen(false);
@@ -528,7 +528,7 @@ export function ModelManagementModal({
                       <p className="truncate text-base font-semibold">MY OpenRouter</p>
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
                         <ConnectionDot connected={company.configured} />
-                        {company.configured ? '연결됨 · Responses 기본' : 'OpenRouter API 키 설정 필요'}
+                        {company.configured ? '연결됨 · 기본 사용 가능' : 'OpenRouter API 키 설정 필요'}
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -560,7 +560,7 @@ export function ModelManagementModal({
                   ) : null}
                   {editPanel(company, true)}
                 </>
-              ) : <p className="text-sm text-muted">MY 프로바이더 구성을 찾을 수 없습니다.</p>}
+              ) : <p className="text-sm text-muted">기본 모델 연결 구성을 찾을 수 없습니다.</p>}
             </div>
 
             <div className="rounded-2xl border border-line bg-ink/50 p-4">
@@ -618,7 +618,7 @@ export function ModelManagementModal({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="max-w-2xl">
                 <h3 id="global-default-model-title" className="text-sm font-semibold">대화 기본 모델</h3>
-                <p className="mt-1 text-xs text-muted">새 대화에 적용되는 글로벌 설정입니다. 기존 대화에서 선택한 모델은 유지되며, auto는 요청 유형에 따라 자동 선택합니다.</p>
+                <p className="mt-1 text-xs text-muted">새 대화를 시작할 때 적용되는 기본 모델입니다. 이미 열려 있는 대화의 모델은 유지되며, 「자동 선택」은 요청에 맞춰 알맞은 모델을 고릅니다.</p>
               </div>
               <select
                 value={defaultModel}
@@ -627,7 +627,7 @@ export function ModelManagementModal({
                 className="min-w-[220px] rounded-lg border border-line bg-panel-2 px-3 py-2 text-sm text-text outline-none focus:border-accent disabled:opacity-50"
                 aria-label="글로벌 대화 기본 모델 선택"
               >
-                <option value="auto">auto — 자동 선택</option>
+                <option value="auto">자동 선택 (권장)</option>
                 {defaultModel !== 'auto' && !pickerModels.some((model) => model.id === defaultModel) ? (
                   <option value={defaultModel}>{defaultModel}</option>
                 ) : null}

@@ -226,7 +226,7 @@ function AutomationFeedCard({ item, highlighted = false }: { item: AutomationFee
     : outcome === 'blocked'
       ? '조치 필요 · 차단됨'
       : outcome === 'failed'
-        ? '결과상 실패'
+        ? '목표 미달성'
         : warning
           ? '확인 필요'
           : status
@@ -272,8 +272,8 @@ function AutomationFeedCard({ item, highlighted = false }: { item: AutomationFee
         <div className="mt-4 rounded-xl border border-info/30 bg-info/10 px-3 py-3 text-text">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-bold">에이전트 백그라운드 브라우저 작업</p>
-              <p className="mt-0.5 text-[11px] text-muted">헤드리스로 완료되었습니다. 요청할 때만 보이는 탭으로 엽니다.</p>
+              <p className="text-xs font-bold">백그라운드 웹 작업 완료</p>
+              <p className="mt-0.5 text-[11px] text-muted">화면 뒤에서 실행을 마쳤습니다. 필요할 때만 탭으로 열어 확인할 수 있습니다.</p>
             </div>
             {browserPages.map(({ attachment, url }) => (
               <button

@@ -30,7 +30,7 @@ export function SettingsConversationPage({ readOnly }: { readOnly: boolean }) {
             <span>
               <span className="block text-sm font-medium text-text">사용 토큰 표시</span>
               <span className="mt-1 block text-xs leading-5 text-muted">
-                프로바이더가 사용량을 제공한 요청·응답에 입력/출력 토큰 수를 표시합니다.
+                응답이 끝난 뒤 말풍선 아래에 입력·출력 토큰 수를 표시합니다.
               </span>
             </span>
             <input

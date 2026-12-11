@@ -176,10 +176,10 @@ function TimelineBody({ rows, timeline, live, modelResponse, streamPreview, stor
   if (!displayItems.length) return null;
 
   const label = (row: ToolActivity) => row.state === 'running'
-    ? live ? row.cancelRequested ? '중지 요청 중' : '실행 중' : '연결 종료 · 완료 상태 미수신'
+    ? live ? row.cancelRequested ? '중지 요청 중' : '실행 중' : '연결이 끊겨 완료 상태 미확인'
     : row.state === 'failed'
       ? failedLabel(row)
-      : ({ success: '완료', cancelled: '사용자/실행 취소' } as const)[row.state];
+      : ({ success: '완료', cancelled: '취소됨' } as const)[row.state];
   const elapsed = (row: ToolActivity) => duration(
     (row.finishedAt ?? (row.state === 'running' ? now : row.updatedAt)) - row.startedAt,
   );
@@ -244,10 +244,10 @@ function TimelineBody({ rows, timeline, live, modelResponse, streamPreview, stor
           const groupOpen = !(collapsedItems[itemId] ?? true);
           const state = groupState(item.rows);
           const stateLabel = state === 'running'
-            ? live ? '실행 중' : '연결 종료 · 완료 상태 미수신'
+            ? live ? '실행 중' : '연결이 끊겨 완료 상태 미확인'
             : state === 'failed'
               ? groupFailedLabel(item.rows)
-              : ({ success: '완료', cancelled: '사용자/실행 취소' } as const)[state];
+              : ({ success: '완료', cancelled: '취소됨' } as const)[state];
           return (
             <details
               key={item.id}

@@ -21,9 +21,9 @@ type ServerDraft = {
 const EMPTY_DRAFT: ServerDraft = { id: '', url: '', authToken: '' };
 
 const EXPOSE_OPTIONS: Array<{ value: NonNullable<UserMcpServerItem['expose']>; label: string }> = [
-  { value: 'auto', label: '자동 (작으면 모두, 크면 필요할 때)' },
+  { value: 'auto', label: '자동 (적으면 전체 전달, 많으면 필요할 때만 조회)' },
   { value: 'lazy', label: '필요할 때만 찾아서 사용' },
-  { value: 'eager', label: '항상 모두 넣기' },
+  { value: 'eager', label: '매 요청마다 전체 전달' },
 ];
 
 function formatKb(bytes: number): string {
@@ -123,9 +123,9 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
       setTestResults((current) => ({
         ...current,
         [server.id]: result.ok
-          ? `연결됨 · capability tool ${result.tool_count ?? 0}개`
+          ? `연결됨 · 사용 가능한 도구 ${result.tool_count ?? 0}개`
             + (typeof result.catalog_bytes === 'number'
-              ? ` · 도구 설명서 ${formatKb(result.catalog_bytes)} → ${result.exposure === 'lazy' ? '필요할 때만 찾아서 사용' : '매 요청에 모두 넣음'}`
+              ? ` · 도구 설명 ${formatKb(result.catalog_bytes)} → ${result.exposure === 'lazy' ? '필요할 때만 조회' : '매 요청에 전체 포함'}`
               : '')
           : `실패 · ${result.error || '응답 없음'}`,
       }));
@@ -179,7 +179,7 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
     <div className="min-h-0 flex-1 overflow-y-auto bg-ink px-8 py-7">
       <header className="mb-6 pr-12">
         <h2 className="text-xl font-semibold">MCP</h2>
-        <p className="mt-1 text-sm text-muted">원격 Streamable HTTP MCP 서버를 등록하고 capability 연결 상태를 관리합니다.</p>
+        <p className="mt-1 text-sm text-muted">외부 도구를 제공하는 원격 MCP 서버를 등록하고 연결 상태를 관리합니다.</p>
       </header>
 
       {message ? <p className="mb-5 rounded-xl border border-line bg-panel px-4 py-3 text-sm text-muted">{message}</p> : null}
@@ -210,7 +210,7 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
           <Plugs size={21} className="text-accent" />
           <div>
             <h3 className="font-semibold">등록된 원격 MCP</h3>
-            <p className="mt-0.5 text-xs text-muted">MCP 주소와 인증만 관리합니다. API 사용자 인증정보는 이 앱에 저장하지 않습니다.</p>
+            <p className="mt-0.5 text-xs text-muted">서버 주소와 접속 토큰만 관리하며, 외부 서비스의 개인 계정 정보는 이 앱에 저장하지 않습니다.</p>
           </div>
         </div>
         {busy && servers.length === 0 ? <p className="py-4 text-sm text-muted">불러오는 중…</p> : null}
@@ -262,11 +262,11 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
                     <input type="password" value={selectedServer.authToken ?? ''} onChange={(event) => updateServer(selectedIndex, { authToken: event.target.value || undefined, authConfigured: Boolean(event.target.value) })} disabled={readOnly || busy} placeholder={selectedServer.authConfigured ? '저장된 토큰 유지 · 변경할 때만 입력' : 'Bearer 토큰'} className="mt-1 w-full rounded-lg border border-line bg-panel px-2.5 py-2 font-mono text-xs text-text outline-none focus:border-accent disabled:opacity-60" />
                   </label>
                   <label className="text-[11px] text-muted md:col-span-2">
-                    도구 목록 넣는 방식
+                    도구 목록 전달 방식
                     <select value={selectedServer.expose ?? 'auto'} onChange={(event) => updateServer(selectedIndex, { expose: event.target.value as UserMcpServerItem['expose'] })} disabled={readOnly || busy} className="mt-1 w-full rounded-lg border border-line bg-panel px-2.5 py-2 text-xs text-text outline-none focus:border-accent disabled:opacity-60">
                       {EXPOSE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
-                    <span className="mt-1 block text-[10px] text-muted">도구가 많은 서버는 매 요청에 설명서를 모두 넣으면 비용이 커집니다. 자동은 도구 설명서가 20KB 이하일 때만 모두 넣습니다.</span>
+                    <span className="mt-1 block text-[10px] text-muted">도구가 많은 서버는 매번 전체 설명을 보내면 토큰 비용이 커집니다. 「자동」을 선택하면 도구 설명이 20KB 이하일 때만 전체를 포함합니다.</span>
                   </label>
                 </div>
                 {testResults[selectedServer.id] ? <p className="mt-2 text-xs text-muted">{testResults[selectedServer.id]}</p> : null}
@@ -291,7 +291,7 @@ export function SettingsMcpPage({ readOnly }: SettingsMcpPageProps) {
           <Plus size={19} className="text-accent" />
           <div>
             <h3 className="font-semibold">원격 MCP 추가</h3>
-            <p className="mt-0.5 text-xs text-muted">원격 서버가 제공하는 MCP endpoint와 MCP 인증 토큰만 입력합니다.</p>
+            <p className="mt-0.5 text-xs text-muted">원격 서버에서 안내받은 MCP 주소(URL)와 인증 토큰을 입력합니다.</p>
           </div>
         </div>
         <div className="grid gap-2 md:grid-cols-2">

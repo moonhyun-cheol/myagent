@@ -232,7 +232,7 @@ function MemoryManager({ detail, onClose }: { detail: UserMemoryPanelDetail; onC
         }
       }}>
       <header className="flex items-center gap-2 border-b border-line p-3"><Brain size={18} /><h2 className="min-w-0 flex-1 truncate font-semibold">메모리 관리{detail.title ? ` — ${detail.title}` : ''}</h2><button className={control} disabled={busy} aria-label="닫기" onClick={() => void close()}><X size={16} /></button></header>
-      <p className="px-3 py-2 text-[11px] text-muted">활성 상태는 저장 범위 전체에 적용됩니다. ‘이번 챗에서만 제외’ 설정이 아니며, 활성 메모리가 모든 응답에 전달되는 것은 아닙니다.</p>
+      <p className="px-3 py-2 text-[11px] text-muted">켜기·끄기는 선택한 저장 범위 전체에 적용됩니다. 활성화된 메모리는 대화 맥락에 맞춰 자동으로 반영됩니다.</p>
       <div className="flex flex-wrap gap-2 border-b border-line px-3 pb-3">
         <input type="search" aria-label="메모리 검색" placeholder="메모리 검색…" className={`${control} min-w-40 flex-1`} value={query} onChange={(e) => { setQuery(e.target.value); filterChanged(); }} />
         <select aria-label="활성 상태 필터" className={control} value={status} onChange={(e) => { setStatus(e.target.value); filterChanged(); }}><option value="all">모든 상태</option><option value="pending">승인 대기</option><option value="enabled">활성</option><option value="disabled">비활성</option></select>

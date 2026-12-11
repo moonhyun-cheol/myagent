@@ -128,18 +128,18 @@ export function ScopeSettingsModalHost() {
               onChange={(event) => setModel(event.target.value)}
               className="w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm text-text outline-none focus:border-accent"
             >
-              <option value="">{detail.kind === 'session' ? '소속 프로젝트·작업폴더 설정 따르기' : '전역 기본 모델 따르기'}</option>
+              <option value="">{detail.kind === 'session' ? '상위 프로젝트·작업 폴더 설정 따르기' : '앱 기본 모델 따르기'}</option>
               {modelOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
           </section>
 
           <section className="border-b border-line py-5">
             <label className="mb-2 block text-sm font-semibold text-text" htmlFor="scope-allowed-paths">작업 범위 (허용 경로)</label>
-            <p className="mb-3 text-xs leading-5 text-muted">에이전트가 읽고 쓸 폴더를 절대 경로로 한 줄에 하나씩 입력합니다. 첫 경로가 이 {label}의 작업 폴더(상대경로 기준점)가 되고, 목록 밖 쓰기는 별도 승인을 요청합니다. {detail.kind === 'session'
+            <p className="mb-3 text-xs leading-5 text-muted">이 {label}에서 읽고 수정할 폴더의 전체 경로를 한 줄에 하나씩 입력합니다. 첫째 줄이 기준 폴더가 되며, 목록 밖 폴더를 수정할 때는 별도 승인을 요청합니다. {detail.kind === 'session'
               ? detail.projectId
-                ? '비워 두면 소속 프로젝트·작업폴더 경계를 따릅니다. 입력하면 작업폴더 연결보다 이 목록이 우선합니다.'
-                : '개인 작업 대화는 비워 두면 파일 접근이 없습니다(작업폴더를 연결한 경우 그 폴더만). 입력하면 작업폴더 연결보다 이 목록이 우선합니다.'
-              : '비워 두면 연결된 작업폴더 경계를 따릅니다.'}{detail.kind === 'session' ? ' 존재하는 폴더만 저장되며, NAS 경로는 사용 허가가 필요합니다.' : ''}</p>
+                ? '비워 두면 상위 프로젝트·작업 폴더 범위를 따릅니다.'
+                : '비워 두면 연결된 작업 폴더 범위를 따릅니다(폴더 미연결 시 로컬 파일 접근 없음).'
+              : '비워 두면 연결된 작업 폴더 범위를 따릅니다.'}{detail.kind === 'session' ? ' 실제로 존재하는 폴더만 저장되며, 네트워크 드라이브(NAS)는 사용 동의가 필요합니다.' : ''}</p>
             <textarea
               id="scope-allowed-paths"
               value={paths}
@@ -157,10 +157,10 @@ export function ScopeSettingsModalHost() {
           </section>
 
           <section className="pt-5">
-            <h3 className="text-sm font-semibold text-text">지역 메모리</h3>
-            <p className="mt-1 text-xs leading-5 text-muted">이 {label}에만 적용할 지식과 지침을 추가·수정·비활성화합니다.</p>
+            <h3 className="text-sm font-semibold text-text">범위별 메모리</h3>
+            <p className="mt-1 text-xs leading-5 text-muted">이 {label}에만 적용할 업무 기준과 기억을 추가·수정합니다.</p>
             <button type="button" onClick={openMemory} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs font-medium text-text hover:bg-ink">
-              <Brain size={15} />지역 메모리 관리
+              <Brain size={15} />메모리 관리 열기
             </button>
           </section>
 

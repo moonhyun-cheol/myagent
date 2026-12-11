@@ -3629,22 +3629,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       const mem = active.lastDumpContent;
       if (mem != null && !dumpPath) {
         set({
-          documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, content: mem, dirty: true, status: '메모리 덤프를 열었습니다' } : tab),
+          documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, content: mem, dirty: true, status: '수정 전 내용을 불러왔습니다.' } : tab),
         });
         return;
       }
       if (!dumpPath) {
-        set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '열 덤프가 없습니다.' } : tab) });
+        set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '불러올 이전 내용이 없습니다.' } : tab) });
         return;
       }
       if (!get().filesRoot) {
-        set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '덤프를 열려면 작업 폴더가 필요합니다.' } : tab) });
+        set({ documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, status: '이전 내용을 불러오려면 작업 폴더를 연결해야 합니다.' } : tab) });
         return;
       }
       try {
         const { content } = await readWorkspaceFsFile(dumpPath);
         set({
-          documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, content, dirty: false, status: `덤프 열림: ${dumpPath}` } : tab),
+          documentTabs: get().documentTabs.map((tab) => tab.id === active.id ? { ...tab, content, dirty: false, status: `수정 전 내용 불러옴: ${dumpPath}` } : tab),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

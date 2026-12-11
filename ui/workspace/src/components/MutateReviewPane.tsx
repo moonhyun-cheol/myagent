@@ -130,7 +130,7 @@ export function MutateReviewPane() {
               diffMode === 'unified' ? 'bg-accent text-ink' : 'text-muted hover:text-text'
             }`}
           >
-            Unified
+            통합 보기
           </button>
           <button
             type="button"
@@ -139,7 +139,7 @@ export function MutateReviewPane() {
               diffMode === 'split' ? 'bg-accent text-ink' : 'text-muted hover:text-text'
             }`}
           >
-            Split
+            좌우 비교
           </button>
         </div>
         <button
@@ -148,7 +148,7 @@ export function MutateReviewPane() {
           data-testid="mutate-review-accept"
           className="rounded-md border border-line bg-panel-2 px-2.5 py-1 text-[11px] font-semibold text-text hover:border-accent/50"
         >
-          Accept
+          변경 유지
         </button>
         <button
           type="button"
@@ -157,7 +157,7 @@ export function MutateReviewPane() {
           data-testid="mutate-review-reject-selected"
           className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1 text-[11px] font-semibold text-warning hover:border-warning/70 disabled:opacity-40"
         >
-          Reject 선택
+          선택 되돌리기
         </button>
         <button
           type="button"
@@ -165,7 +165,7 @@ export function MutateReviewPane() {
           data-testid="mutate-review-reject"
           className="rounded-md border border-danger/40 bg-danger/10 px-2.5 py-1 text-[11px] font-semibold text-danger hover:border-danger/70"
         >
-          Reject 전부
+          전체 되돌리기
         </button>
       </div>
 
@@ -218,7 +218,7 @@ export function MutateReviewPane() {
               );
             })}
             {paths.length > 40 ? (
-              <li className="px-3 py-1 text-[10px] text-muted">+{paths.length - 40} more</li>
+              <li className="px-3 py-1 text-[10px] text-muted">외 {paths.length - 40}개 더 있음</li>
             ) : null}
           </ul>
         }
@@ -227,7 +227,7 @@ export function MutateReviewPane() {
             <div className="shrink-0 border-b border-line px-3 py-1.5 text-[11px] text-muted">
               {diffPath ?? '파일을 선택하세요'}
               {stats ? ` · ${stats}` : ''}
-              {diffPreview?.is_new ? ' · 신규 · Reject 시 삭제' : ''}
+              {diffPreview?.is_new ? ' · 새 파일 (되돌리면 삭제됨)' : ''}
             </div>
             <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-relaxed">
               {diffLoading ? (
@@ -235,10 +235,10 @@ export function MutateReviewPane() {
               ) : diffMode === 'split' ? (
                 <div className="grid h-full min-h-0 grid-cols-2 gap-px bg-line">
                   <pre className="min-h-0 overflow-auto bg-ink p-3 text-text/80">
-                    {diffPreview?.before ?? '(스냅샷 없음)'}
+                    {diffPreview?.before ?? '(변경 전 내용 없음)'}
                   </pre>
                   <pre className="min-h-0 overflow-auto bg-ink p-3 text-text/80">
-                    {diffPreview?.after ?? '(현재 없음)'}
+                    {diffPreview?.after ?? '(현재 파일 없음)'}
                   </pre>
                 </div>
               ) : diffPreview?.diff_lines?.length ? (
@@ -248,7 +248,7 @@ export function MutateReviewPane() {
                   ))}
                 </pre>
               ) : (
-                <pre className="p-3 text-text/80">{diffPreview?.after ?? diffPreview?.before ?? 'diff 없음'}</pre>
+                <pre className="p-3 text-text/80">{diffPreview?.after ?? diffPreview?.before ?? '표시할 변경 차이가 없습니다.'}</pre>
               )}
             </div>
           </div>

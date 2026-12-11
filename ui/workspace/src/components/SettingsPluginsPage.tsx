@@ -15,6 +15,13 @@ interface SettingsPluginsPageProps {
   readOnly: boolean;
 }
 
+function pluginRiskLabel(risk?: string): string {
+  if (risk === 'read') return '읽기 전용';
+  if (risk === 'write') return '파일 수정';
+  if (risk === 'network') return '네트워크 사용';
+  return risk || '기본';
+}
+
 export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
   const [agentPlugins, setAgentPlugins] = useState<AgentPluginListItem[]>([]);
   const [pluginTemplates, setPluginTemplates] = useState<AgentPluginTemplateItem[]>([]);
@@ -28,7 +35,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
       setAgentPlugins(doc.plugins);
       setPluginTemplates(doc.templates);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '플러그인 목록 실패');
+      setMessage(error instanceof Error ? error.message : '플러그인 목록을 불러오지 못했습니다.');
     } finally {
       setBusy(false);
     }
@@ -41,7 +48,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
   const installTemplate = async (template: AgentPluginTemplateItem) => {
     const ok = await confirmDialog({
       title: '로컬 플러그인 설치',
-      message: `이 PC에 「${template.name}」 플러그인을 설치합니다 (risk=${template.risk}).`,
+      message: `이 PC에 「${template.name}」 플러그인을 설치합니다 (권한: ${pluginRiskLabel(template.risk)}).`,
       confirmLabel: '설치',
       cancelLabel: '취소',
       danger: template.risk === 'write' || template.risk === 'network',
@@ -64,7 +71,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
     const next = !plugin.enabled;
     const ok = await confirmDialog({
       title: next ? '플러그인 켜기' : '플러그인 끄기',
-      message: `${plugin.name}을(를) ${next ? '사용' : '비활성'}할까요?`,
+      message: `「${plugin.name}」 플러그인을 ${next ? '켤까요' : '끌까요'}?`,
       confirmLabel: next ? '켜기' : '끄기',
       cancelLabel: '취소',
     });
@@ -106,8 +113,8 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
 
   const purgeLabSmoke = async () => {
     const ok = await confirmDialog({
-      title: '랩 스모크 정리',
-      message: '검증용으로 쌓인 스모크 플러그인을 모두 삭제합니다. 사용자 플러그인은 유지됩니다.',
+      title: '임시 플러그인 정리',
+      message: '자동 검증 과정에서 남은 임시 플러그인을 모두 삭제합니다. 직접 설치한 플러그인은 그대로 유지됩니다.',
       confirmLabel: '정리',
       cancelLabel: '취소',
       danger: true,
@@ -120,7 +127,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
       setMessage(`정리됨 · ${result.count ?? result.removed?.length ?? 0}개`);
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '스모크 정리 실패');
+      setMessage(error instanceof Error ? error.message : '임시 플러그인 정리에 실패했습니다.');
     } finally {
       setBusy(false);
     }
@@ -151,7 +158,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
               onClick={() => void purgeLabSmoke()}
               className="text-xs text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-45"
             >
-              랩 스모크 {labSmokePlugins.length}개 정리
+              임시 플러그인 {labSmokePlugins.length}개 정리
             </button>
           ) : null}
         </div>
@@ -169,7 +176,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-text">{plugin.name}</p>
                     <p className="truncate text-[11px] text-muted">
-                      {plugin.id} · risk={plugin.risk}{plugin.runner ? ` · ${plugin.runner}` : ''}
+                      {plugin.id} · {pluginRiskLabel(plugin.risk)}{plugin.runner ? ` · ${plugin.runner}` : ''}
                     </p>
                   </div>
                   <span className={`shrink-0 rounded-md px-2 py-1 text-[10px] ${plugin.enabled ? 'bg-accent/15 text-accent' : 'bg-line text-muted'}`}>
@@ -203,7 +210,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
 
         {labSmokePlugins.length > 0 ? (
           <details className="mt-4 rounded-xl border border-dashed border-line/80 bg-ink/30 p-3">
-            <summary className="cursor-pointer text-xs text-muted">랩/스모크 잔여 {labSmokePlugins.length}개</summary>
+            <summary className="cursor-pointer text-xs text-muted">테스트용 임시 플러그인 {labSmokePlugins.length}개</summary>
             <div className="mt-2 space-y-1.5">
               {labSmokePlugins.map((plugin) => (
                 <div key={plugin.id} className="flex items-center justify-between gap-3 rounded-lg border border-line/60 px-3 py-2">
@@ -237,7 +244,7 @@ export function SettingsPluginsPage({ readOnly }: SettingsPluginsPageProps) {
               return (
                 <div key={template.id} className="rounded-xl border border-line bg-ink/40 p-3">
                   <p className="truncate text-sm font-medium text-text">{template.name}</p>
-                  <p className="mt-1 text-[11px] text-muted">{template.id} · risk={template.risk}</p>
+                  <p className="mt-1 text-[11px] text-muted">{template.id} · {pluginRiskLabel(template.risk)}</p>
                   {template.description ? <p className="mt-2 text-xs leading-5 text-muted">{template.description}</p> : null}
                   <button
                     type="button"
