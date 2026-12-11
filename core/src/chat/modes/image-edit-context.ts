@@ -14,10 +14,14 @@ import type { CloudChatService } from '../../providers/cloud-chat.js';
 import type { SessionMessage } from '../../sessions/types.js';
 import { loadMediaOptionsConfig } from '../../media/media-options.js';
 import { safeSessionSegment } from '../../media/generated-media-persist.js';
+import { MEDIA_MAX_BYTES } from '../../media/media-store.js';
+import { fitReferenceImageBytes } from '../../agent/model-image-shrink.js';
 import { readOrganizationModuleJson } from '../../skills/organization-module-root.js';
 
-/** Same per-request ceiling as user reference images in image_gen. */
+/** Wire ceiling per reference request in image_gen / video_gen. */
 export const PREVIOUS_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** Disk scan ceiling (>= MEDIA_MAX_BYTES.image = 25 MiB so 4K PNG outputs are never skipped). */
+export const PREVIOUS_IMAGE_DISK_MAX_BYTES = Math.max(MEDIA_MAX_BYTES.image, 50 * 1024 * 1024);
 const FILE_RE = /^[A-Za-z0-9_-]{1,120}\.(png|jpe?g|webp|gif)$/i;
 const MIME_BY_EXT: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
@@ -70,7 +74,7 @@ export function findPreviousGeneratedImage(
       if (!file || !existsSync(file.absPath)) continue;
       try {
         const size = statSync(file.absPath).size;
-        if (!size || size > PREVIOUS_IMAGE_MAX_BYTES) continue;
+        if (!size || size > PREVIOUS_IMAGE_DISK_MAX_BYTES) continue;
       } catch { continue; }
       let prompt = message.media_prompt?.trim() ?? '';
       if (!prompt) {
@@ -160,6 +164,26 @@ export function readImageDataUrl(absPath: string, mime: string): string | null {
     const bytes = readFileSync(absPath);
     if (!bytes.length || bytes.length > PREVIOUS_IMAGE_MAX_BYTES) return null;
     return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read a previous generated image for reference/first-frame submission.
+ * Files <= 12 MiB stay untouched; 4K PNGs up to PREVIOUS_IMAGE_DISK_MAX_BYTES (e.g. 23.87 MiB)
+ * are re-encoded at full 4K resolution to fit under the 20 MiB wire ceiling.
+ */
+export async function readReferenceImageDataUrl(
+  absPath: string,
+  mime: string,
+  maxBytes: number = PREVIOUS_IMAGE_MAX_BYTES,
+): Promise<string | null> {
+  try {
+    const stat = statSync(absPath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > PREVIOUS_IMAGE_DISK_MAX_BYTES) return null;
+    const bytes = readFileSync(absPath);
+    return await fitReferenceImageBytes(bytes, mime, maxBytes);
   } catch {
     return null;
   }

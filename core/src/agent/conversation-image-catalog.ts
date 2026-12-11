@@ -59,8 +59,8 @@ function generatedImageEntries(message: SessionMessage): { id: string; mime: str
 
 /** Upper bound so long conversations cannot balloon the system prompt. */
 export const CONVERSATION_IMAGE_CATALOG_MAX = 16;
-/** Retrieval size guard mirrors the default attachment upload ceiling. */
-export const CONVERSATION_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** Retrieval size guard matches the generated-image storage ceiling (25 MiB; shrunk to 1568px before LLM send). */
+export const CONVERSATION_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 const EXCERPT_MAX = 140;
 
 /** Images the model may fetch. SVG is excluded (script/vector, not pixels). */

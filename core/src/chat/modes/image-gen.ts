@@ -21,10 +21,12 @@ import {
   decideImageFollowUp,
   findPreviousGeneratedImage,
   IMAGE_FOLLOW_UP_CONFIRM_MESSAGE,
+  PREVIOUS_IMAGE_MAX_BYTES,
   PREVIOUS_IMAGE_SELECTED_LINE,
   PREVIOUS_IMAGE_USED_LINE,
-  readImageDataUrl,
+  readReferenceImageDataUrl,
 } from './image-edit-context.js';
+import { fitReferenceImageBytes } from '../../agent/model-image-shrink.js';
 
 interface ImageFollowUp {
   /** Prompt to send (the edit instruction when the previous image is used). */
@@ -73,7 +75,7 @@ async function resolveImageFollowUp(opts: {
     return plain;
   }
   if (opts.followUpMode === 'edit') {
-    const reference = readImageDataUrl(previous.absPath, previous.mime);
+    const reference = await readReferenceImageDataUrl(previous.absPath, previous.mime);
     if (!reference) {
       throw new Error('선택한 이전 이미지 파일을 읽지 못했습니다. 파일을 다시 확인하거나 새로 생성해 주세요.');
     }
@@ -85,7 +87,7 @@ async function resolveImageFollowUp(opts: {
   });
   if (!decision) return { prompt: opts.message, notes: [], confirmMessage: IMAGE_FOLLOW_UP_CONFIRM_MESSAGE };
   if (!decision.edit) return plain;
-  const reference = readImageDataUrl(previous.absPath, previous.mime);
+  const reference = await readReferenceImageDataUrl(previous.absPath, previous.mime);
   if (!reference) return { prompt: opts.message, notes: [], confirmMessage: IMAGE_FOLLOW_UP_CONFIRM_MESSAGE };
   // Reference image already carries visual details; keep the user's exact request text intact.
   return { prompt: opts.message, reference, notes: [PREVIOUS_IMAGE_USED_LINE] };
@@ -270,15 +272,22 @@ export async function handleImageGenMode(opts: {
         const max = model.references?.max ?? 0;
         const refRangeError = () => new Error(max ? `이 모델에는 참고 이미지를 ${min}~${max}개 첨부할 수 있습니다.` : '이 모델은 참고 이미지를 받지 않습니다. 첨부를 빼거나 다른 모델을 선택해 주세요.');
         if (refs.length > max) throw refRangeError();
+        const perRefBudget = Math.floor(PREVIOUS_IMAGE_MAX_BYTES / Math.max(1, refs.length));
         let referenceBytes = 0;
-        const references = refs.map(({ id, mime }) => {
+        const references: string[] = [];
+        for (const { id, mime } of refs) {
           const bytes = attachments.readBytes(id, sessionId);
-          referenceBytes += bytes?.length ?? 0;
-          if (!bytes?.length || referenceBytes > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(mime)) {
+          if (!bytes?.length || !/^image\/(png|jpe?g|webp|gif)$/.test(mime)) {
             throw new Error('참고 이미지는 PNG·JPEG·WebP·GIF 형식으로 전체 20MB 이하만 보낼 수 있습니다.');
           }
-          return `data:${mime};base64,${bytes.toString('base64')}`;
-        });
+          const fitted = await fitReferenceImageBytes(bytes, mime, perRefBudget);
+          const fittedBytes = fitted ? Buffer.byteLength(fitted.split(',')[1] ?? '', 'base64') : 0;
+          referenceBytes += fittedBytes;
+          if (!fitted || !fittedBytes || referenceBytes > PREVIOUS_IMAGE_MAX_BYTES) {
+            throw new Error('참고 이미지는 PNG·JPEG·WebP·GIF 형식으로 전체 20MB 이하만 보낼 수 있습니다.');
+          }
+          references.push(fitted);
+        }
         const contract = openRouterMediaContract(cqrRoot, model, 'image', providerId);
         let haltedConfirm: string | undefined;
         media = await withLlmUsageContext({ cqrRoot, sessionId, providerId, purpose: 'image', collect: collector.collect }, async () => {
@@ -343,13 +352,19 @@ export async function handleImageGenMode(opts: {
       // Tokens + billed cost shown under the image bubble (failed attempts are billed too).
       const usageCollector = createLlmUsageCollector();
       try {
-        const attachedImages = [...new Set(attachmentIds)].flatMap((id) => {
+        const rawRefs = [...new Set(attachmentIds)].flatMap((id) => {
           const rec = attachments.get(id, sessionId);
           const mime = rec?.mime?.toLowerCase().split(';')[0] ?? '';
-          if (!/^image\/(png|jpeg|webp|gif)$/.test(mime)) return [];
+          if (!/^image\/(png|jpe?g|webp|gif)$/.test(mime)) return [];
           const bytes = attachments.readBytes(id, sessionId);
-          return bytes?.length && bytes.length <= 20 * 1024 * 1024 ? [`data:${mime};base64,${bytes.toString('base64')}`] : [];
+          return bytes?.length ? [{ bytes, mime }] : [];
         }).slice(0, 4);
+        const perOwuiBudget = Math.floor(PREVIOUS_IMAGE_MAX_BYTES / Math.max(1, rawRefs.length));
+        const attachedImages: string[] = [];
+        for (const item of rawRefs) {
+          const fitted = await fitReferenceImageBytes(item.bytes, item.mime, perOwuiBudget);
+          if (fitted) attachedImages.push(fitted);
+        }
         let owuiConfirm: string | undefined;
         const owui = await withLlmUsageContext({
           cqrRoot, sessionId, purpose: 'image', collect: usageCollector.collect,

@@ -43,6 +43,7 @@ import {
 import { isOrgSkillMode } from '../skills/organization-skill-store.js';
 import { isUserSkillMode } from '../skills/user-skill-store.js';
 import { formatChatErrorMessage, isUpstreamConnectionDrop } from '../debug-session-log.js';
+import { shrinkImagesForModel } from '../agent/model-image-shrink.js';
 import { createToolApprovalId, TOOL_APPROVAL_TIMEOUT_MS, waitForToolApprovalOutcome } from '../agent/tool-approval.js';
 import {
   STEP_BUDGET_EXTENSION,
@@ -776,11 +777,13 @@ export class ChatOrchestrator {
       12_000,
       { cqrRoot: this.cqrRoot },
     );
-    const imageDataUrls = collectAttachmentImageDataUrls(
-      req.attachments ?? [],
-      this.attachments,
-      sessionId,
-      { cqrRoot: this.cqrRoot },
+    const imageDataUrls = await shrinkImagesForModel(
+      collectAttachmentImageDataUrls(
+        req.attachments ?? [],
+        this.attachments,
+        sessionId,
+        { cqrRoot: this.cqrRoot },
+      ),
     );
     const workspaceCtx = buildWorkspaceContext(
       this.configPath,
@@ -1243,11 +1246,13 @@ export class ChatOrchestrator {
                     userMessage: message,
                     previousAssistantReply,
                     request: approvalReq,
-                    imageDataUrls: collectAttachmentImageDataUrls(
-                      req.attachments ?? [],
-                      this.attachments,
-                      sessionId,
-                      { cqrRoot: this.cqrRoot },
+                    imageDataUrls: await shrinkImagesForModel(
+                      collectAttachmentImageDataUrls(
+                        req.attachments ?? [],
+                        this.attachments,
+                        sessionId,
+                        { cqrRoot: this.cqrRoot },
+                      ),
                     ),
                     signal,
                   });
@@ -1728,11 +1733,13 @@ export class ChatOrchestrator {
       12_000,
       { cqrRoot: this.cqrRoot },
     );
-    const imageDataUrls = collectAttachmentImageDataUrls(
-      req.attachments ?? [],
-      this.attachments,
-      sessionId,
-      { cqrRoot: this.cqrRoot },
+    const imageDataUrls = await shrinkImagesForModel(
+      collectAttachmentImageDataUrls(
+        req.attachments ?? [],
+        this.attachments,
+        sessionId,
+        { cqrRoot: this.cqrRoot },
+      ),
     );
     sseEvent(res, { type: 'status', text: statusLabelForMode(routing.mode) });
     const workspaceCtx = buildWorkspaceContext(

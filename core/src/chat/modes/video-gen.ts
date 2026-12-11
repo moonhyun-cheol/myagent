@@ -21,7 +21,7 @@ import {
   decideImageFollowUp,
   findPreviousGeneratedMedia,
   PREVIOUS_IMAGE_MAX_BYTES,
-  readImageDataUrl,
+  readReferenceImageDataUrl,
   VIDEO_FOLLOW_UP_CONFIRM_MESSAGE,
   VIDEO_FRAME_FROM_ATTACHMENT_LINE,
   VIDEO_FRAME_FROM_PREVIOUS_LINE,
@@ -30,6 +30,7 @@ import {
   VIDEO_PROMPT_CONTINUED_LINE,
   videoFollowUpSystemPrompt,
 } from './image-edit-context.js';
+import { fitReferenceImageBytes } from '../../agent/model-image-shrink.js';
 
 type FrameImage = { url: string; frameType: 'first_frame' | 'last_frame' };
 
@@ -40,20 +41,29 @@ interface VideoFollowUp {
   confirmMessage?: string;
 }
 
-const FRAME_MIME_RE = /^image\/(png|jpeg|webp)$/;
+const FRAME_MIME_RE = /^image\/(png|jpe?g|webp)$/;
 
-/** Image attachments of this turn, in order, as data URLs (PNG/JPEG/WebP, 20MB total). */
-function attachedFrameImages(attachments: AttachmentService | undefined, ids: string[] | undefined, sessionId: string): string[] | 'invalid' {
+/** Image attachments of this turn, in order, as data URLs (PNG/JPEG/WebP, fitted within 20MB total). */
+async function attachedFrameImages(attachments: AttachmentService | undefined, ids: string[] | undefined, sessionId: string): Promise<string[] | 'invalid'> {
   if (!attachments || !ids?.length) return [];
-  let total = 0;
-  const out: string[] = [];
+  const rawItems: Array<{ bytes: Buffer; mime: string }> = [];
   for (const id of new Set(ids)) {
     const mime = attachments.get(id, sessionId)?.mime?.toLowerCase().split(';')[0] ?? '';
     if (!mime.startsWith('image/')) continue;
     const bytes = attachments.readBytes(id, sessionId);
-    total += bytes?.length ?? 0;
-    if (!bytes?.length || total > PREVIOUS_IMAGE_MAX_BYTES || !FRAME_MIME_RE.test(mime)) return 'invalid';
-    out.push(`data:${mime};base64,${bytes.toString('base64')}`);
+    if (!bytes?.length || !FRAME_MIME_RE.test(mime)) return 'invalid';
+    rawItems.push({ bytes, mime });
+  }
+  if (!rawItems.length) return [];
+  const perBudget = Math.floor(PREVIOUS_IMAGE_MAX_BYTES / rawItems.length);
+  let total = 0;
+  const out: string[] = [];
+  for (const item of rawItems) {
+    const fitted = await fitReferenceImageBytes(item.bytes, item.mime, perBudget);
+    const fittedBytes = fitted ? Buffer.byteLength(fitted.split(',')[1] ?? '', 'base64') : 0;
+    total += fittedBytes;
+    if (!fitted || !fittedBytes || total > PREVIOUS_IMAGE_MAX_BYTES) return 'invalid';
+    out.push(fitted);
   }
   return out;
 }
@@ -102,7 +112,7 @@ async function resolveVideoFollowUp(opts: {
   const frame = previous.kind === 'image' && supported.has('first_frame');
   if (opts.followUpMode === 'edit') {
     if (previous.kind === 'image' && frame) {
-      const url = readImageDataUrl(previous.absPath, previous.mime);
+      const url = await readReferenceImageDataUrl(previous.absPath, previous.mime);
       if (!url) throw new Error('선택한 이전 이미지 파일을 읽지 못했습니다.');
       return { prompt: opts.message, frames: [{ url, frameType: 'first_frame' }], notes: [VIDEO_FRAME_FROM_PREVIOUS_LINE] };
     }
@@ -136,7 +146,7 @@ async function resolveVideoFollowUp(opts: {
   if (!decision.edit) return plain;
   if (previous.kind === 'video') return { prompt: decision.prompt, frames: [], notes: [VIDEO_PROMPT_CONTINUED_LINE] };
   if (!frame) return { prompt: decision.prompt, frames: [], notes: [VIDEO_IMAGE_PROMPT_ONLY_LINE] };
-  const url = readImageDataUrl(previous.absPath, previous.mime);
+  const url = await readReferenceImageDataUrl(previous.absPath, previous.mime);
   if (!url) return { ...plain, confirmMessage: VIDEO_FOLLOW_UP_CONFIRM_MESSAGE };
   return { prompt: decision.prompt, frames: [{ url, frameType: 'first_frame' }], notes: [VIDEO_FRAME_FROM_PREVIOUS_LINE] };
 }
@@ -338,7 +348,7 @@ export async function handleVideoGenMode(opts: {
   let autoRetries = 0;
   const contract = model.contract ?? declaredVideoContract(cqrRoot, providerId, model);
   const retryPolicy = loadMediaOptionsConfig(cqrRoot).failure_retry.video;
-  const attached = attachedFrameImages(opts.attachments, opts.attachmentIds, sessionId);
+  const attached = await attachedFrameImages(opts.attachments, opts.attachmentIds, sessionId);
   if (attached === 'invalid') {
     return reply('**동영상 생성 실패**\n\n첫 장면 이미지는 PNG·JPEG·WebP 형식으로 전체 20MB 이하만 보낼 수 있습니다.', model.id);
   }

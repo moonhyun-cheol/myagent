@@ -121,7 +121,7 @@ export async function createApiServer(port: number) {
   const attachments = new AttachmentService(
     paths.attachmentsDir,
     cqrRoot,
-    initialOverrides.attachment_max_bytes ?? 20 * 1024 * 1024,
+    initialOverrides.attachment_max_bytes ?? 25 * 1024 * 1024,
   );
   const modelsRoot = path.join(paths.dataDir, 'models');
   const modelRegistry = new ModelRegistry(modelsRoot, cqrRoot);

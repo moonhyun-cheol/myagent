@@ -218,6 +218,67 @@ await check('I1-c token estimate counts an image part', () => {
   const t = usage.estimateMessagesTokens([{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }] }]);
   assert.ok(t >= usage.IMAGE_PART_TOKENS, String(t));
 });
+await check('I1-d >20MB 4K generated PNG is found, fitted at full 4K resolution for edit, and readable via conversation_image_get', async () => {
+  const { randomFillSync } = await import('node:crypto');
+  const { readImageSize } = await load('agent/decision-image-fit.js');
+  const w = 3400, h = 1900;
+  const c4k = createCanvas(w, h);
+  const g4k = c4k.getContext('2d');
+  const raw = g4k.createImageData(w, h);
+  randomFillSync(raw.data);
+  for (let i = 3; i < raw.data.length; i += 4) raw.data[i] = 255;
+  g4k.putImageData(raw, 0, 0);
+  const png4k = c4k.toBuffer('image/png');
+  assert.ok(png4k.length > 20 * 1024 * 1024 && png4k.length <= 25 * 1024 * 1024, `expected 20-25 MiB 4K PNG, got ${png4k.length}`);
+  const file4k = 'prev4k.png';
+  const url4k = `/outputs/images/${sessionId}/${file4k}`;
+  writeFileSync(path.join(imageOut, sessionId, file4k), png4k);
+  const hist4k = [
+    { role: 'user', content: '4K 풍경 생성', at: '2026-12-11T00:00:00Z' },
+    { role: 'assistant', content: '이미지를 생성했습니다.', mode: 'image_gen', image_urls: [url4k], media: [{ kind: 'image', url: url4k, mime: 'image/png', bytes: png4k.length, sha256: 'y' }], media_prompt: '4K 설산 풍경' },
+    { role: 'user', content: '하늘에 노을만 추가해줘' },
+  ];
+  const found = ctxMod.findPreviousGeneratedImage(hist4k, imageOut, sessionId, url4k);
+  assert.equal(found?.url, url4k, '20-25 MiB 4K PNG must not be skipped by findPreviousGeneratedImage');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ data: [{ b64_json: outPng }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    await handleImageGenMode({
+      attachments: { get: () => null, readBytes: () => null },
+      cloudChat: { complete: async () => ({ content: '{}' }) },
+      imageBackend: {},
+      providerStore,
+      sessionStore: sessionStore(hist4k),
+      cqrRoot: root,
+      imageOut,
+      sessionId,
+      message: '하늘에 노을만 추가해줘',
+      routing: { mode: 'image_gen' },
+      resolved: resolved('test/edit-model'),
+      attachmentIds: [],
+      mediaOptions: { followUpMode: 'edit', targetUrl: url4k },
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(bodies.length, 1);
+  const refUrl = bodies[0].input_references?.[0]?.image_url?.url ?? '';
+  assert.match(refUrl, /^data:image\/jpeg;base64,/, 'oversized 4K PNG re-encoded as high-quality JPEG');
+  const refBytes = Buffer.from(refUrl.split(',')[1], 'base64');
+  assert.ok(refBytes.length < 20 * 1024 * 1024, `fitted bytes within 20 MiB: ${refBytes.length}`);
+  assert.deepEqual(readImageSize(refBytes), { width: w, height: h }, 'preserves exact 4K pixel dimensions');
+  const toolRes = await executeAgentTool(
+    root,
+    { id: 'c4k', type: 'function', function: { name: 'conversation_image_get', arguments: JSON.stringify({ attachment_id: `generated:${file4k}` }) } },
+    {},
+    { cqrRoot: root, sessionId },
+  );
+  assert.equal(JSON.parse(toolRes.output).ok, true, 'conversation_image_get accepts <=25 MiB generated 4K PNG');
+});
 
 await check('I3 finished replay chain with images is dropped; without images untouched', () => {
   const base = { version: 1, mode: 'client_replay', provider_id: 'p', model_id: 'm', next_message_index: 5, updated_at: 'x', usage: { input_tokens: 9 }, request_contract: { version: 1 } };

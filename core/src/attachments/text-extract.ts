@@ -235,7 +235,8 @@ export async function buildAttachmentContext(
 }
 
 const MAX_VISION_IMAGES = 6;
-const MAX_VISION_BYTES = 5_000_000;
+/** Match generated-image & attachment ceiling (25 MiB); callers shrink to 1568px JPEG before sending to chat LLMs. */
+const MAX_VISION_BYTES = 25 * 1024 * 1024;
 
 /** Build data-URL list for multimodal chat (images + video keyframes). */
 export function collectAttachmentImageDataUrls(

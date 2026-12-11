@@ -11,7 +11,9 @@
  * - GIF (possibly animated) and unreadable data pass unchanged.
  * - Transparency is flattened onto white (JPEG has no alpha).
  * - The re-encoded copy is used only when it is a real reduction or a resize was needed.
- * - Not used for references sent to image-generation models (edit quality needs originals).
+ * - Generation references (`fitReferenceImageBytes`) keep full 4K resolution and untouched
+ *   bytes up to 12 MiB, re-encoding oversized PNG/WebP/JPEG inputs as high-quality JPEG so
+ *   20–25 MiB 4K outputs never fail the 20 MiB wire ceiling.
  *
  * `@napi-rs/canvas` ships with the install (pdf-parse dependency). When it cannot be
  * loaded the images pass unchanged.
@@ -22,9 +24,13 @@ import { readImageSize } from './decision-image-fit.js';
 
 export const MODEL_IMAGE_MAX_SIDE = 1568;
 export const MODEL_IMAGE_KEEP_BYTES = 512 * 1024;
+export const REFERENCE_IMAGE_KEEP_BYTES = 12 * 1024 * 1024;
+export const REFERENCE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const REFERENCE_MAX_SIDE = 8192;
 const JPEG_QUALITY = 85;
 const MAX_DECODE_PIXELS = 40_000_000;
 const CACHE_MAX = 64;
+const REF_CACHE_MAX = 16;
 
 interface CanvasLike {
   getContext(kind: '2d'): {
@@ -116,3 +122,71 @@ export async function shrinkImagesForModel(urls: readonly string[] | undefined):
   for (const url of urls) out.push((await shrinkImageForModel(url)).url);
   return out;
 }
+
+const referenceCache = new Map<string, string>();
+
+/**
+ * Fit a reference/frame image for image or video generation APIs without losing 4K detail.
+ * Inputs <= min(12 MiB, maxBytes) stay bit-identical; larger PNG/WebP/JPEG inputs are
+ * re-encoded at full resolution (up to 8192px) as high-quality JPEG within `maxBytes`.
+ */
+export async function fitReferenceImageBytes(
+  bytes: Buffer,
+  mime: string,
+  maxBytes: number = REFERENCE_IMAGE_MAX_BYTES,
+): Promise<string | null> {
+  if (!bytes?.length) return null;
+  const normMime = (mime || '').toLowerCase().split(';')[0]?.trim() ?? '';
+  if (!/^image\/(png|jpe?g|webp|gif)$/.test(normMime)) return null;
+  const outMime = normMime === 'image/jpg' ? 'image/jpeg' : normMime;
+  // Animated GIF frames cannot be preserved on a single canvas; pass through if within cap.
+  if (outMime === 'image/gif') {
+    return bytes.length <= maxBytes ? `data:image/gif;base64,${bytes.toString('base64')}` : null;
+  }
+  const keepCap = Math.min(REFERENCE_IMAGE_KEEP_BYTES, maxBytes);
+  if (bytes.length <= keepCap) {
+    return `data:${outMime};base64,${bytes.toString('base64')}`;
+  }
+  const size = readImageSize(bytes);
+  if (!size || !size.width || !size.height || size.width * size.height > MAX_DECODE_PIXELS) {
+    return bytes.length <= maxBytes ? `data:${outMime};base64,${bytes.toString('base64')}` : null;
+  }
+  const canvas = loadCanvas();
+  if (!canvas) {
+    return bytes.length <= maxBytes ? `data:${outMime};base64,${bytes.toString('base64')}` : null;
+  }
+  const key = `${createHash('sha256').update(bytes).digest('hex')}:${maxBytes}`;
+  const hit = referenceCache.get(key);
+  if (hit) return hit;
+  try {
+    const image = await canvas.loadImage(bytes);
+    const plans: Array<{ maxSide: number; quality: number }> = [
+      { maxSide: REFERENCE_MAX_SIDE, quality: 92 },
+      { maxSide: 4096, quality: 86 },
+      { maxSide: 2560, quality: 82 },
+    ];
+    for (const plan of plans) {
+      const scale = Math.min(1, plan.maxSide / Math.max(image.width, image.height));
+      const width = Math.max(1, Math.round(image.width * scale));
+      const height = Math.max(1, Math.round(image.height * scale));
+      const surface = canvas.createCanvas(width, height);
+      const ctx = surface.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(image, 0, 0, width, height);
+      const out = await surface.encode('jpeg', plan.quality);
+      if (out.length > 0 && out.length <= maxBytes) {
+        const result = `data:image/jpeg;base64,${out.toString('base64')}`;
+        if (referenceCache.size >= REF_CACHE_MAX) {
+          referenceCache.delete(referenceCache.keys().next().value as string);
+        }
+        referenceCache.set(key, result);
+        return result;
+      }
+    }
+  } catch {
+    // Fall through to raw size check below.
+  }
+  return bytes.length <= maxBytes ? `data:${outMime};base64,${bytes.toString('base64')}` : null;
+}
+
