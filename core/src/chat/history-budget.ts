@@ -34,9 +34,7 @@ export type HistoryBudgetOpts = {
   pinnedFacts?: string[];
   debit?: BudgetDebitOpts;
   /**
-   * Conversation key (session id). While the fold boundary and folded messages are
-   * unchanged, the same fold note is reused even if pinned facts changed meanwhile,
-   * so the history head stays byte-identical for provider prompt caching.
+   * Reuse the same note while folded messages, format and pinned facts match.
    */
   foldNoteKey?: string;
   /** Durable fold-note store so the reused note survives an app restart. */
@@ -64,13 +62,18 @@ export function getHistoryAssistantMaxChars(
   return loadHarnessPolicy(env).historyAssistantMaxChars;
 }
 
-function totalHistoryChars(messages: Array<{ content?: string }>): number {
+type ReplayMessage = { role: string; content: string; model_context?: string; model_user?: string; model_image_note?: string };
+
+function totalHistoryChars(messages: ReplayMessage[]): number {
   let n = 0;
   for (const m of messages) {
-    n += String(m.content ?? '').length;
-    // Replayed per-turn context (agent-turn-context-store) also occupies the window.
-    const replay = (m as { model_context?: unknown }).model_context;
-    if (typeof replay === 'string') n += replay.length;
+    // Match buildAgentMessages: replay replaces (not supplements) the saved user text.
+    const replay = m.role === 'user' && typeof m.model_context === 'string';
+    const text = replay && typeof m.model_user === 'string' ? m.model_user : String(m.content ?? '');
+    if (replay) n += m.model_context!.length;
+    if (m.role === 'user' && m.model_image_note) {
+      n += m.model_image_note.length + (text.trim() ? text.length + 2 : 0);
+    } else n += text.length;
   }
   return n;
 }
@@ -85,8 +88,9 @@ export const HISTORY_FOLD_STEP = 20;
 const FOLD_NOTE_CACHE_MAX = 200;
 const foldNoteCache = new Map<string, StoredFoldNote>();
 
-function foldSignature(head: Array<{ role: string; content: string }>): string {
+function foldSignature(head: Array<{ role: string; content: string }>, pinned: string[]): string {
   const h = createHash('sha256');
+  h.update(JSON.stringify(['head-tail-v1', pinned]));
   h.update(String(head.length));
   for (const m of head) {
     h.update('\u0000');
@@ -107,12 +111,18 @@ function rememberFoldNote(key: string, sig: string, content: string, count?: num
   }
 }
 
+function headTail(text: string, limit: number, marker: string): string {
+  const tail = Math.floor((limit - marker.length) * 0.4);
+  return text.slice(0, limit - marker.length - tail).replace(/[\uD800-\uDBFF]$/, '')
+    + marker + text.slice(-tail).replace(/^[\uDC00-\uDFFF]/, '');
+}
+
 function excerptForRole(role: string, content: string): string {
   const c = String(content || '').replace(/\s+/g, ' ').trim();
   // Assistant share was 120: too short to keep the conclusion of an earlier answer.
   const max = role === 'user' ? 200 : role === 'assistant' ? 400 : 80;
   if (c.length <= max) return c;
-  return `${c.slice(0, max)}…`;
+  return headTail(c, max, ' […] ');
 }
 
 function normalizePinnedFacts(facts: string[] | undefined): string[] {
@@ -187,10 +197,10 @@ export function applyHistoryContextCompress<T extends { role: string; content: s
     const fits = (n: StoredFoldNote | null | undefined): n is StoredFoldNote & { count: number } => {
       const count = n?.count;
       if (!n || typeof count !== 'number' || !Number.isInteger(count)) return false;
-      if (count < 1 || count > messages.length - 2) return false;
+      if (count < 1 || count > messages.length - keepRecent) return false;
       if (messages.length - count > keepRecent + HISTORY_FOLD_STEP) return false;
       if (totalHistoryChars(messages.slice(count)) > compressChars) return false;
-      return foldSignature(messages.slice(0, count)) === n.sig;
+      return foldSignature(messages.slice(0, count), pinned) === n.sig;
     };
     let prior: StoredFoldNote | null | undefined = foldNoteCache.get(stickyKey);
     if (!fits(prior) && opts.foldNoteStore) {
@@ -209,14 +219,17 @@ export function applyHistoryContextCompress<T extends { role: string; content: s
   }
 
   const rawFold = messages.length - keepRecent;
-  // Fixed steps only; before the first full step fold one fixed step (keeping at least
-  // two recent messages) instead of a boundary that moves on every turn.
-  const foldCount = rawFold >= HISTORY_FOLD_STEP
+  // Never round into the protected recent window. Grow the fold if alignment
+  // alone would leave an oversized tail; the sticky boundary handles later growth.
+  let foldCount = rawFold >= HISTORY_FOLD_STEP
     ? Math.floor(rawFold / HISTORY_FOLD_STEP) * HISTORY_FOLD_STEP
-    : Math.max(rawFold, Math.min(HISTORY_FOLD_STEP, messages.length - 2));
+    : rawFold;
+  if (foldCount < rawFold && totalHistoryChars(messages.slice(foldCount)) > compressChars) {
+    foldCount = rawFold;
+  }
   const head = messages.slice(0, foldCount);
   const tail = messages.slice(foldCount);
-  const sig = opts?.foldNoteKey ? foldSignature(head) : '';
+  const sig = opts?.foldNoteKey ? foldSignature(head, pinned) : '';
   let cachedNote = opts?.foldNoteKey ? foldNoteCache.get(opts.foldNoteKey) : undefined;
   if (opts?.foldNoteKey && (!cachedNote || cachedNote.sig !== sig) && opts.foldNoteStore) {
     try {
@@ -297,7 +310,7 @@ export function applyHistoryContentBudget<T extends { role: string; content: str
     cutAssistant += 1;
     return {
       ...m,
-      content: `${c.slice(0, maxChars)}\n…(history truncated ${c.length.toLocaleString()}→${maxChars.toLocaleString()} chars)`,
+      content: headTail(c, maxChars, `\n…(history truncated ${c.length}→${maxChars} chars)…\n`),
     };
   });
   if (cutAssistant) reportPromptCut('history_assistant', { kept: maxChars, detail: `${cutAssistant} messages` });

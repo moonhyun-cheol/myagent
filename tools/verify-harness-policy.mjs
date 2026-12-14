@@ -435,12 +435,11 @@ function withEnv(patch, fn) {
   withEnv({ MY_AGENT_HISTORY_ASSISTANT_MAX_CHARS: '500' }, () => {
     const out = applyHistoryContentBudget([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: 'x'.repeat(800) },
+      { role: 'assistant', content: 'x'.repeat(400) + 'y'.repeat(400) },
     ]);
     assert.equal(out[0].content, 'hi');
-    assert.ok(out[1].content.startsWith('x'.repeat(500)));
-    assert.match(out[1].content, /history truncated/);
-    assert.ok(out[1].content.length > 500);
+    assert.match(out[1].content, /^x{250,}\n.*history truncated.*\ny{170,}$/);
+    assert.equal(out[1].content.length, 500);
   });
 }
 

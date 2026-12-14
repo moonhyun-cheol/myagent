@@ -116,6 +116,42 @@ assert.ok(
   assert.ok(restored[0].content.startsWith('[history compress · '));
 }
 
+// A short over-budget window used to collapse all but the last two messages.
+{
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', content: `BEGIN${i} ${'x'.repeat(550)} END${i}`,
+  }));
+  const budget = { MY_AGENT_HISTORY_COMPRESS_CHARS: '4000', MY_AGENT_HISTORY_KEEP_RECENT: '6' };
+  let saved;
+  const foldNoteStore = { load: () => saved, save: (_, sig, content, count) => { saved = { sig, content, count }; } };
+  const fold = (key, pin) => applyHistoryContextCompress(rows, budget, { foldNoteKey: key, foldNoteStore, pinnedFacts: [pin, pin] });
+  const first = fold('live-history', 'old');
+  assert.deepEqual(first.slice(1), rows.slice(-6));
+  assert.match(first[0].content, /BEGIN0 .*END0/);
+  assert.match(first[0].content, /BEGIN1 .*END1/);
+  const changed = fold('live-history', 'new');
+  assert.equal(changed[0].content.split('- new').length, 2);
+  assert.ok(!changed[0].content.includes('- old'));
+  assert.deepEqual(fold('fresh-memory', 'new'), changed);
+  assert.match(fold('restart-history', 'latest')[0].content, /- latest/);
+  const [answer] = applyHistoryContentBudget([rows[1]], { MY_AGENT_HISTORY_ASSISTANT_MAX_CHARS: '500' });
+  assert.ok(answer.content.length <= 500 && answer.content.endsWith('END1'));
+  assert.ok(rows[1].content.length > 500);
+  const replay = { role: 'user', content: 'stored', model_user: 'actual text', model_context: 'ctx', model_image_note: 'image' };
+  let before;
+  applyHistoryContextCompress([replay], budget, { onCompress: t => { before = t.charsBefore; } });
+  assert.equal(before, 'ctxactual text\n\nimage'.length);
+  for (let n = 7; n <= 80; n++) {
+    const batch = Array.from({ length: n }, (_, i) => rows[i % rows.length]);
+    const out = applyHistoryContextCompress(batch, budget);
+    assert.deepEqual(out.slice(-6), batch.slice(-6));
+    if (n >= 8) {
+      assert.match(out[0].content, /^\[history compress/);
+      assert.ok(out.slice(1).reduce((sum, m) => sum + m.content.length, 0) <= 4000);
+    }
+  }
+}
+
 if (compressAb) {
   const offEnv = { ...env, MY_AGENT_HISTORY_COMPRESS_CHARS: '999999999' };
   const noFold = applyHistoryContextCompress(longHist, offEnv, {
