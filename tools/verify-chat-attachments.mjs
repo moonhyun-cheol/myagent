@@ -10,6 +10,9 @@ import {
 } from '../core/dist/attachments/text-extract.js';
 import { SessionStore } from '../core/dist/sessions/session-store.js';
 import { collectLiveTempRefs, pruneSessionTemp } from '../core/dist/sessions/session-temp-gc.js';
+import { describeOfficeStructure } from '../core/dist/attachments/office-structure.js';
+import { convertCoreDocument } from '../core/dist/attachments/document-convert.js';
+import JSZip from 'jszip';
 
 const base = path.resolve('data/outputs/verify-chat-attachments');
 mkdirSync(base, { recursive: true });
@@ -125,6 +128,40 @@ try {
   assert(tight.length <= 1500, `tight budget exceeded: ${tight.length}`);
   assert.match(tight, /제외된 첨부 \d+개: .*crowd-5\.txt/);
 
+  // Word: paragraph breaks kept; header/footer and pictures reported (mammoth drops them).
+  const docxDoc = docs.saveFile(session.id, 'spec.docx', await minimalDocx());
+  const docxCtx = await buildAttachmentContext([docxDoc.id], docs, session.id);
+  assert.match(docxCtx, /머리글: 머리글표시 HEADER-MARK/);
+  assert.match(docxCtx, /바닥글: FOOTER-MARK/);
+  assert.match(docxCtx, /문서 안 그림 1개/);
+  assert.match(docxCtx, /BODY-ONE\n+BODY-TWO/);
+  assert(docxCtx.indexOf('[문서 구조') < docxCtx.indexOf('BODY-ONE'));
+  // markitdown_convert on Word/PDF uses the same Core text, so "start_char=N" from a partial attachment is exact.
+  const docxPage = await convertCoreDocument(docxDoc.stored_path, { startChar: 3, maxChars: 5 });
+  assert.equal(docxPage.ok, true);
+  assert.equal(docxPage.rawLog, 'Y-ONE');
+  const pdfPage = await convertCoreDocument(pdfDoc.stored_path);
+  assert.equal(pdfPage.ok, true);
+  assert(pdfPage.rawLog.includes('PAGEMARK2'));
+  assert.equal((await convertCoreDocument(blankPdf.stored_path)).error, 'PDF_NO_TEXT');
+  const partialPdf = await buildAttachmentContext([pdfDoc.id, longDoc.id], docs, session.id, 700);
+  assert.match(partialPdf, /start_char=\d+/);
+
+  // Excel structure memo (MarkItDown shows neither formulas nor hidden state). Prefixed (x:) XML as Open XML SDK writes.
+  const memo = await describeOfficeStructure(await minimalXlsx(), 'order.xlsx');
+  assert(memo, 'xlsx memo missing');
+  assert.match(memo, /시트 3개: 주문\(보임\), Secret\(숨김\), Deep\(매우 숨김\)/);
+  assert.match(memo, /숨김 행: 3/);
+  assert.match(memo, /숨김 행 값: 3행: 숨은SKU/);
+  assert.match(memo, /숨김 열: C-D/);
+  assert.match(memo, /병합 셀: A5:B5/);
+  assert.match(memo, /C2 = A2\*B2 → 1860/);
+  assert.match(memo, /C3 = \[C2 셀과 같은 공유 수식\] → 저장된 계산값 없음/);
+  assert.match(memo, /오류 값 셀: D2\(#DIV\/0!\)/);
+  assert.match(memo, /NaN이나 빈칸/);
+  assert.equal(await describeOfficeStructure(Buffer.from('not a zip'), 'broken.xlsx'), null);
+  assert.equal(await describeOfficeStructure(Buffer.from('plain'), 'notes.txt'), null);
+
   assert.equal(source.split('attachments: this.attachments.messageAttachments(req.attachments ?? [], sessionId)').length - 1, 5); // +1 video generation path (b2332f8)
   assert.equal(source.split('resolveAttachmentContextIds(').length - 1, 2);
   // Both tool-plane sites mark history docs reference-only (chat paths keep bodies).
@@ -132,6 +169,35 @@ try {
   console.log('PASS: scoped references, durable follow-up documents, current-upload priority, image exclusion, source-path context, GC retention');
 } finally {
   rmSync(root, { recursive: true, force: true });
+}
+
+/** Minimal Word package: two paragraphs, a picture, header + footer. */
+async function minimalDocx() {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>');
+  zip.file('word/document.xml', `<?xml version="1.0"?><w:document ${W}><w:body><w:p><w:r><w:t>BODY-ONE</w:t></w:r></w:p><w:p><w:r><w:t>BODY-TWO</w:t></w:r></w:p><w:p><w:r><w:drawing><pic:pic><pic:nvPicPr/></pic:pic></w:drawing></w:r></w:p></w:body></w:document>`);
+  zip.file('word/header1.xml', `<?xml version="1.0"?><w:hdr ${W}><w:p><w:r><w:t xml:space="preserve">머리글표시 </w:t></w:r><w:r><w:t>HEADER-MARK</w:t></w:r></w:p></w:hdr>`);
+  zip.file('word/footer1.xml', `<?xml version="1.0"?><w:ftr ${W}><w:p><w:r><w:t>FOOTER-MARK</w:t></w:r></w:p></w:ftr>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+/** Minimal workbook with x:-prefixed elements, shared formula, hidden sheets/rows/columns, merge, error cell. */
+async function minimalXlsx() {
+  const X = 'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const zip = new JSZip();
+  zip.file('xl/workbook.xml', `<x:workbook ${X}><x:sheets><x:sheet name="주문" sheetId="1" r:id="rId1"/><x:sheet name="Secret" sheetId="2" state="hidden" r:id="rId2"/><x:sheet name="Deep" sheetId="3" state="veryHidden" r:id="rId3"/></x:sheets></x:workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet3.xml"/></Relationships>');
+  zip.file('xl/sharedStrings.xml', `<x:sst ${X}><x:si><x:t>숨은SKU</x:t></x:si></x:sst>`);
+  zip.file('xl/worksheets/sheet1.xml', `<x:worksheet ${X}><x:cols><x:col min="3" max="4" hidden="1"/></x:cols><x:sheetData>`
+    + '<x:row r="2"><x:c r="A2"><x:v>120</x:v></x:c><x:c r="B2"><x:v>15.5</x:v></x:c><x:c r="C2"><x:f t="shared" ref="C2:C3" si="0">A2*B2</x:f><x:v>1860</x:v></x:c><x:c r="D2" t="e"><x:f>1/0</x:f><x:v>#DIV/0!</x:v></x:c></x:row>'
+    + '<x:row r="3" hidden="1"><x:c r="A3" t="s"><x:v>0</x:v></x:c><x:c r="C3"><x:f t="shared" si="0"/></x:c></x:row>'
+    + `</x:sheetData><x:mergeCells count="1"><x:mergeCell ref="A5:B5"/></x:mergeCells></x:worksheet>`);
+  zip.file('xl/worksheets/sheet2.xml', `<x:worksheet ${X}><x:sheetData/></x:worksheet>`);
+  zip.file('xl/worksheets/sheet3.xml', `<x:worksheet ${X}><x:sheetData/></x:worksheet>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
 }
 
 /** Hand-built uncompressed PDF (one Helvetica text line per page; '' = page without text). */

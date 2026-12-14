@@ -1,6 +1,7 @@
 import type { AttachmentService } from './attachment-service.js';
 import type { SessionMessage } from '../sessions/types.js';
 import { extractDocxDocument } from './docx-extract.js';
+import { describeOfficeStructure } from './office-structure.js';
 import { extractPdfDocument, extractPdfTextLegacy } from './pdf-extract.js';
 import { mimeFromFilename } from './types.js';
 import { runMarkitdownSidecar } from '../sidecars/markitdown-sidecar.js';
@@ -128,10 +129,12 @@ type AttachmentEntry =
       storedPath: string;
       body: string;
       totalChars: number;
-      /** Offsets line up with markitdown_convert pages (same converter output). */
+      /** Offsets line up with markitdown_convert pages (same converter output; docx/pdf use Core extractors there too). */
       markitdownOffsets: boolean;
       /** Plain-text original that read_file can page directly. */
       plainText: boolean;
+      /** Always-shown structure memo (formulas, hidden sheets, headers…); not part of `body` offsets. */
+      notes?: string;
     };
 
 function sourceLines(id: string, storedPath: string): string[] {
@@ -172,7 +175,8 @@ function renderAttachmentEntry(entry: AttachmentEntry, shown: number): string {
             ? '이어 읽기: read_file에 위 stored_path 절대경로를 넣어 필요한 줄 범위를 읽으세요.'
             : '이어 읽기: markitdown_convert에 위 stored_path 절대경로를 넣어 다시 읽으세요(변환 방식이 달라 글자 위치는 다를 수 있음).',
       ];
-  return `${[...head, ...status, entry.body.slice(0, count)].join('\n')}\n`;
+  const notes = entry.notes ? [entry.notes, '[본문]'] : [];
+  return `${[...head, ...status, ...notes, entry.body.slice(0, count)].join('\n')}\n`;
 }
 
 /**
@@ -275,6 +279,7 @@ export async function buildAttachmentContext(
       });
       const markdown = String(result.rawLog ?? '');
       if (result.ok && markdown.trim()) {
+        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
         entries.push({
           kind: 'text',
           ...base,
@@ -282,6 +287,7 @@ export async function buildAttachmentContext(
           totalChars: Math.max(markdown.length, result.coverage?.total_chars ?? markdown.length),
           markitdownOffsets: true,
           plainText: false,
+          notes,
         });
       } else {
         entries.push({
@@ -297,14 +303,15 @@ export async function buildAttachmentContext(
     } else if (ext === 'docx') {
       const doc = await extractDocxDocument(bytes);
       if (doc.ok) {
-        entries.push({ kind: 'text', ...base, body: doc.text, totalChars: doc.text.length, markitdownOffsets: false, plainText: false });
+        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
+        entries.push({ kind: 'text', ...base, body: doc.text, totalChars: doc.text.length, markitdownOffsets: true, plainText: false, notes });
       } else {
         entries.push({ kind: 'failed', ...base, state: 'failed', reason: `Word 본문을 읽지 못했습니다 (${bytes.length} bytes).` });
       }
     } else if (ext === 'pdf') {
       const pdf = await extractPdfDocument(bytes);
       if (pdf.status === 'ok') {
-        entries.push({ kind: 'text', ...base, body: pdf.text, totalChars: pdf.text.length, markitdownOffsets: false, plainText: false });
+        entries.push({ kind: 'text', ...base, body: pdf.text, totalChars: pdf.text.length, markitdownOffsets: true, plainText: false });
       } else {
         const pages = pdf.pages ? ` (전체 ${pdf.pages}쪽)` : '';
         entries.push({ kind: 'failed', ...base, state: pdf.status, reason: `${pdf.reason ?? 'PDF 텍스트 추출 실패'}${pages}` });

@@ -1,14 +1,26 @@
 /**
  * DOCX text extract — prefer mammoth (OSS), fall back to OOXML w:t regex.
  */
-/** Full DOCX body text (not truncated). `ok:false` when nothing readable was found. */
+/** Keep paragraph breaks (mammoth separates paragraphs/table cells with blank lines); squeeze spaces only. */
+function normalizeDocxText(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Full DOCX body text (not truncated), paragraph breaks kept. `ok:false` when
+ * nothing readable was found. Headers/footers/pictures are reported separately
+ * by `describeOfficeStructure`.
+ */
 export async function extractDocxDocument(bytes: Buffer): Promise<{ ok: boolean; text: string }> {
   try {
     const mammoth = await import('mammoth');
     const result = await mammoth.extractRawText({ buffer: bytes });
-    const text = String(result.value || '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const text = normalizeDocxText(String(result.value || ''));
     if (text.length > 0) return { ok: true, text };
   } catch {
     /* fall through */

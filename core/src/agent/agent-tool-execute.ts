@@ -128,6 +128,8 @@ import { getUserMemoryStore, UserMemoryStoreError } from '../memory/user-memory-
 import type { MemoryScope } from '../memory/user-memory-store.js';
 import { execSshCommand, listSshServerSummaries, SshError } from '../ssh/ssh-service.js';
 import { runDatasetQueryTool } from '../datasets/dataset-source.js';
+import { describeOfficeStructure, supportsOfficeStructure } from '../attachments/office-structure.js';
+import { convertCoreDocument, isCoreConvertedDocument } from '../attachments/document-convert.js';
 
 function availableToolNames(cqrRoot?: string): string[] {
   const base = [...CODE_AGENT_TOOLS, ...BROWSER_AGENT_TOOLS].map((t) => t.function.name);
@@ -1220,10 +1222,23 @@ async function executeAgentToolInner(
             output: JSON.stringify({ ok: false, error: 'FILE_NOT_FOUND', path: abs }),
           };
         }
-        const result = await runMarkitdownSidecarAsync({ filePath: abs, cqrRoot: ctx?.cqrRoot,
-          startChar: typeof args.start_char === 'number' ? args.start_char : undefined,
-          maxChars: typeof args.max_chars === 'number' ? args.max_chars : undefined });
-        return { label: 'markitdown_convert', output: JSON.stringify(result, null, 2) };
+        const startChar = typeof args.start_char === 'number' ? args.start_char : undefined;
+        const maxChars = typeof args.max_chars === 'number' ? args.max_chars : undefined;
+        // Word/PDF are read by Core (the bundled MarkItDown has no docx/pdf extras).
+        const result = isCoreConvertedDocument(abs)
+          ? await convertCoreDocument(abs, { startChar, maxChars })
+          : await runMarkitdownSidecarAsync({ filePath: abs, cqrRoot: ctx?.cqrRoot, startChar, maxChars });
+        // First page only: formulas / hidden sheets / headers that markdown drops.
+        let structure: string | null = null;
+        if (!startChar && supportsOfficeStructure(abs)) {
+          try {
+            structure = await describeOfficeStructure(readFileSync(abs), abs);
+          } catch {
+            structure = null;
+          }
+        }
+        const payload = structure ? { ...result, structure } : result;
+        return { label: 'markitdown_convert', output: JSON.stringify(payload, null, 2) };
       }
       case 'git_history_tree': {
         const max = typeof args.max === 'number' ? args.max : undefined;
