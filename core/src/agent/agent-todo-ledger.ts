@@ -134,7 +134,7 @@ export function formatTodoLifecycleSystemNote(_ledger?: TodoLedger | null): stri
     '## TODO · Evidence lifecycle',
     'For multi-step work, update todo_update after first large evidence, before changing exploration to mutation, on TODO/conflict changes, and before interruption/resume.',
     'Declare only retainEvidence (exact/digest/reference). You cannot delete evidence; unspecified observed evidence remains retrievable by evidence_read reference.',
-    'The current ledger is given in the turn context at run start; each todo_update result returns the updated ledger.',
+    'Turn context summarizes the ledger. todo_update returns submitted IDs/statuses and counts; omitted items stay saved.',
   ].join('\n');
 }
 
@@ -153,7 +153,7 @@ export function openTodoItems(ledger?: TodoLedger | null): TodoItem[] {
  * Ledger snapshot for the per-turn context message (dynamic, outside the system prefix).
  * Every turn context is replayed verbatim with later questions (prompt cache prefix), so
  * done items are listed by id only: their text/evidence stay in the stored ledger, which
- * todo_update merges into (omitted items are kept) and returns in full.
+ * todo_update merges into without replaying old items.
  */
 export function formatTodoLedgerTurnNote(ledger?: TodoLedger | null): string {
   if (!ledger) return '';

@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SessionStore } from '../core/dist/sessions/session-store.js';
+import { appendAssistantReply } from '../core/dist/chat/assistant-reply.js';
 import {
   createPlanBuildHandoff,
   extractPlanBlock,
@@ -59,6 +60,20 @@ function seed(store, id, reply) {
 
 try {
   const store = new SessionStore(temp, temp);
+  store.ensure('business', {});
+  const work = '## 실행 계획\n- 목표: 가격 비교\n- 범위: 공개 자료만\n- 단계:\n  1. 조사\n  2. 비교\n- 완료 기준: 출처 포함';
+  appendAssistantReply(store, 'business', { content: `설명 제외\n${work}`, model: 'test', mode: 'chat', workspace_behavior: 'plan' });
+  const record = store.load('business');
+  assert.equal(record.messages.at(-1).plan_execution.items.length, 4);
+  assert.equal(previewPlanBuild(record).status, 'ready');
+  assert.deepEqual(missingPlanFields(work.replace('출처 포함', '')), ['완료 기준']);
+  const stale = structuredClone(record);
+  stale.messages.at(-1).content += '수정';
+  assert.equal(previewPlanBuild(stale).status, 'missing');
+  const handoff = createPlanBuildHandoff({sessionStore: store, cqrRoot: temp, sourceSessionId: 'business'});
+  assert.equal(handoff.ok, true);
+  assert.ok(handoff.build_message.endsWith(work));
+  assert.doesNotMatch(handoff.build_message, /설명 제외|Exit Gate|P0/);
   seed(store, 'plan-a', REPLY);
   store.setScopeSettings('plan-a', { allowed_paths: [path.join(temp, 'ws')] });
 

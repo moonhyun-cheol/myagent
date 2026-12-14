@@ -92,6 +92,7 @@ export interface SessionMessage {
   workspace_behavior?: ExecutionPolicy['workspace_behavior'];
   /** Plan reply: whether locked P0 constraints were extracted. */
   plan_constraints_locked?: boolean;
+  plan_execution?: { version: 1; sourceHash: string; heading: string; items: string[] };
   /** Plan reply already handed off to this Build conversation (hides the Build offer). */
   plan_built_session_id?: string;
   /**

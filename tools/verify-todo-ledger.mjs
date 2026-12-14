@@ -53,6 +53,15 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-todo-'));
 try {
   setSessionTodoLedger(root, 'session', merged);
   assert.deepEqual(loadAgentRunMeta(root, 'session').todoLedger.todos.map((todo) => todo.id), ['T1', 'T2']);
+  const { executeAgentTool } = await import('../core/dist/agent/agent-tool-execute.js');
+  const update = todos => executeAgentTool(root, { id: 't', type: 'function', function: { name: 'todo_update', arguments: JSON.stringify({todos}) } }, {}, { cqrRoot: root, sessionId: 'size' });
+  await update(Array.from({length:53}, (_, i) => ({id:`old${i}`, text:'완료'.repeat(50), status:'done'})));
+  const { output } = await update([{id:'current', text:'조사', status:'doing'}]);
+  assert.deepEqual(JSON.parse(output).updated, [{id:'current', status:'doing'}]);
+  const saved = loadAgentRunMeta(root, 'size').todoLedger;
+  assert.equal(saved.todos.length, 54);
+  assert.ok(Buffer.byteLength(output) < 200);
+  console.log('bytes:', Buffer.byteLength(JSON.stringify({ok:true,todoLedger:saved})), '->', Buffer.byteLength(output));
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

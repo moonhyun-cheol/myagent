@@ -605,7 +605,12 @@ async function executeAgentToolInner(
         };
         const ledger = mergeTodoLedgerUpdate(meta.todoLedger, update, meta.evidenceRecords ?? []);
         setSessionTodoLedger(ctx.cqrRoot, ctx.sessionId, ledger);
-        return { label: 'todo ledger updated', output: JSON.stringify({ ok: true, todoLedger: ledger }) };
+        const ids = new Set(update.todos?.map(item => String(item?.id ?? '').trim()));
+        return { label: 'todo ledger updated', output: JSON.stringify({
+          ok: true, updated: ledger.todos.filter(item => ids.has(item.id)).map(({ id, status }) => ({ id, status })),
+          total: ledger.todos.length, open: openTodoItems(ledger).length,
+          retained: ledger.retainEvidence.length, notes: ledger.workingNotes.length,
+        }) };
       }
       case 'memory_propose': {
         if (!ctx?.cqrRoot || !ctx.sessionId) {

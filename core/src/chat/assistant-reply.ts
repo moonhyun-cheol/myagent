@@ -2,6 +2,7 @@
  * Shared assistant reply persistence — same outlet/empty guarantees for every chat mode.
  */
 import type { SessionStore } from '../sessions/session-store.js';
+import { capturePlanExecution } from '../sessions/plan-build-handoff.js';
 import type { ChatMode } from '../router/types.js';
 import {
   applyChatOutletFilter,
@@ -65,6 +66,7 @@ export function appendAssistantReply(
     ...(opts.application_notice ? { application_notice: opts.application_notice } : {}),
     ...(opts.usage ? { usage: opts.usage } : {}),
     ...(opts.workspace_behavior ? { workspace_behavior: opts.workspace_behavior } : {}),
+    ...(opts.workspace_behavior === 'plan' ? { plan_execution: capturePlanExecution(content) } : {}),
     ...(typeof opts.plan_constraints_locked === 'boolean'
       ? { plan_constraints_locked: opts.plan_constraints_locked }
       : {}),

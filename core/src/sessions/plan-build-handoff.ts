@@ -1,11 +1,11 @@
 /**
  * Plan → Build handoff into a fresh conversation.
  *
- * Only the `PLAN:` block of the latest Plan reply travels: exploration prose stays in the
+ * Only the execution section of the latest Plan reply travels: exploration prose stays in the
  * Plan chat, the new chat starts in Agent mode with its own model / reasoning, and the
  * Locked P0 is re-extracted from the same block so constraints survive the split.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { persistConstraintsFromAssistantText } from '../agent/agent-locked-constraints.js';
 import { loadPlanBuildPrompt } from '../agent/agent-runtime-facts.js';
 import { normalizeExecutionPolicy } from '../execution-policy.js';
@@ -24,7 +24,8 @@ const FENCE_RE = /^\s*(?:```|~~~)/;
 export function extractPlanBlock(text: string): string | null {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   for (let start = lines.length - 1; start >= 0; start -= 1) {
-    const header = lines[start]!.match(PLAN_HEADER_RE);
+    const general = /^#{1,6}\s+실행 계획\s*[:：]?\s*$/.test(lines[start]!);
+    const header = (general ? 'PLAN:' : lines[start]!).match(PLAN_HEADER_RE);
     if (!header) continue;
     const inline = (header[1] ?? '').replace(/\*\*$/, '').trim();
     const body: string[] = [];
@@ -40,13 +41,33 @@ export function extractPlanBlock(text: string): string | null {
     }
     while (body.length && !body[body.length - 1]!.trim()) body.pop();
     const items = body.filter((line) => /^[-*•]\s/.test(line));
+    if (general) return items.length >= 2 ? ['## 실행 계획', ...body].join('\n') : null;
     if (items.length < 2) continue;
     return [`PLAN:${inline ? ` ${inline}` : ''}`, ...body].join('\n');
   }
   return null;
 }
 
+const sourceHash = (text: string) => createHash('sha256').update(text).digest('hex');
+
+export function capturePlanExecution(content: string): SessionMessage['plan_execution'] {
+  const block = extractPlanBlock(content);
+  if (!block) return undefined;
+  const [heading, ...items] = block.split(/\n(?=[-*•]\s)/);
+  return { version: 1, sourceHash: sourceHash(content), heading: heading!, items };
+}
+
+function executionBlock(message: SessionMessage): string | null {
+  const saved = message.plan_execution;
+  if (!saved) return extractPlanBlock(message.content);
+  if (saved.version !== 1 || saved.sourceHash !== sourceHash(message.content) || !Array.isArray(saved.items)) return null;
+  return [saved.heading, ...saved.items].join('\n');
+}
+
 export function formatPlanBuildMessage(cqrRoot: string, planBlock: string): string {
+  if (planBlock.startsWith('## 실행 계획\n')) {
+    return `아래 계획의 범위 안에서 작업하고 완료 기준에 따라 결과를 확인해 주세요. 미결정 사항은 승인된 것으로 간주하지 마세요.\n\n${planBlock}`;
+  }
   return `${loadPlanBuildPrompt(cqrRoot)}\n\n${planBlock.trim()}`;
 }
 
@@ -61,12 +82,17 @@ const REQUIRED_PLAN_FIELDS: Array<{ label: string; re: RegExp }> = [
 
 /** Required PLAN items missing from a block (e.g. a follow-up reply that only listed the changes). */
 export function missingPlanFields(planBlock: string): string[] {
+  if (planBlock.startsWith('## 실행 계획\n')) {
+    const fields = planBlock.replaceAll('**', '').split(/\n(?=[-*•]\s)/);
+    return ['목표', '단계', '완료 기준'].filter(label => !fields.some(item =>
+      new RegExp(`^[-*•]\\s+${label}\\s*[:：]\\s*\\S`).test(item)));
+  }
   return REQUIRED_PLAN_FIELDS.filter((field) => !field.re.test(planBlock)).map((field) => field.label);
 }
 
 /** Same-chat follow-up asking the Plan model to restate the full PLAN block (no new exploration). */
 export const PLAN_REFORMAT_MESSAGE =
-  '지금까지 정한 내용을 PLAN 블록 전체(목표·P0·대상 파일·Acceptance·단계·미결정·Exit Gate)로 다시 정리해 주세요. '
+  '지금까지 정한 내용을 일반 업무는 ## 실행 계획(목표·범위·단계·완료 기준·미결정), 개발은 PLAN: 블록 전체로 다시 정리해 주세요. 각 항목은 - 로 시작하세요. '
   + '새로 탐색하지 말고 이 대화에서 확인한 내용만 쓰세요.';
 
 export type PlanBuildPreview =
@@ -78,11 +104,11 @@ export type PlanBuildPreview =
 export function previewPlanBuild(rec: SessionRecord): PlanBuildPreview {
   const plan = buildablePlanMessage(rec);
   if (!plan) return { status: 'not_buildable', message: 'Build할 수 있는 최신 PLAN 답변이 없습니다.' };
-  const block = extractPlanBlock(plan.content);
+  const block = executionBlock(plan);
   if (!block) {
     return {
       status: 'missing',
-      missing_fields: REQUIRED_PLAN_FIELDS.map((field) => field.label),
+      missing_fields: ['실행 계획 또는 PLAN 블록'],
       reformat_message: PLAN_REFORMAT_MESSAGE,
     };
   }
@@ -130,13 +156,13 @@ export function createPlanBuildHandoff(opts: {
   if (!plan) {
     return { ok: false, status: 409, error: 'PLAN_NOT_BUILDABLE', message: 'Build할 수 있는 최신 PLAN 답변이 없습니다.' };
   }
-  const block = extractPlanBlock(plan.content);
+  const block = executionBlock(plan);
   if (!block) {
     return {
       ok: false,
       status: 422,
       error: 'PLAN_BLOCK_MISSING',
-      message: '답변에 PLAN: 블록이 없어 새 대화로 넘길 수 없습니다. Plan 모드에서 PLAN 형식으로 다시 요청하세요.',
+      message: '전달할 계획을 찾지 못했습니다. Plan 모드에서 실행 계획을 다시 정리해 주세요.',
     };
   }
   const model = typeof opts.model === 'string' ? opts.model.trim() : '';
@@ -166,7 +192,7 @@ export function createPlanBuildHandoff(opts: {
   if (model && model !== 'auto') sessionStore.setPreferredModel(targetId, model);
   sessionStore.rename(targetId, `${source.title.trim().slice(0, 40) || '대화'} · Build`);
 
-  const constraints = persistConstraintsFromAssistantText({
+  const constraints = block.startsWith('## 실행 계획\n') ? null : persistConstraintsFromAssistantText({
     cqrRoot,
     sessionId: targetId,
     assistantText: block,

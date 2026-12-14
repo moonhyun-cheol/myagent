@@ -102,18 +102,18 @@ export function PlanBuildDialog(props: {
         <div className="p-6">
           <h2 id="plan-build-dialog-title" className="m-0 flex items-center gap-2 text-[15px] font-semibold text-text">
             <Hammer size={16} weight="bold" />
-            새 대화에서 구현
+            새 대화에서 계획 실행
           </h2>
           <p className="mt-2 text-[13px] leading-5 text-muted">
-            정리된 설계안(PLAN)과 핵심 제약 조건만 새 Agent 대화로 넘겨 구현을 시작합니다. 사용할 모델과 추론 수준을 선택하세요.
+            마지막 답변의 실행 계획만 새 Agent 대화로 전달합니다. 사용할 모델과 추론 수준을 선택하세요.
           </p>
           {blockMissing ? (
             <p data-testid="plan-build-block-missing" className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] leading-5 text-text">
-              이 답변에는 PLAN 블록이 없어 새 대화로 넘길 수 없습니다. 「PLAN으로 정리 요청」을 누르면 지금까지의 논의를 구현용 설계안으로 정리합니다.
+              전달할 계획을 찾지 못했습니다. 「계획 정리 요청」을 누르면 지금까지 논의한 내용을 실행 계획으로 정리합니다.
             </p>
           ) : preview?.status === 'incomplete' ? (
             <p data-testid="plan-build-incomplete" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] leading-5 text-text">
-              설계안에 일부 항목이 빠져 있습니다({preview.missingFields.join(', ')}). 방금 답변에 변경 사항만 적혀 있다면 「PLAN으로 정리 요청」으로 전체 계획을 합친 뒤 시작하는 것을 권장합니다.
+              계획에 빠진 항목이 있습니다({preview.missingFields.join(', ')}). 마지막 답변에 변경 사항만 있다면 「계획 정리 요청」으로 전체 계획을 먼저 정리하세요.
             </p>
           ) : notBuildable ? (
             <p data-testid="plan-build-not-buildable" className="mt-3 text-[12px] font-semibold leading-snug text-danger">
@@ -180,7 +180,7 @@ export function PlanBuildDialog(props: {
                 disabled={pending}
                 onClick={() => onReformat(reformatMessage)}
               >
-                PLAN으로 정리 요청
+                계획 정리 요청
               </button>
             ) : null}
             <button
@@ -194,7 +194,7 @@ export function PlanBuildDialog(props: {
               {pending
                 ? '새 대화 여는 중…'
                 : previewLoading
-                  ? 'PLAN 확인 중…'
+                  ? '계획 확인 중…'
                   : preview?.status === 'incomplete'
                     ? '그래도 Build'
                     : '새 대화에서 Build'}
