@@ -12,12 +12,8 @@ import { openRouterMediaBase } from '../models/openrouter-media-catalog.js';
 import type { SessionMessage } from '../sessions/types.js';
 import type { SessionStore } from '../sessions/session-store.js';
 import { ProviderError } from './types.js';
-import {
-  wrapUserMessageWithContext,
-  workspaceSystemInstruction,
-  defaultChatSystemInstruction,
-} from '../chat/chat-context.js';
-import { loadUserAgentsPromptBlock } from '../config/user-agents-store.js';
+import { wrapUserMessageWithContext } from '../chat/chat-context.js';
+import { composeSystemInstructions } from '../chat/system-instructions.js';
 
 interface ChatUsageResult {
   content: string;
@@ -78,17 +74,10 @@ export class CloudChatService {
     opts?: { skipDefaultSystemInstruction?: boolean },
   ): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    const sysParts: string[] = [];
-    if (!opts?.skipDefaultSystemInstruction) {
-      const layer1 = loadUserAgentsPromptBlock(this.cqrRoot);
-      if (layer1) sysParts.push(layer1);
-      sysParts.push(defaultChatSystemInstruction());
-    }
-    if (hasWorkspaceContext) sysParts.push(workspaceSystemInstruction());
-    if (systemPrompt?.trim()) sysParts.push(systemPrompt.trim());
-    if (sysParts.length) {
-      messages.push({ role: 'system', content: sysParts.join('\n\n') });
-    }
+    const content = composeSystemInstructions(this.cqrRoot, {
+      kind: opts?.skipDefaultSystemInstruction ? 'dedicated' : 'chat', workspace: hasWorkspaceContext,
+    }, systemPrompt);
+    if (content) messages.push({ role: 'system', content });
     for (const m of history) {
       if (m.role === 'user' || m.role === 'assistant') {
         messages.push({ role: m.role, content: m.content });

@@ -2187,6 +2187,7 @@ export class ChatOrchestrator {
         [],
         memoSystem,
         false,
+        { skipDefaultSystemInstruction: true },
       );
       return { answer: out.content.trim() || '답변이 비어 있습니다.', model: out.model };
     }

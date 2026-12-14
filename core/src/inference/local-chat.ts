@@ -1,4 +1,5 @@
-import { wrapUserMessageWithContext, workspaceSystemInstruction, defaultChatSystemInstruction } from '../chat/chat-context.js';
+import { wrapUserMessageWithContext } from '../chat/chat-context.js';
+import { composeSystemInstructions } from '../chat/system-instructions.js';
 import type { SessionMessage } from '../sessions/types.js';
 import {
   chatCompletion,
@@ -16,14 +17,13 @@ export class LocalChatService {
     history: SessionMessage[],
     systemPrompt?: string,
     hasWorkspaceContext = false,
+    opts?: { skipDefaultSystemInstruction?: boolean },
   ): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    const sysParts: string[] = [defaultChatSystemInstruction()];
-    if (systemPrompt?.trim()) sysParts.push(systemPrompt.trim());
-    if (hasWorkspaceContext) sysParts.push(workspaceSystemInstruction());
-    if (sysParts.length) {
-      messages.push({ role: 'system', content: sysParts.join('\n\n') });
-    }
+    const content = composeSystemInstructions(this.cqrRoot, {
+      kind: opts?.skipDefaultSystemInstruction ? 'dedicated' : 'chat', workspace: hasWorkspaceContext,
+    }, systemPrompt);
+    if (content) messages.push({ role: 'system', content });
     for (const m of history) {
       if (m.role === 'user' || m.role === 'assistant') {
         messages.push({ role: m.role, content: m.content });
@@ -75,6 +75,7 @@ export class LocalChatService {
     history: SessionMessage[],
     systemPrompt?: string,
     hasWorkspaceContext = false,
+    opts?: { skipDefaultSystemInstruction?: boolean },
   ): Promise<{ content: string; model: string }> {
     const runtime = getLocalLlamaRuntime(this.cqrRoot);
     const server = await runtime.ensureServer(modelPath);
@@ -84,6 +85,7 @@ export class LocalChatService {
       history,
       systemPrompt,
       hasWorkspaceContext,
+      opts,
     );
     const result = await chatCompletion(server.baseUrl, 'local', 'local', messages);
     return { content: result.content, model: `local:${filename}` };

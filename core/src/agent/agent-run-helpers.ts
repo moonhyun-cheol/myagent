@@ -32,7 +32,7 @@ import { UNTRUSTED_CONTENT_SYSTEM_RULE } from './untrusted-content.js';
 import { currentRequestMessage, formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
 import { promptLimit } from './prompt-ledger.js';
 import { loadTurnContextRecords, turnContextKey } from './agent-turn-context-store.js';
-import { loadUserAgentsPromptBlock } from '../config/user-agents-store.js';
+import { composeSystemInstructions } from '../chat/system-instructions.js';
 import type { SessionMessage } from '../sessions/types.js';
 import { isRetryableHttpStatus, providerErrorStatus, providerRetriesExhausted } from '../providers/retry-policy.js';
 
@@ -136,7 +136,7 @@ export function buildAgentMessages(
     && (isPlaceholderTools || toolNames.includes('run_terminal'));
   const hasImages = (opts.imageDataUrls?.length ?? 0) > 0;
   const hasAttach = Boolean(opts.attachmentContext?.trim());
-  const userAgentsLayer1 = loadUserAgentsPromptBlock(opts.cqrRoot);
+
   const protocolLines = useClientToolProtocol
     ? [
         'Tools run in-process via TOOL_CALL: lines (see protocol note).',
@@ -163,14 +163,12 @@ export function buildAgentMessages(
       ];
   // AGENTS.md stays in both self and external memory (never cut at the AGENTS.md heading).
   const memoryForPrompt = String(productMemoryBlock || '');
-  const activeSkillLayer3 = opts.systemPrompt?.trim()
-    ? `## Layer 3 — Active Skill & Reference Context\n${opts.systemPrompt.trim()}`
-    : '';
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: [
-        userAgentsLayer1,
+      content: composeSystemInstructions(opts.cqrRoot, {
+        kind: 'agent',
+        core: [
         '## Layer 2 — Core Instructions & Priority Order',
         'You are one workspace agent. Decide from the conversation whether to explain, inspect, plan, mutate, or call tools.',
         'The local runtime does not classify the request or choose tools for you.',
@@ -182,6 +180,8 @@ export function buildAgentMessages(
         '- Minimize token usage and tool output by avoiding redundant searches, repeated tests, and unnecessary logs—without sacrificing correctness or safety.',
         '- Priority order on conflict: (1) Layer 2 truthfulness, secret protection, and untrusted-content boundary > (2) Runtime execution mode, active tool set, and user approvals (mode changes belong to UI only) > (3) Latest explicit user instruction > (4) Layer 3 active domain/project policy then output format > (5) Layer 1 personalization (tone/depth only; never drops required format fields) > (6) Default style. Policy may narrow capability (e.g. authoritative source rules), never widen unavailable tools.',
         UNTRUSTED_CONTENT_SYSTEM_RULE,
+        ],
+        capabilities: [
         '## Layer 3 — Execution Mode, Active Capabilities & Workspace',
         `Execution mode: ${effectiveBehavior} (${noFolder ? 'no bound work folder' : 'bound work folder'}).`,
         '- For initial discovery, issue independent read-only searches and reads together in one model response, then decide from the combined results. Do not serialize independent background exploration.',
@@ -212,8 +212,9 @@ export function buildAgentMessages(
         ...selfUiLines,
         'Preserve useful findings and answer in the form best suited to the user request.',
         hasMutatingFileTools ? formatPatchFormatConstraints() : '',
-        memoryForPrompt,
-        activeSkillLayer3,
+        ],
+        project: memoryForPrompt,
+        tail: [
         // Message-dependent notes (UI path hints, multimodal, image catalog) live in the
         // turn context below; in the system prefix they broke cross-question caching.
         '',
@@ -223,9 +224,8 @@ export function buildAgentMessages(
         // The query-dependent workspace snapshot is in the turn context message, keeping
         // this system prefix byte-identical across turns for provider prompt caching.
         'The stable workspace overview (memory, folder tree, repository map) is in the "## Workspace context" message before the conversation history. Per-request retrieval hits, active task and TODO ledger arrive in the "## Turn context" message before the latest user request.',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+        ],
+      }, opts.systemPrompt),
     },
   ];
 
