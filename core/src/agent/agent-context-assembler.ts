@@ -362,14 +362,12 @@ export function prepareAgentContextForRequest(
     if (exactRequired) {
       exactCandidates.push(record);
     } else if (requestedForm === 'digest') {
-      const notes = input.todoLedger?.workingNotes
-        .filter((note) => note.supports.some((support) => support.includes(record.evidenceId)))
-        .map((note) => note.text) ?? [];
+      // formatTodoView already includes every note and its support IDs exactly once.
       referenceCandidates.push({
         record,
         text: evidenceReference(
           record,
-          notes.length ? `Model-authored digest: ${notes.join(' | ')}` : 'Digest requested; use linked working notes or evidence_read before a source-sensitive decision.',
+          'Digest requested; use linked working notes or evidence_read before a source-sensitive decision.',
         ),
       });
     } else {
@@ -414,18 +412,24 @@ export function prepareAgentContextForRequest(
   // so a long run keeps its latest failures/mutations instead of its oldest ones.
   const unseen = exactCandidates.filter((record) => !record.observedByModel);
   const seenNewestFirst = exactCandidates.filter((record) => record.observedByModel).reverse();
-  for (const record of [...unseen, ...seenNewestFirst]) {
+  // Reserve each required reference first; upgrading it replaces that cost.
+  const required = [...unseen, ...seenNewestFirst].map(record => {
+    const fallback = evidenceReference(record,
+      'selection_required: exact evidence exceeds this request admission budget; call evidence_read with a selector.',
+    );
+    const reserved = tok(`\n\n${fallback}`);
+    projectedTokens += reserved;
+    return { record, fallback, reserved };
+  });
+  for (const { record, fallback, reserved } of required) {
     const hint = matchingRetainHint(record, input.todoLedger);
     const exact = formatEvidenceEnvelope(record, selectedEvidenceBody(record, input.evidenceStore, hint));
-    const size = tok(exact);
-    if (projectedTokens + size <= targetTokens) {
+    const delta = tok(`\n\n${exact}`) - reserved;
+    if (delta <= 0 || projectedTokens + delta <= targetTokens) {
       blockById.set(record.evidenceId, exact);
-      projectedTokens += size;
+      projectedTokens += delta;
     } else {
-      blockById.set(record.evidenceId, evidenceReference(
-        record,
-        'selection_required: exact evidence exceeds this request admission budget; call evidence_read with a selector.',
-      ));
+      blockById.set(record.evidenceId, fallback);
     }
   }
 

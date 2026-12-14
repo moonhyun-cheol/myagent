@@ -61,6 +61,27 @@ try {
   assert.match(text, /PINNED_EXACT_BODY/);
   assert.match(text, /TEST_FAILURE_MUST_SURVIVE/);
   assert.match(text, new RegExp(old.evidenceId));
+  const digest = prepareAgentContextForRequest({
+    phase: 'retry', messages, userMessage: 'original request', evidenceStore: store,
+    todoLedger: { ...ledger, retainEvidence: [...ledger.retainEvidence, { evidenceId: old.evidenceId, form: 'digest' }] },
+  });
+  const copies = JSON.stringify(digest.messages).split(ledger.workingNotes[0].text).length - 1;
+  const crowded = new AgentEvidenceStore({ cqrRoot: root, runId: 'crowded' });
+  const candidates = Array.from({ length: 21 }, (_, i) => crowded.record({
+    tool: 'read_file', args: { path: `${i}.ts` }, ok: true,
+    output: 'z'.repeat(i === 20 ? 141_000 : 160_000),
+  }));
+  const limited = prepareAgentContextForRequest({
+    phase: 'retry', messages, userMessage: 'original request', evidenceStore: crowded, modelId: 'test-history',
+  });
+  const roomy = prepareAgentContextForRequest({
+    phase: 'work', messages, userMessage: 'original request', evidenceStore: crowded, modelId: 'test-history', forceRebuild: true,
+  });
+  assert.match(JSON.stringify(roomy.messages), /z{1000}/, 'admit original body when space permits');
+  assert.equal(copies, 1);
+  assert.ok(limited.usedTokens <= limited.budgetTokens * 0.40);
+  for (const record of candidates) assert.ok(limited.projectedEvidenceIds.includes(record.evidenceId));
+  assert.match(JSON.stringify(limited.messages), /selection_required/);
   assert.doesNotMatch(text, /x{10000}/, 'blind accumulated transcript must not survive rebuild');
   assert.equal(readFileSync(path.join(root, old.bodyFile), 'utf8'), 'old exact body', 'projection never deletes evidence');
   assert.ok(result.projectedEvidenceIds.includes(pinned.evidenceId));
