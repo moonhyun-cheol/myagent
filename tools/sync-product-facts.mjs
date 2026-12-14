@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveRulebookDocsDir, resolveRulebookRoot, rulebookMemoryFileRels } from './rulebook-paths.mjs';
+
 import { readRouteSources, ROUTES_DIR_REL } from './route-sources.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -74,20 +74,14 @@ for (const m of dispatch.matchAll(
 
 routes.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 
-const rulebookDocs = resolveRulebookDocsDir(root);
-const rulebookRoot = resolveRulebookRoot(root);
-
+// Keep the v1 layout shape, but never serialize a developer's local RULEBOOK link.
 const layout = {
   primary_ui: existsSync(path.join(root, 'ui/workspace')) ? 'ui/workspace' : null,
   shell: existsSync(path.join(root, 'shell/CqrPa.Shell')) ? 'shell/CqrPa.Shell' : null,
   core_src: existsSync(path.join(root, 'core/src')) ? 'core/src' : null,
   api_dispatch: existsSync(path.join(root, dispatchRel)) ? dispatchRel : null,
-  rulebook: rulebookDocs
-    ? path.relative(root, rulebookDocs).replace(/\\/g, '/')
-    : null,
-  rulebook_canonical: rulebookRoot
-    ? path.relative(root, rulebookRoot).replace(/\\/g, '/')
-    : null,
+  rulebook: null,
+  rulebook_canonical: null,
   agents_md: existsSync(path.join(root, 'AGENTS.md')) ? 'AGENTS.md' : null,
   ui_facts: existsSync(path.join(root, 'core/config/defaults/ui-facts.json'))
     ? 'core/config/defaults/ui-facts.json'
@@ -97,14 +91,12 @@ const layout = {
     : null,
 };
 
-const memoryFiles = ['AGENTS.md', ...rulebookMemoryFileRels(root)].filter((rel, i, arr) => arr.indexOf(rel) === i);
-
 const facts = {
   version: 1,
   generated_at: new Date().toISOString(),
   note: 'Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs',
   layout,
-  memory_files: memoryFiles,
+  memory_files: layout.agents_md ? [layout.agents_md] : [],
   api: {
     source: ROUTES_DIR_REL,
     roots: apiRoots,
