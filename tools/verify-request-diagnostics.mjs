@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {buildAgentContinuationSnapshot} from '../core/dist/agent/agent-continuation-snapshot.js';
+import {recordSessionContinuationSnapshot} from '../core/dist/agent/agent-run-meta.js';
+import {markLlmUsageTurnContinues} from '../core/dist/providers/llm-usage-log.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { currentRequestMessage } from '../core/dist/agent/agent-context-assembler.js';
+import { recordPromptRequest } from '../core/dist/agent/prompt-ledger.js';
+import { noteCut, inspectRequest } from '../core/dist/providers/request-diagnostics.js';
+import { fetchWithUsage, withLlmUsageContext } from '../core/dist/providers/llm-usage-log.js';
+import { readLlmUsageFinishRows, resetLlmUsageStoresForTest } from '../core/dist/providers/llm-usage-store.js';
+const root = mkdtempSync(path.join(os.tmpdir(),'request-check-'));
+const dir = path.join(root,'data/logs/llm-usage');
+process.env.MY_AGENT_LLM_USAGE_LOG_DIR = dir;
+process.env.MY_AGENT_LLM_USAGE_STORE = 'sqlite';
+process.env.MY_AGENT_LLM_USAGE_LOG = '1';
+const old = globalThis.fetch;
+globalThis.fetch = async () => Response.json({ choices:[{message:{content:'ok'}}],usage:{input_tokens:70,output_tokens:4,cached_tokens:15,cost:0.02} });
+try {
+  const base={step:1,elapsedMs:10,payloadChars:100,evidenceRefs:[],readPaths:[],mutatedPaths:[],originTurnId:'first'};
+  assert.equal(buildAgentContinuationSnapshot(base).requestTurnId,undefined);
+  recordSessionContinuationSnapshot(root,'verify',buildAgentContinuationSnapshot({...base,requestTurnId:'second'}));
+  const saved=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',`import {loadAgentRunMeta} from './core/dist/agent/agent-run-meta.js'; console.log(JSON.stringify(loadAgentRunMeta(process.argv[1],'verify').continuationSnapshot))`,root],{encoding:'utf8'}));
+  assert.equal(saved.requestTurnId,'second'); assert.equal(saved.originTurnId,'first');
+  assert.equal(recordSessionContinuationSnapshot(root,'verify',{...saved,requestTurnId:'bad id'}).continuationSnapshot.requestTurnId,undefined);
+  await Promise.all(['responses','messages','chat/completions'].map((wire,k) => withLlmUsageContext({turnId:`test-${k}`,turnLink:{}},async () => {
+    if(k===1) markLlmUsageTurnContinues(saved.originTurnId,saved.requestTurnId);
+    const text = 'PRIVATE'+k, system = [1,2,3].map(n=>`## Layer ${n} — PRIVATE`).join('\n');
+    const current = currentRequestMessage([{type:'text',text},{type:'image_url',image_url:{url:'PRIVATE'}}]);
+    const msgs = [{role:'user',content:text},{role:'user',content:'## Turn context (runtime)'},current];
+    const tool = {type:'function',function:{name:'tool'+k}};
+    noteCut('skill',100,k);
+    recordPromptRequest([{role:'system',content:system},...msgs],[tool]);
+    await Promise.resolve();
+    const body = k===0 ? {instructions:system,input:[...msgs.slice(0,2),{role:'user',content:[{type:'input_text',text},{type:'input_image'}]}],tools:[tool.function]} : k===1 ? {system:[{type:'text',text:system}],messages:[...msgs.slice(0,2),{role:'user',content:[{type:'text',text},{type:'image'}]}],tools:[tool.function]} : {messages:[{role:'system',content:system},...msgs],tools:[tool]};
+    const bad = inspectRequest({},msgs);
+    assert.equal(bad,undefined);
+    const probe = items=>inspectRequest({messages:items},items);
+    assert.equal(probe(msgs.slice(0,2)).current.status,'unmatched');
+    assert.equal(probe([...msgs.slice(0,2),{role:'user',content:text}]).current.status,'images_changed');
+    assert.equal(probe([...msgs,msgs[1]]).current.status,'order_changed');
+    assert.deepEqual(probe(msgs).missing,['tool'+k]);
+    const res = await fetchWithUsage('https://mock.invalid/'+wire,{method:'POST',body:JSON.stringify({...body,model:'test'})});
+    await res.text();
+  })));
+  await new Promise(r=>setTimeout(r,50));
+  const rows=readLlmUsageFinishRows(dir,0,Date.now()+1000);
+  assert.equal(rows.length,3);
+  for(const r of rows){
+    const k=Number(r.turn_id.at(-1)), d=r.request_diagnostic;
+    assert.equal(d.current.status,'matched'); assert.equal(d.current.matches,2);
+    assert.equal(d.images,1); assert.deepEqual(d.tools,['tool'+k]); assert.deepEqual(d.missing,[]);
+    assert.ok(d.layer_tokens_est.every(n=>n>0)); assert.ok(d.source_tokens_est.user>0);
+    assert.deepEqual(d.turn_cuts.skill,[100,k]); assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+    assert.equal(r.cached_tokens,15); assert.equal(r.provider_cost_usd,0.02);
+  }
+  const report=JSON.parse(execFileSync(process.execPath,['tools/request-diagnostics.mjs',root,'5','test-1'],{encoding:'utf8'}));
+  assert.equal(report.turn_id,'test-1'); assert.equal(report.cached_tokens,15);
+  assert.equal(report.previous_request_id,'second'); assert.equal(report.continues_turn_id,'first');
+  assert.ok(rows.filter(r=>r.turn_id!=='test-1').every(r=>!r.previous_request_id));
+  console.log('PASS: 3 concurrent wire formats, SQLite usage, CLI, privacy, mismatch and ordering');
+} finally { globalThis.fetch=old; resetLlmUsageStoresForTest(); rmSync(root,{recursive:true,force:true}); }

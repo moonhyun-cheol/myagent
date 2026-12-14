@@ -48,7 +48,7 @@ export interface AgentContextAssemblyResult {
 }
 
 // Process-local identity: survives object spread but never enters the JSON wire payload.
-const requestKey = Symbol('agent.currentRequest');
+import { requestKey } from '../providers/request-diagnostics.js';
 type RequestMessage = ChatMessage & { [requestKey]?: true };
 export function currentRequestMessage(content: ChatMessage['content']): RequestMessage {
   return { role: 'user', content, [requestKey]: true };

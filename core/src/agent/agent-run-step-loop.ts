@@ -310,6 +310,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       lastModelOutput: state.lastModelOutput || state.answerBuf.trim(),
       resumeCount: state.resumeCount,
       originTurnId: state.originTurnId ?? currentLlmUsageTurnId(),
+      requestTurnId: currentLlmUsageTurnId(),
       pathFingerprints: fingerprintWorkspacePaths(state.opts.workspaceRoot, [
         ...state.mutatedPathsThisRun,
         ...state.successfulReadsThisRun,

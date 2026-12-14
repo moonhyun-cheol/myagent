@@ -818,7 +818,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     live.priorElapsedMs = Math.max(0, snap?.elapsedMs ?? cp?.runtime?.elapsedMs ?? 0);
     // Usage page: this question's calls are shown inside the question that started the chain.
     live.originTurnId = snap?.originTurnId;
-    markLlmUsageTurnContinues(snap?.originTurnId);
+    markLlmUsageTurnContinues(snap?.originTurnId, snap?.requestTurnId);
     live.pendingContinuation = null;
     live.continuationOwner = true;
     pushThought(
@@ -957,7 +957,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     apiToolsTimeoutMs,
   };
   stepState = state;
-  if (sessionContinuity) markLlmUsageTurnContinues(continuationSnapshot?.originTurnId);
+  if (sessionContinuity) markLlmUsageTurnContinues(continuationSnapshot?.originTurnId, continuationSnapshot?.requestTurnId);
 
   try {
     return await runAgentStepLoop(state);
@@ -985,6 +985,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
         step: live.priorSteps + live.steps,
         resumeCount: live.resumeCount,
         originTurnId: live.originTurnId ?? currentLlmUsageTurnId(),
+        requestTurnId: currentLlmUsageTurnId(),
         readPaths: [...live.successfulReadsThisRun],
         mutatedPaths: [...live.mutatedPathsThisRun, ...live.sessionMutatedPaths],
         unresolvedFailures: recentFailures,

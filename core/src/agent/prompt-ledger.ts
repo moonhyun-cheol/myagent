@@ -103,6 +103,7 @@ export interface PromptCutInfo {
   detail?: string;
 }
 
+import { noteCut, noteSource } from '../providers/request-diagnostics.js';
 const reportedCuts = new WeakMap<ChatRun, Set<string>>();
 let cutListener: ((id: PromptFragmentId, info: PromptCutInfo) => void) | null = null;
 
@@ -116,6 +117,7 @@ export function setPromptCutListener(listener: ((id: PromptFragmentId, info: Pro
  * per run, since request builders run again every step.
  */
 export function reportPromptCut(id: PromptFragmentId, info: PromptCutInfo): void {
+  noteCut(id, info.original, info.kept);
   try { cutListener?.(id, info); } catch { /* observers never change the prompt */ }
   const run = currentChatRun();
   if (!run) return;
@@ -216,11 +218,12 @@ const requestCounters = new WeakMap<ChatRun, number>();
 /** Record the per-section size of one model request in the run ledger (no-op outside a run). */
 export function recordPromptRequest(messages: ChatMessage[], tools: unknown[] = [], kind: 'tools' | 'answer' = 'tools'): void {
   const run = currentChatRun();
-  if (!run) return;
   try {
+    const s = measurePromptRequest(messages, tools);
+    noteSource(messages, tools, s);
+    if (!run) return;
     const n = (requestCounters.get(run) ?? 0) + 1;
     requestCounters.set(run, n);
-    const s = measurePromptRequest(messages, tools);
     recordChatRunEvent('prompt', { n, kind, ...s }, run);
   } catch { /* size accounting never changes a request */ }
 }

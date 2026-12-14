@@ -1,5 +1,6 @@
 /** Local, body-free accounting at the actual HTTP-attempt boundary. Not telemetry. */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { diagnosticScope, inspectRequest } from './request-diagnostics.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,7 +23,7 @@ export interface LlmUsageContext {
    * an earlier question's stored run, later rows carry `continues_turn_id` so the usage page can
    * show them inside that question.
    */
-  turnLink?: { continuesTurnId?: string };
+  turnLink?: { continuesTurnId?: string; previousRequestId?: string };
   runId?: string;
   providerId?: string;
   purpose?: LlmUsagePurpose;
@@ -46,7 +47,8 @@ export function createLlmUsageCollector(): { collect: (usage: CollectedLlmUsage)
 }
 const context = new AsyncLocalStorage<LlmUsageContext>();
 export function withLlmUsageContext<T>(value: LlmUsageContext, work: () => T): T {
-  return context.run({ ...context.getStore(), ...value }, work);
+  const parent = context.getStore();
+  return context.run({ ...parent, ...value }, () => diagnosticScope(work, !parent || (value.turnId !== undefined && value.turnId !== parent.turnId)));
 }
 /** Current chat session id (agent runs), used only for OpenRouter sticky-routing pins. */
 export function currentLlmUsageSessionId(): string | undefined {
@@ -57,11 +59,12 @@ export function currentLlmUsageTurnId(): string | undefined {
   return id(context.getStore()?.turnId);
 }
 /** Marks the current turn as a continuation of `originTurnId` (same id or no turn holder = no-op). */
-export function markLlmUsageTurnContinues(originTurnId: string | undefined): void {
+export function markLlmUsageTurnContinues(originTurnId: string | undefined, previous?: string): void {
   const ctx = context.getStore();
   const origin = id(originTurnId);
   if (!ctx?.turnLink || !origin || origin === ctx.turnId) return;
   ctx.turnLink.continuesTurnId = origin;
+  ctx.turnLink.previousRequestId = previous !== ctx.turnId ? id(previous) : undefined;
 }
 
 type Wire = 'chat' | 'responses' | 'messages';
@@ -429,6 +432,7 @@ export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1
     version: 1, call_id: callId, started_at: new Date(started).toISOString(),
     session_id: id(ctx?.sessionId), turn_id: id(ctx?.turnId), run_id: id(ctx?.runId), provider_id: id(ctx?.providerId), step,
     continues_turn_id: id(ctx?.turnLink?.continuesTurnId),
+    previous_request_id: id(ctx?.turnLink?.previousRequestId),
     wire_api: wire, purpose: resolvePurpose(new URL(url).pathname, ctx, id(body.model)), model: id(body.model), stream, attempt,
     ...(ctx?.probe === true ? { probe: true } : {}),
     endpoint_hash: createHash('sha256').update(new URL(url).origin + new URL(url).pathname).digest('hex').slice(0, 24),
@@ -439,6 +443,7 @@ export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1
     max_completion_tokens: token(body.max_completion_tokens) ?? null,
     max_tokens: token(body.max_tokens) ?? null,
     input_items: items.length, tool_count: Array.isArray(body.tools) ? body.tools.length : 0,
+    request_diagnostic: inspectRequest(body, items, !ctx?.probe && (!ctx?.purpose || ctx.purpose === 'chat')),
     instructions_chars: typeof body.instructions === 'string' ? body.instructions.length : 0,
     // Content hashes only (never content): diffs consecutive requests to find the item that
     // broke the cached prompt prefix.

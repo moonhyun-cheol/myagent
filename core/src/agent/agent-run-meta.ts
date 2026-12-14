@@ -199,7 +199,8 @@ function normalizeMeta(raw: Partial<AgentRunMeta> | null | undefined): AgentRunM
     if (snapshot.version === 1 && Number.isFinite(snapshot.step)) {
       const pathFingerprints = normalizePathFingerprints(snapshot.pathFingerprints);
       const originTurnId = normalizeOriginTurnId(snapshot.originTurnId);
-      const { pathFingerprints: _rawFingerprints, originTurnId: _rawOrigin, ...snapshotRest } = snapshot;
+      const requestTurnId = normalizeOriginTurnId(snapshot.requestTurnId);
+      const { pathFingerprints: _rawFingerprints, originTurnId: _rawOrigin, requestTurnId: _rawRequest, ...snapshotRest } = snapshot;
       out.continuationSnapshot = {
         ...snapshotRest,
         at: typeof snapshot.at === 'string' ? snapshot.at : new Date().toISOString(),
@@ -224,6 +225,7 @@ function normalizeMeta(raw: Partial<AgentRunMeta> | null | undefined): AgentRunM
           : {}),
         ...(pathFingerprints ? { pathFingerprints } : {}),
         ...(originTurnId ? { originTurnId } : {}),
+        ...(requestTurnId ? { requestTurnId } : {}),
       };
     }
   }

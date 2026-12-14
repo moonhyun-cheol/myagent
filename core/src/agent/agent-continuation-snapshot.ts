@@ -24,6 +24,8 @@ export interface AgentContinuationSnapshot {
    * (active_task resume_run) is shown inside that question on the usage page.
    */
   originTurnId?: string;
+  /** Last request that owned this snapshot, not necessarily the chain root. */
+  requestTurnId?: string;
   /**
    * Disk fingerprint (`size:mtimeMs`) of read/mutated paths when the snapshot was taken.
    * A resume seeds read_before_write only for paths whose fingerprint still matches.
@@ -46,6 +48,7 @@ export interface AgentContinuationSnapshotInput {
   resumeCount?: number;
   pathFingerprints?: Record<string, string>;
   originTurnId?: string;
+  requestTurnId?: string;
   now?: string;
 }
 
@@ -117,6 +120,7 @@ export function buildAgentContinuationSnapshot(
   const resumeCount = Math.max(0, Math.trunc(Number(input.resumeCount) || 0));
   const pathFingerprints = normalizePathFingerprints(input.pathFingerprints);
   const originTurnId = normalizeOriginTurnId(input.originTurnId);
+  const requestTurnId = normalizeOriginTurnId(input.requestTurnId);
   return {
     version: 1,
     at: input.now ?? new Date().toISOString(),
@@ -134,6 +138,7 @@ export function buildAgentContinuationSnapshot(
     ...(resumeCount ? { resumeCount } : {}),
     ...(pathFingerprints ? { pathFingerprints } : {}),
     ...(originTurnId ? { originTurnId } : {}),
+    ...(requestTurnId ? { requestTurnId } : {}),
   };
 }
 
