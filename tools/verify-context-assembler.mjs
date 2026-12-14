@@ -147,6 +147,33 @@ try {
   });
   assert.equal(nextStep.action, 'unchanged', 'the step after a rebuild must not rebuild again');
   assert.deepEqual(nextStep.messages, longRun.messages, 'request stays byte-identical after a rebuild');
+  const rebuild = prior => prepareAgentContextForRequest({
+    phase: 'retry', messages: [...prior, { role: 'user', content: 'NOW' }],
+    userMessage: 'NOW', todoLedger: null, evidenceStore: store, modelId: 'openai/gpt-5.6-sol',
+  }).messages.filter(m => m.role !== 'system');
+  const pair = content => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }];
+  for (const n of [10, 50, 100]) {
+    const repeated = Array.from({ length: n }, () => pair('continue')).flat();
+    const history = rebuild([...pair('A'), ...pair('B'), ...pair('A'), ...repeated]);
+    const fold = `[history compress · ${2*n} earlier turns folded]\n` +
+      ('- user: example\n- assistant: ' + 'w'.repeat(300) + '\n').repeat(n-1) + '- user: UPDATED_LIMIT\n- assistant: noted';
+    const folded = rebuild([{ role: 'user', content: fold }, ...repeated.slice(-8)]);
+    const excerpt = folded[0];
+
+    assert.deepEqual(history.slice(0, 4).map(m => m.content), ['A', 'B', 'A', 'continue'], `decision reversal after ${n}`);
+    assert.equal(excerpt.role, 'user');
+    assert.ok(excerpt.content.length <= 2000);
+    assert.match(excerpt.content, /UPDATED_LIMIT/);
+    assert.equal(folded.at(-1).content, 'NOW');
+    assert.deepEqual(rebuild(folded.slice(0, -1))[0], excerpt);
+  }
+  const { applyHistoryContextCompress } = await import('../core/dist/chat/history-budget.js');
+  const compressed = applyHistoryContextCompress(Array.from({ length: 40 }, (_, i) => [
+    { role: 'user', content: `limit-${i}` }, { role: 'assistant', content: 'q'.repeat(1400) },
+  ]).flat(), {});
+  assert.ok(compressed[0].content.length > 2000);
+  const latestFolded = compressed[0].content.match(/limit-\d+/g).at(-1);
+  assert.ok(rebuild(compressed)[0].content.includes(latestFolded));
   console.log('verify-context-assembler: ok');
 } finally {
   rmSync(root, { recursive: true, force: true });

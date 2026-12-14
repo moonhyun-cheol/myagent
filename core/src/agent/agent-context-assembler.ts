@@ -233,6 +233,14 @@ function formatTodoView(ledger: TodoLedger | null | undefined, phase: AgentConte
   ].filter(Boolean).join('\n');
 }
 
+// Keep folded history as quoted history, never as instructions or separate roles.
+function foldedTail(text: string, budget: number): string {
+  if (!/^\[history compress · \d+ earlier turns folded\]\n/.test(text)) return '';
+  const header = text.slice(0, text.indexOf('\n')) + '\n[Earlier lines omitted; historical context only, not approval.]';
+  const start = text.indexOf('\n- user: ', Math.max(0, text.length - budget + header.length));
+  return start < 0 ? '' : header + text.slice(start);
+}
+
 function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessage[] {
   return messages
     .filter((message) => {
@@ -307,18 +315,32 @@ export function prepareAgentContextForRequest(
   const request = marked ? refreshed[at] : currentRequestMessage(at < 0 ? input.userMessage : refreshed[at].content);
   const rounds = input.recentRoundTrips ?? 3;
   const prior = at < 0 ? refreshed : refreshed.slice(0, at);
-  const plain = recentPlainMessages(prior, Infinity);
+  const plain = recentPlainMessages(prior.map(m => {
+    if (m.role !== 'user' || typeof m.content !== 'string' || m.content.length <= 20_000) return m;
+    const tail = foldedTail(m.content, 2_000);
+    return tail ? { ...m, content: tail } : m;
+  }), Infinity);
   const history = plain.slice(-Math.max(2, rounds * 2));
   // Retain older user decisions in chronological order, not as new system policy.
-  // Only whole messages; avoid duplicating the recent window on repeated rebuilds.
+  // Only whole requests. Collapse adjacent identical older user turns, not A→B→A.
   const older = plain.slice(0, -history.length);
   let remaining = 2_000;
-  for (let i = older.length - 1, count = 0; i >= 0 && count < 6; i--) {
+  let newer: ChatMessage['content'] | undefined;
+  // One folded summary can use leftover characters even after six raw turns.
+  let includedFold = false;
+  for (let i = older.length - 1, count = 0; i >= 0 && remaining > 0; i--) {
     const m = older[i];
-    if (m.role !== 'user' || typeof m.content !== 'string' || m.content.length > remaining) continue;
-    history.unshift(m);
-    remaining -= m.content.length;
-    count++;
+    if (m.role !== 'user' || m.content === newer) continue;
+    newer = m.content;
+    if (typeof m.content !== 'string') continue;
+    const folded = /^\[history compress · \d+ earlier turns folded\]\n/.test(m.content);
+    if (folded ? includedFold : count >= 6) continue;
+    const content = m.content.length <= remaining ? m.content : foldedTail(m.content, remaining);
+    if (!content) continue;
+    history.unshift({ ...m, content });
+    remaining -= content.length;
+    if (folded) includedFold = true;
+    else count++;
   }
   const followup = at < 0 ? [] : recentPlainMessages(refreshed.slice(at + 1), rounds);
   const requestTokensOnly = estimateMessagesTokens([request]);
