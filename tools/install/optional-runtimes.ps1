@@ -243,6 +243,8 @@ function Test-OptionalRuntimeSelected {
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$Id
   )
+  # PowerShell treats $id and $Id as the same variable. Preserve the query before iterating.
+  $requestedIds = @(Expand-OptionalRuntimeId $Id)
   $doc = Read-OptionalRuntimeSelection $Root
   $selected = New-Object System.Collections.Generic.List[string]
   if ($doc) {
@@ -256,8 +258,8 @@ function Test-OptionalRuntimeSelected {
       if ($id -and -not $selected.Contains($id)) { [void]$selected.Add($id) }
     }
   }
-  foreach ($id in @(Expand-OptionalRuntimeId $Id)) {
-    if ($selected -contains $id) { return $true }
+  foreach ($candidate in $requestedIds) {
+    if ($selected -contains $candidate) { return $true }
   }
   return $false
 }

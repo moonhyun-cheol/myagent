@@ -47,9 +47,7 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
   const refresh = useCallback(async () => {
     const next = await fetchOptionalRuntimes();
     setDoc(next);
-    setPicked(
-      Object.fromEntries(next.optionals.map((item) => [item.id, !item.installed])),
-    );
+    setPicked({});
   }, []);
 
   useEffect(() => {
@@ -57,6 +55,12 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
       setMessage(error instanceof Error ? error.message : '기능 목록을 불러오지 못했습니다.');
     });
   }, [refresh]);
+
+  useEffect(() => {
+    if (!doc?.busy) return;
+    const timer = setTimeout(() => void refresh().catch(() => setMessage('설치 상태 확인 실패')), 3000);
+    return () => clearTimeout(timer);
+  }, [doc, refresh]);
 
   const installPicked = async (items: OptionalRuntimeStatusItem[]) => {
     const ids = items.filter((item) => picked[item.id] && !item.installed).map((item) => item.id);
@@ -91,7 +95,7 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-ink px-8 py-7">
       <header className="mb-6 pr-12">
-        <h2 className="text-xl font-semibold">기능</h2>
+        <h2 className="text-xl font-semibold">추가 기능</h2>
         <p className="mt-1 text-sm text-muted">
           기본 기능은 이미 들어 있습니다. 이름을 누르면 무엇을 하는지, 언제 받으면 되는지를 짧게 보여 줍니다.
         </p>
@@ -112,7 +116,7 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
           <button
             type="button"
             data-testid="features-install-selected"
-            disabled={readOnly || Boolean(busyId) || missing.length === 0}
+            disabled={readOnly || doc?.busy || Boolean(busyId) || !missing.some(item => picked[item.id])}
             onClick={() => void installPicked(optionals)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -126,7 +130,8 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
                 type="checkbox"
                 data-testid={`feature-check-${item.id}`}
                 checked={item.installed ? true : Boolean(picked[item.id])}
-                disabled={readOnly || item.installed || Boolean(busyId)}
+                aria-label={item.label}
+                disabled={readOnly || doc?.busy || item.installed || Boolean(busyId)}
                 onChange={(event) => {
                   setPicked((current) => ({ ...current, [item.id]: event.target.checked }));
                   setOpenId(item.id);
@@ -147,7 +152,7 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs text-muted">
-                      <MinusCircle size={14} /> 미설치
+                      <MinusCircle size={14} /> {doc?.busy ? '설치 작업 중' : item.id === 'markitdown' && doc?.readerExternal ? '외부 경로 감지' : item.selected || (item.id === 'markitdown' && doc?.readerBroken) ? '재설치 필요' : '미설치'}
                     </span>
                   )}
                 </div>

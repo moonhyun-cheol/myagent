@@ -1,6 +1,17 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+& {
+  . (Join-Path $root 'tools/install/optional-runtimes.ps1')
+  function Read-OptionalRuntimeSelection { return $null }
+  function Get-DefaultOptionalRuntimeIds { return @('ast_grep') }
+  if (Test-OptionalRuntimeSelected $root 'markitdown') { throw 'Default selected unrelated runtime' }
+  if (-not (Test-OptionalRuntimeSelected $root 'ast_grep')) { throw 'Missing default' }
+  function Read-OptionalRuntimeSelection { return @{ selected = @('playwright','markitdown') } }
+  if (Test-OptionalRuntimeSelected $root 'ast_grep') { throw 'Saved selection ignored' }
+  if (-not (Test-OptionalRuntimeSelected $root 'playwright')) { throw 'Missing saved selection' }
+  if (-not (Test-OptionalRuntimeSelected $root 'oss_sidecars')) { throw 'Missing group match' }
+}
 $files = @(
   'tools/bootstrap-oss-sidecars.ps1',
   'tools/bootstrap-markitdown-if-needed.ps1',

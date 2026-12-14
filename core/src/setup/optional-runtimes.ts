@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { resolveBundledMarkitdownBinary } from '../sidecars/oss-paths.js';
 
 export const OPTIONAL_RUNTIME_IDS = ['playwright', 'ffmpeg', 'markitdown', 'repomix', 'ast_grep'] as const;
 export type OptionalRuntimeId = (typeof OPTIONAL_RUNTIME_IDS)[number];
@@ -96,7 +97,7 @@ export function loadOptionalRuntimeSelection(cqrRoot: string): OptionalRuntimeSe
     return emptySelection(cqrRoot);
   }
   try {
-    const doc = JSON.parse(readFileSync(fp, 'utf8')) as Partial<OptionalRuntimeSelection>;
+    const doc = JSON.parse(readFileSync(fp, 'utf8').replace(/^\uFEFF/, '')) as Partial<OptionalRuntimeSelection>;
     const selected = [
       ...new Set(
         (Array.isArray(doc.selected) ? doc.selected : []).flatMap((id) =>
@@ -129,7 +130,11 @@ export function saveOptionalRuntimeSelection(
   };
   const dest = selectionPath(cqrRoot);
   mkdirSync(path.dirname(dest), { recursive: true });
-  writeFileSync(dest, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+  // Keep the original installer diagnostics; update only the user's selection.
+  const prior = existsSync(dest) ? JSON.parse(readFileSync(dest, 'utf8').replace(/^\uFEFF/, '')) : {};
+  const temp = `${dest}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify({ ...prior, ...doc, version: prior.version ?? doc.version }, null, 2)}\n`, 'utf8');
+  renameSync(temp, dest);
   return doc;
 }
 
@@ -158,6 +163,22 @@ export function describeOptionalRuntimes(cqrRoot: string): {
     };
   });
   return { catalog, selection, optionals };
+}
+
+function documentReaderWorks(root: string): Promise<boolean> {
+  const exe = path.join(root, 'runtime/oss-sidecars/venv/Scripts/markitdown.exe');
+  return new Promise((resolve) => {
+    execFile(exe, ['--help'], { windowsHide: true, timeout: 15000 }, err => resolve(!err));
+  });
+}
+
+export async function optionalRuntimeStatus(root: string) {
+  const doc = describeOptionalRuntimes(root);
+  const reader = doc.optionals.find(item => item.id === 'markitdown');
+  const external = !reader?.installed && !!resolveBundledMarkitdownBinary(process.env, root);
+  const broken = reader?.installed && !installLock && !await documentReaderWorks(root);
+  if (reader && broken) reader.installed = false;
+  return { ...doc, busy: !!installLock, readerExternal: external, readerBroken: !!broken };
 }
 
 function powershellExe(): string {
@@ -229,17 +250,21 @@ export async function installOptionalRuntimes(
     const installed: string[] = [];
     for (const id of wanted) {
       const item = catalog.optional_runtimes.find((entry) => entry.id === id);
-      const rel = item?.bootstrap ?? `tools/bootstrap-${id}-if-needed.ps1`;
-      const script = path.join(cqrRoot, ...rel.split('/'));
-      const result = await runPowershellFile(cqrRoot, script, ['-Root', cqrRoot]);
-      logs.push(result.log || `${id} exit ${result.code}`);
-      if (!result.ok) {
-        return { ok: false, installed, log: logs.join('\n').slice(-4000) };
+      if (!item?.markers?.length) return { ok: false, installed, log: '설치 정보를 확인할 수 없습니다.' };
+      const script = path.join(cqrRoot, 'tools', `bootstrap-${id.replace('_', '-')}-if-needed.ps1`);
+      const args = ['-Root', cqrRoot];
+      if (id === 'markitdown' && !markersMissing(cqrRoot, item.markers).length && !await documentReaderWorks(cqrRoot)) {
+        args.push('-Repair');
       }
+      const result = await runPowershellFile(cqrRoot, script, args);
+      logs.push(result.log || `${id} exit ${result.code}`);
+      if (!result.ok || markersMissing(cqrRoot, item.markers).length || (id === 'markitdown' && !await documentReaderWorks(cqrRoot))) {
+        return { ok: false, installed, log: `${item.label} 설치를 확인하지 못했습니다. 인터넷 연결과 설치 권한을 확인하고 다시 시도하세요.` };
+      }
+      saveOptionalRuntimeSelection(cqrRoot, [...loadOptionalRuntimeSelection(cqrRoot).selected, id]);
       installed.push(id);
     }
-    const prev = loadOptionalRuntimeSelection(cqrRoot);
-    saveOptionalRuntimeSelection(cqrRoot, [...prev.selected, ...installed]);
+
     return { ok: true, installed, log: logs.join('\n').slice(-4000) };
   })();
   installLock = work;

@@ -23,6 +23,7 @@ import { SettingsGeneralPage } from './SettingsGeneralPage';
 import { SettingsMcpPage } from './SettingsMcpPage';
 import { SettingsPluginsPage } from './SettingsPluginsPage';
 import { SettingsSkillsPage } from './SettingsSkillsPage';
+import { SettingsFeaturesPage } from './SettingsFeaturesPage';
 import { SettingsSshPage } from './SettingsSshPage';
 import { SettingsUsagePage } from './SettingsUsagePage';
 import { SettingsWorkspacePage } from './SettingsWorkspacePage';
@@ -113,6 +114,14 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
         onOpenSsh={() => onSectionChange('ssh')}
       />
     ),
+  },
+  {
+    id: 'features',
+    group: '확장',
+    label: '추가 기능',
+    icon: PuzzlePiece,
+    keywords: ['설치', '영상', '브라우저', '엑셀', 'PPT', '메일', 'MarkItDown', '코드 검색'],
+    render: ({ readOnly }) => <SettingsFeaturesPage readOnly={readOnly} />,
   },
   {
     id: 'skills',

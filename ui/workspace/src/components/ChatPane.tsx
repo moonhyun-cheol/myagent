@@ -1489,8 +1489,34 @@ export function ChatPane() {
 
   const canSend = (!!draft.trim() || pendingAttachments.length > 0 || messageReferences.length > 0) && !pasting;
 
-  const submit = () => {
-    if (!canSend) return;
+  const checkingReader = useRef(false);
+  const [readerNotice, setReaderNotice] = useState('');
+  const composerSnapshot = useRef({ draft, messageReferences, pendingAttachments, activeSessionId, activeProjectId, selectedModel });
+  useEffect(() => {
+    composerSnapshot.current = { draft, messageReferences, pendingAttachments, activeSessionId, activeProjectId, selectedModel };
+    setReaderNotice('');
+  }, [draft, messageReferences, pendingAttachments, activeSessionId, activeProjectId, selectedModel]);
+
+  const submit = async () => {
+    if (!canSend || checkingReader.current) return;
+    if (!isSelectedMediaModel && pendingAttachments.some(a => /\.(xlsx?|xlsm|pptx|msg|eml|epub)$/i.test(a.name))) {
+      const snapshot = composerSnapshot.current;
+      const unchanged = () => chatPaneRef.current && composerSnapshot.current === snapshot
+        && useWorkspaceStore.getState().activeSessionId === activeSessionId
+        && useWorkspaceStore.getState().pendingAttachments === pendingAttachments;
+      checkingReader.current = true;
+      setReaderNotice('문서 읽기 기능 확인 중…');
+      try {
+        const { ensureDocumentReader } = await import('../lib/ensureDocumentReader');
+        const ready = await ensureDocumentReader(() => Boolean(unchanged()), setReaderNotice);
+        if (!ready || !unchanged()) return;
+      } catch (error) {
+        if (unchanged()) setReaderNotice(error instanceof Error ? error.message : '문서 읽기 기능 확인 실패');
+        return;
+      } finally {
+        checkingReader.current = false;
+      }
+    }
     const referenceContext = messageReferences
       .map((reference, index) =>
         `[참조 메시지 ${index + 1} · ${reference.role === 'user' ? '사용자' : '모델'}]\n${reference.text}`,
@@ -2539,6 +2565,7 @@ export function ChatPane() {
                 ))}
               </div>
             ) : null}
+            {readerNotice && <p role="status" className="px-3 py-1 text-xs text-muted">{readerNotice}</p>}
             {pendingAttachments.length > 0 ? (
               <div className="composer-attachments flex gap-2 overflow-x-auto px-3 pb-1 pt-2" aria-label="첨부 파일">
                 {pendingAttachments.map((a, index) => (

@@ -766,6 +766,9 @@ export interface OptionalRuntimeStatusItem {
 }
 
 export interface OptionalRuntimesPayload {
+  busy: boolean;
+  readerExternal: boolean;
+  readerBroken: boolean;
   catalog: {
     core_features: OptionalRuntimeCatalogFeature[];
     license_features: OptionalRuntimeCatalogFeature[];
@@ -790,7 +793,7 @@ export async function installOptionalRuntimes(ids: string[]): Promise<{
   const res = await fetch('/setup/optional-runtimes/install', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
+    body: JSON.stringify({ ids, confirmed: true }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || data.error || `기능 설치 실패 (${res.status})`);

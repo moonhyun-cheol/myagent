@@ -44,7 +44,7 @@ function prepareMarkitdown(opts: MarkitdownOpts): { bin: string; file: string } 
       ok: false,
       engine: 'markitdown',
       summaryKo:
-        'markitdown이 없습니다. install/START가 runtime/oss-sidecars에 설치하거나 `pip install markitdown` 후 재시도하세요.',
+        '설정 → 추가 기능에서 엑셀·PPT·메일 문서 읽기를 설치한 후 다시 시도하세요.',
       artifacts: [],
       mutations: [],
       evidence: [],
