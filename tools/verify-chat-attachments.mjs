@@ -159,6 +159,27 @@ try {
   assert.match(memo, /C3 = \[C2 셀과 같은 공유 수식\] → 저장된 계산값 없음/);
   assert.match(memo, /오류 값 셀: D2\(#DIV\/0!\)/);
   assert.match(memo, /NaN이나 빈칸/);
+  // Without MarkItDown (default install) the xlsx body fails, but the jszip-only structure memo still reaches the model.
+  const bareRoot = path.join(root, 'no-markitdown');
+  mkdirSync(bareRoot, { recursive: true });
+  const xlsxDoc = docs.saveFile(session.id, 'order.xlsx', await minimalXlsx());
+  const savedPath = process.env.PATH;
+  const savedPin = process.env.MY_AGENT_MARKITDOWN_BIN;
+  process.env.PATH = '';
+  delete process.env.MY_AGENT_MARKITDOWN_BIN;
+  let bareCtx;
+  try {
+    bareCtx = await buildAttachmentContext([xlsxDoc.id], docs, session.id, 12000, { cqrRoot: bareRoot });
+  } finally {
+    process.env.PATH = savedPath;
+    if (savedPin !== undefined) process.env.MY_AGENT_MARKITDOWN_BIN = savedPin;
+  }
+  assert.match(bareCtx, /읽기 상태: 본문 추출 실패 — MarkItDown 변환 실패 \(MARKITDOWN_NOT_FOUND\)/);
+  assert.match(bareCtx, /설정 → 추가 기능/);
+  assert.match(bareCtx, /구조 메모만 읽었습니다/);
+  assert.match(bareCtx, /C2 = A2\*B2 → 1860/);
+  assert.match(bareCtx, /Secret\(숨김\)/);
+  assert(!bareCtx.includes('이 파일의 내용은 확인되지 않았습니다'));
   assert.equal(await describeOfficeStructure(Buffer.from('not a zip'), 'broken.xlsx'), null);
   assert.equal(await describeOfficeStructure(Buffer.from('plain'), 'notes.txt'), null);
 

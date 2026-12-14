@@ -121,6 +121,8 @@ type AttachmentEntry =
       storedPath: string;
       state: 'failed' | 'empty';
       reason: string;
+      /** Structure memo that was still readable without the body converter (e.g. xlsx without MarkItDown). */
+      notes?: string;
     }
   | {
       kind: 'text';
@@ -151,6 +153,14 @@ function renderAttachmentEntry(entry: AttachmentEntry, shown: number): string {
   if (entry.kind === 'note') return `${[...head, entry.note].join('\n')}\n`;
   if (entry.kind === 'failed') {
     const label = entry.state === 'empty' ? '읽기 상태: 글자 없음' : '읽기 상태: 본문 추출 실패';
+    if (entry.notes) {
+      return `${[
+        ...head,
+        `${label} — ${entry.reason}`,
+        '본문은 확인되지 않았고 아래 구조 메모만 읽었습니다. 구조 메모에 있는 내용만 근거로 답하고, 본문이 필요한 부분은 확인하지 못했다고 밝히세요.',
+        entry.notes,
+      ].join('\n')}\n`;
+    }
     return `${[
       ...head,
       `${label} — ${entry.reason}`,
@@ -290,11 +300,13 @@ export async function buildAttachmentContext(
           notes,
         });
       } else {
+        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
         entries.push({
           kind: 'failed',
           ...base,
           state: 'failed',
           reason: `MarkItDown 변환 실패 (${result.error ?? 'UNKNOWN'}). ${result.summaryKo}`,
+          notes,
         });
       }
     } else if (isTextLikeAttachment(name, mime)) {

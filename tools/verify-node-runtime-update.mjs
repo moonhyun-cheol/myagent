@@ -96,6 +96,18 @@ try {
   assert.match(logText(), /node_update: not needed/);
   ok('already on the pin: staged copy removed, runtime untouched');
 
+  // 3b. On the pin but npm missing (node.exe-only copy) -> reinstalled from the staged copy.
+  rmSync(path.join(nodeDir, 'node_modules'), { recursive: true, force: true });
+  stage();
+  r = apply();
+  assert.equal(r.code, 0, r.out);
+  assert.equal(nodeVersion(), pin);
+  assert.match(npmVersion(), /^\d+\.\d+\.\d+$/);
+  assert.equal(existsSync(staged), false);
+  assert.deepEqual(leftovers(), []);
+  assert.match(logText(), /has no npm; reinstalling it from the staged copy/);
+  ok(`on the pin without npm: reinstalled, npm ${npmVersion()}`);
+
   // 4. Staged copy that is not this release's pin is never installed (no downgrade).
   oldRuntime();
   stage();

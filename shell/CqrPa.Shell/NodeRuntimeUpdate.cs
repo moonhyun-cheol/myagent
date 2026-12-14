@@ -54,14 +54,19 @@ internal static class NodeRuntimeUpdate
             pin = ReadPinnedVersion(root);
             stagedVersion = ProductVersion(Path.Combine(staged, "node.exe"));
             installedVersion = ProductVersion(Path.Combine(nodeDir, "node.exe"));
+            // Same version but npm missing (e.g. a copy made with node.exe only): reinstall
+            // from the staged copy so the optional-feature installers that need npm work again.
+            var npmPresent = NpmPresent(nodeDir);
             // Never downgrade or install a copy that does not match this release's pin.
-            if (pin is null || stagedVersion != pin || installedVersion == pin)
+            if (pin is null || stagedVersion != pin || (installedVersion == pin && npmPresent))
             {
                 ShellStartupLog.Write(
                     $"node_update: not needed installed={installedVersion ?? "-"} staged={stagedVersion ?? "-"} pin={pin ?? "-"}; removing the staged copy");
                 CleanupAfter(root, staged, nextDir, prevDir);
                 return Outcome.NotNeeded;
             }
+            if (installedVersion == pin)
+                ShellStartupLog.Write($"node_update: runtime\\node {pin} has no npm; reinstalling it from the staged copy");
 
             var state = ReadState(root);
             var attempts = state.Version == stagedVersion ? state.Attempts : 0;
@@ -188,6 +193,9 @@ internal static class NodeRuntimeUpdate
         var version = FileVersionInfo.GetVersionInfo(exe).ProductVersion?.Trim();
         return string.IsNullOrWhiteSpace(version) ? null : version.TrimStart('v');
     }
+
+    private static bool NpmPresent(string nodeDir) =>
+        File.Exists(Path.Combine(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"));
 
     private static string StatePath(string root) =>
         Path.Combine(root, "data", "runtime", "node-update-state.json");
