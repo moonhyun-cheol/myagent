@@ -134,6 +134,7 @@
     "verify:checkpoint-sweep": "node tools/verify-checkpoint-sweep.mjs",
     "verify:session-temp-gc": "node node_modules/typescript/bin/tsc -p tsconfig.json && node tools/verify-session-temp-gc.mjs",
     "verify:delta-apply": "node tools/verify-delta-apply.mjs && node tools/verify-delta-process-scope.mjs && node tools/verify-updater-resilience.mjs",
+    "verify:shell-entry-sync": "node tools/verify-shell-entry-sync.mjs",
     "verify:updater-resilience": "node tools/verify-updater-resilience.mjs && dotnet run --project tools/updater-resilience-harness/UpdaterResilienceHarness.csproj -c Release",
     "verify:delta-process-scope": "node tools/verify-delta-process-scope.mjs",
     "verify:git-tools": "node tools/verify-git-tools.mjs",

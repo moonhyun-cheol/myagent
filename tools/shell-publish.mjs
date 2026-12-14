@@ -15,6 +15,9 @@ import {
   readFileSync,
   writeFileSync,
   mkdirSync,
+  renameSync,
+  copyFileSync,
+  rmSync,
 } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -208,4 +211,56 @@ export function publishShell({ root, projPath, outDir, allowBuildFallback = fals
   }
 
   return { ok: false, reason: `${label}: shell publish failed (.NET 8 SDK / 빌드 오류 확인)` };
+}
+
+function fileSha256(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+/**
+ * Keep the checkout-root launcher (`<root>/MYAgent.exe`, what dev-run and the try
+ * worktree start) in step with the fresh `bin/my-agent` publish. Without this a
+ * shell rebuild only refreshed bin/my-agent and the running app kept the old shell.
+ *
+ * Only an existing root entry is synced (a checkout that never launched from the
+ * root gets no new file). A running entry cannot be overwritten on Windows but can
+ * be renamed, so it is moved aside as `MYAgent.exe.old-<stamp>` and the new copy
+ * takes its name; the next launch uses the new shell. Leftover `.old-*` files that
+ * are no longer in use are removed.
+ *
+ * @returns {{ status: 'absent' | 'missing_build' | 'current' | 'updated', movedAside?: string, removedOld: string[] }}
+ */
+export function syncRootShellEntry({ root, outDir = path.join(root, 'bin', 'my-agent'), now = new Date() }) {
+  const rootExe = path.join(root, 'MYAgent.exe');
+  const builtExe = path.join(outDir, 'MYAgent.exe');
+  const removedOld = [];
+  for (const entry of readdirSync(root)) {
+    if (!/^MYAgent\.exe\.old-/i.test(entry)) continue;
+    try {
+      rmSync(path.join(root, entry), { force: true });
+      removedOld.push(entry);
+    } catch {
+      /* still mapped by a running shell — try again on a later build */
+    }
+  }
+  if (!existsSync(rootExe)) return { status: 'absent', removedOld };
+  if (!existsSync(builtExe)) return { status: 'missing_build', removedOld };
+  if (fileSha256(rootExe) === fileSha256(builtExe)) return { status: 'current', removedOld };
+
+  let movedAside;
+  if (isLocked(rootExe)) {
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+    movedAside = path.join(root, `MYAgent.exe.old-${stamp}`);
+    renameSync(rootExe, movedAside);
+  }
+  try {
+    copyFileSync(builtExe, rootExe);
+  } catch (error) {
+    if (movedAside && !existsSync(rootExe)) renameSync(movedAside, rootExe);
+    throw error;
+  }
+  if (fileSha256(rootExe) !== fileSha256(builtExe)) {
+    throw new Error(`root MYAgent.exe copy mismatch after sync: ${rootExe}`);
+  }
+  return { status: 'updated', movedAside: movedAside ? path.basename(movedAside) : undefined, removedOld };
 }

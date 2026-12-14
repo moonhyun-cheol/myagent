@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { publishShell } from './shell-publish.mjs';
+import { publishShell, syncRootShellEntry } from './shell-publish.mjs';
 import { publishUpdater } from './updater-publish.mjs';
 
 export const PRODUCT_BUILD_LANES = ['defaults', 'core', 'ui'];
@@ -227,6 +227,18 @@ export function runBuildLanes(root, { lanes = RELEASE_BUILD_LANES, force = false
     console.log(`build lane: ${lane} (${force ? 'forced' : before[lane].reason ?? 'dependency'})`);
     buildLane(root, lane);
     built.push(lane);
+  }
+
+  if (selected.has('shell')) {
+    // Also when the lane was already fresh: a root launcher left behind by an
+    // earlier build (or never copied) must still pick up the current shell.
+    const entry = syncRootShellEntry({ root });
+    if (entry.status === 'updated') {
+      console.log(
+        `build lane: shell -> root MYAgent.exe updated${entry.movedAside ? ` (running copy moved aside: ${entry.movedAside}; restart to use the new shell)` : ''}`,
+      );
+    }
+    if (entry.removedOld.length) console.log(`build lane: removed old shell copies: ${entry.removedOld.join(', ')}`);
   }
 
   const receipt = readReceipt(root);
