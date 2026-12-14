@@ -311,7 +311,7 @@ function Show-FeatureChecklist([string]$AppRoot, [string]$ExistingRoot) {
   $intro.Location = New-Object System.Drawing.Point(28, 46)
   $intro.Size = New-Object System.Drawing.Size(504, 32)
   $intro.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-  $intro.Text = Get-UiText 'checklist_intro' 'Core features are already included. Check the extras to download now. To add one later, run install.bat again.'
+  $intro.Text = Get-UiText 'checklist_intro' 'Core features are already included. Check the extras to download now. You can add more later in Settings > Add-ons.'
   $form.Controls.Add($intro)
 
   $coreBox = New-Object System.Windows.Forms.GroupBox

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Installer checklist only (the app has no Settings > Features page). Core is always copied; optional_runtimes download when checked. detail is shown when a checklist item is clicked. To add one later, re-run install.bat.",
+  "note": "Installer checklist and in-app Settings > 추가 기능 catalog. Core is always copied; optional_runtimes download when checked. detail is shown when a checklist item is clicked. To add one later, use Settings > 추가 기능 (re-running install.bat also works).",
   "help_idle": "항목을 클릭하면 어떤 기능인지와 설치가 필요한 경우를 안내합니다.",
   "node": {
     "note": "Single source of the bundled Node.js pin. publish embeds this exact official zip (node + npm) and fails on any mismatch; release installers never download Node.",
@@ -32,7 +32,7 @@
     "hint_source": "압축을 푼 설치 파일 폴더나 그 상위·하위 폴더에는 설치할 수 없습니다.\r\n별도 폴더를 선택해 주세요. 권장 폴더 예시:\r\n{default}",
     "separate_copy": "이미 설치된 MY Agent가 있습니다:\r\n{recorded}\r\n\r\n아래 폴더에 새로 설치하면 별도의 프로그램이 하나 더 생깁니다:\r\n{path}\r\n\r\n기존 대화·설정·연결 정보는 새 폴더로 옮겨지지 않습니다.\r\n기존 데이터를 그대로 유지하려면 [아니요]를 누르고 기존 폴더에 설치하세요.\r\n\r\n별도 설치를 계속할까요?",
     "checklist_title": "추가 기능 선택",
-    "checklist_intro": "기본 기능은 이미 포함되어 있습니다. 지금 함께 설치할 추가 기능만 체크하세요. 나중에 install.bat을 다시 실행해 추가할 수도 있습니다.",
+    "checklist_intro": "기본 기능은 이미 포함되어 있습니다. 지금 함께 설치할 추가 기능만 체크하세요. 나중에 앱의 설정 → 추가 기능에서 설치할 수도 있습니다.",
     "checklist_core": "기본 포함 기능 (클릭 시 설명 표시)",
     "checklist_optional": "선택 설치 기능 (인터넷 다운로드)",
     "checklist_help": "기능 안내",
@@ -103,7 +103,7 @@
       "ARCHIVE_EXTRACT_FAILED": "압축 파일을 풀지 못했습니다. 백신 격리 여부나 디스크 여유 공간을 확인한 뒤 다시 실행해 주세요.",
       "PIP_INSTALL_FAILED": "문서 변환용 Python 패키지 설치에 실패했습니다. 인터넷·프록시 연결을 확인한 뒤 다시 실행해 주세요.",
       "NPM_INSTALL_FAILED": "추가 도구 패키지 설치에 실패했습니다. 인터넷·프록시 연결을 확인한 뒤 다시 실행해 주세요.",
-      "OPTIONAL_INSTALL_FAILED": "선택한 추가 기능을 설치하지 못했습니다. 아래 로그를 확인한 뒤 install.bat을 다시 실행해 주세요.",
+      "OPTIONAL_INSTALL_FAILED": "선택한 추가 기능을 설치하지 못했습니다. 아래 로그를 확인한 뒤 앱의 설정 → 추가 기능에서 다시 설치해 주세요.",
       "UNKNOWN": "설치 중 예기치 않은 오류가 발생했습니다. 아래 설치 로그 파일을 확인해 주세요."
     }
   },
