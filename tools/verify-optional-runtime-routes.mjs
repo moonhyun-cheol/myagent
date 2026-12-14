@@ -15,6 +15,7 @@ Start-Sleep -Milliseconds 350
 New-Item -ItemType File -Force -Path (Join-Path $Root 'runtime/ffmpeg/ffmpeg.exe')
 exit 0`);
 put('tools/bootstrap-repomix-if-needed.ps1','param([string]$Root)\nexit 0');
+put('tools/bootstrap-ast-grep-if-needed.ps1','param([string]$Root)\nWrite-Host "RUNTIME_PREREQ_MISSING:npm: bundled npm-cli.js missing"\nexit 1');
 const server=createServer((req,res)=>handleSetupRoutes({req,res,method:req.method,url:new URL(req.url,'http://localhost'),ctx:{cqrRoot:root}}));
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
 try {
@@ -30,5 +31,12 @@ try {
  const partial=await (await first).json();assert.equal(partial.ok,false);assert.deepEqual(partial.installed,['ffmpeg']);
  assert.deepEqual((await status()).selection.selected,['ast_grep','ffmpeg']);
  assert.equal((await (await request(['ffmpeg'])).json()).ok,true);
- console.log('optional runtime routes: PASS (consent, allowlist, lock, missing marker, partial persistence, success)');
+ // A failing first item must not stop later items, and the real cause must reach the user.
+ const mixed=await (await request(['ast_grep','ffmpeg'])).json();
+ assert.equal(mixed.ok,false);assert.deepEqual(mixed.installed,['ffmpeg']);
+ assert.equal(mixed.failed.length,1);assert.equal(mixed.failed[0].id,'ast_grep');
+ assert.match(mixed.failed[0].reason,/npm/);assert.match(mixed.log,/1개 항목/);assert.doesNotMatch(mixed.log,/인터넷 연결과 설치 권한/);
+ assert.match(readFileSync(path.join(root,'logs/optional-runtime-install.log'),'utf8'),/ast_grep exit 1/);
+ assert.equal((await status()).optionals.find(o=>o.id==='playwright').installed,false);
+ console.log('optional runtime routes: PASS (consent, allowlist, lock, missing marker, partial persistence, success, continue-after-failure, real cause)');
 } finally {server.close();rmSync(root,{recursive:true,force:true});}

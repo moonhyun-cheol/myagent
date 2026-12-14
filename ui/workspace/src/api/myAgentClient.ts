@@ -785,11 +785,14 @@ export async function fetchOptionalRuntimes(): Promise<OptionalRuntimesPayload> 
   return (await res.json()) as OptionalRuntimesPayload;
 }
 
-export async function installOptionalRuntimes(ids: string[]): Promise<{
+export interface OptionalRuntimeInstallResult {
   ok: boolean;
   installed: string[];
+  failed?: { id: string; label: string; reason: string }[];
   log: string;
-}> {
+}
+
+export async function installOptionalRuntimes(ids: string[]): Promise<OptionalRuntimeInstallResult> {
   const res = await fetch('/setup/optional-runtimes/install', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -797,7 +800,7 @@ export async function installOptionalRuntimes(ids: string[]): Promise<{
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || data.error || `기능 설치 실패 (${res.status})`);
-  return data as { ok: boolean; installed: string[]; log: string };
+  return data as OptionalRuntimeInstallResult;
 }
 
 export async function ensureSession(): Promise<string> {

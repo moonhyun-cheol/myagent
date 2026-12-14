@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { resolveBundledMarkitdownBinary } from '../sidecars/oss-paths.js';
+import { probePlaywright } from '../browser/playwright-probe.js';
 
 export const OPTIONAL_RUNTIME_IDS = ['playwright', 'ffmpeg', 'markitdown', 'repomix', 'ast_grep'] as const;
 export type OptionalRuntimeId = (typeof OPTIONAL_RUNTIME_IDS)[number];
@@ -142,6 +143,12 @@ function markersMissing(cqrRoot: string, markers: string[]): string[] {
   return markers.filter((rel) => !existsSync(path.join(cqrRoot, ...rel.split('/'))));
 }
 
+/** Browser automation is usable when the app can load Playwright + Chromium, even from a dev checkout fallback. */
+function runtimeUsable(cqrRoot: string, id: string, markers: string[]): boolean {
+  if (!markersMissing(cqrRoot, markers).length) return true;
+  return id === 'playwright' && probePlaywright(cqrRoot).available;
+}
+
 export function describeOptionalRuntimes(cqrRoot: string): {
   catalog: OptionalRuntimeCatalog;
   selection: OptionalRuntimeSelection;
@@ -158,7 +165,7 @@ export function describeOptionalRuntimes(cqrRoot: string): {
       detail: item.detail,
       size_hint: item.size_hint,
       selected: selection.selected.includes(item.id),
-      installed: missing.length === 0,
+      installed: runtimeUsable(cqrRoot, item.id, item.markers ?? []),
       missing_markers: missing,
     };
   });
@@ -229,12 +236,19 @@ function runPowershellFile(
 export async function installOptionalRuntimes(
   cqrRoot: string,
   ids: string[],
-): Promise<{ ok: boolean; installed: string[]; log: string; selection: OptionalRuntimeSelection }> {
+): Promise<{
+  ok: boolean;
+  installed: string[];
+  failed: OptionalRuntimeInstallFailure[];
+  log: string;
+  selection: OptionalRuntimeSelection;
+}> {
   const wanted = [...new Set(ids.flatMap((id) => expandOptionalRuntimeId(id)))];
   if (wanted.length === 0) {
     return {
       ok: false,
       installed: [],
+      failed: [],
       log: 'No valid optional runtime ids',
       selection: loadOptionalRuntimeSelection(cqrRoot),
     };
@@ -246,26 +260,54 @@ export async function installOptionalRuntimes(
   }
   const catalog = loadOptionalRuntimeCatalog(cqrRoot);
   const work = (async () => {
-    const logs: string[] = [];
     const installed: string[] = [];
+    const failed: OptionalRuntimeInstallFailure[] = [];
+    const lines: string[] = [];
     for (const id of wanted) {
       const item = catalog.optional_runtimes.find((entry) => entry.id === id);
-      if (!item?.markers?.length) return { ok: false, installed, log: '설치 정보를 확인할 수 없습니다.' };
+      if (!item?.markers?.length) {
+        failed.push({ id, label: id, reason: '설치 정보를 확인할 수 없습니다.' });
+        lines.push(`· ${id}: 실패 — 설치 정보를 확인할 수 없습니다.`);
+        continue;
+      }
+      const keep = () => {
+        saveOptionalRuntimeSelection(cqrRoot, [...loadOptionalRuntimeSelection(cqrRoot).selected, id]);
+        installed.push(id);
+      };
+      if (id === 'playwright' && runtimeUsable(cqrRoot, id, item.markers)) {
+        keep();
+        continue;
+      }
       const script = path.join(cqrRoot, 'tools', `bootstrap-${id.replace('_', '-')}-if-needed.ps1`);
       const args = ['-Root', cqrRoot];
       if (id === 'markitdown' && !markersMissing(cqrRoot, item.markers).length && !await documentReaderWorks(cqrRoot)) {
         args.push('-Repair');
       }
       const result = await runPowershellFile(cqrRoot, script, args);
-      logs.push(result.log || `${id} exit ${result.code}`);
-      if (!result.ok || markersMissing(cqrRoot, item.markers).length || (id === 'markitdown' && !await documentReaderWorks(cqrRoot))) {
-        return { ok: false, installed, log: `${item.label} 설치를 확인하지 못했습니다. 인터넷 연결과 설치 권한을 확인하고 다시 시도하세요.` };
+      writeInstallLog(cqrRoot, id, result);
+      const missing = markersMissing(cqrRoot, item.markers);
+      let reason = '';
+      if (!result.ok) reason = installFailureReason(result.log, result.code);
+      else if (!runtimeUsable(cqrRoot, id, item.markers)) reason = `설치는 끝났지만 필요한 파일이 없습니다: ${missing.join(', ')}`;
+      else if (id === 'markitdown' && !await documentReaderWorks(cqrRoot)) reason = '설치는 끝났지만 문서 변환 프로그램이 실행되지 않습니다. 다시 시도하세요.';
+      if (reason) {
+        failed.push({ id, label: item.label, reason });
+        lines.push(`· ${item.label}: 실패 — ${reason}`);
+        continue;
       }
-      saveOptionalRuntimeSelection(cqrRoot, [...loadOptionalRuntimeSelection(cqrRoot).selected, id]);
-      installed.push(id);
+      keep();
+      lines.push(`· ${item.label}: 설치됨`);
     }
-
-    return { ok: true, installed, log: logs.join('\n').slice(-4000) };
+    const header = failed.length
+      ? `${failed.length}개 항목을 설치하지 못했습니다.${installed.length ? ` (${installed.length}개는 설치됨)` : ''}`
+      : '';
+    const tail = failed.length ? '자세한 기록: logs/optional-runtime-install.log' : '';
+    return {
+      ok: failed.length === 0,
+      installed,
+      failed,
+      log: [header, ...lines, tail].filter(Boolean).join('\n'),
+    };
   })();
   installLock = work;
   try {
@@ -274,4 +316,56 @@ export async function installOptionalRuntimes(
   } finally {
     installLock = null;
   }
+}
+
+export interface OptionalRuntimeInstallFailure {
+  id: string;
+  label: string;
+  reason: string;
+}
+
+function writeInstallLog(cqrRoot: string, id: string, result: { code: number; log: string }): void {
+  try {
+    const dir = path.join(cqrRoot, 'logs');
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(
+      path.join(dir, 'optional-runtime-install.log'),
+      `\n=== ${new Date().toISOString()} ${id} exit ${result.code}\n${result.log.slice(-20000)}\n`,
+      'utf8',
+    );
+  } catch {
+    /* diagnostics only */
+  }
+}
+
+/** Turn a bootstrap script log into one user-readable cause instead of a generic retry hint. */
+export function installFailureReason(log: string, code: number): string {
+  const text = log || '';
+  if (/RUNTIME_PREREQ_MISSING:npm/i.test(text)) {
+    return '앱에 들어 있어야 할 npm 구성 요소가 없습니다. 전체 설치 ZIP의 install.bat으로 앱을 복구한 뒤 다시 시도하세요.';
+  }
+  if (/RUNTIME_PREREQ_MISSING:node|Node missing/i.test(text)) {
+    return '앱에 들어 있어야 할 Node 실행 파일이 없습니다. 전체 설치 ZIP의 install.bat으로 앱을 복구한 뒤 다시 시도하세요.';
+  }
+  if (/no write permission|Access to the path .* is denied|EACCES|UnauthorizedAccess/i.test(text)) {
+    return '설치 폴더에 쓸 수 없습니다. 백신이나 Windows 폴더 보호 기능이 막고 있는지 확인하세요.';
+  }
+  if (/NPM_FILE_LOCKED|EPERM|EBUSY/i.test(text)) {
+    return '다른 프로그램(백신 등)이 설치 파일을 사용 중입니다. 잠시 후 다시 시도하세요.';
+  }
+  if (/timed out/i.test(text)) {
+    return '다운로드 시간이 초과됐습니다. 인터넷·프록시 연결을 확인하고 다시 시도하세요.';
+  }
+  if (/DOWNLOAD_FAILED|offline install mode|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|getaddrinfo|Unable to connect|could not be resolved/i.test(text)) {
+    return '다운로드에 실패했습니다. 인터넷 연결을 확인하고 다시 시도하세요.';
+  }
+  if (/^missing .*\.ps1$/m.test(text)) {
+    return '설치 스크립트가 앱 폴더에 없습니다. 앱을 최신 버전으로 업데이트하거나 다시 설치하세요.';
+  }
+  const last = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(\+|At |위치 |CategoryInfo|FullyQualifiedErrorId|~)/.test(line))
+    .pop();
+  return last ? `${last.slice(0, 200)} (종료 코드 ${code})` : `설치 스크립트가 종료 코드 ${code}로 끝났습니다.`;
 }

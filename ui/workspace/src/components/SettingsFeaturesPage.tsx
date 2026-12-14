@@ -102,7 +102,7 @@ export function SettingsFeaturesPage({ readOnly }: SettingsFeaturesPageProps) {
       </header>
 
       {message ? (
-        <p data-testid="features-settings-message" className="mb-5 rounded-xl border border-line bg-panel px-4 py-3 text-sm text-muted">
+        <p data-testid="features-settings-message" className="mb-5 whitespace-pre-line rounded-xl border border-line bg-panel px-4 py-3 text-sm text-muted">
           {message}
         </p>
       ) : null}
