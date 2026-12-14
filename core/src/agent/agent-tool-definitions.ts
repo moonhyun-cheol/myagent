@@ -166,7 +166,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'evidence_read',
-      description: 'Read an exact tool-result body previously stored for this session. Use evidenceId and optional 1-based line ranges; stored evidence is never silently truncated.',
+      description: 'Read a stored tool result by evidence_id in this session (optional 1-based ranges), not current file content.',
       parameters: {
         type: 'object',
         properties: {
@@ -191,7 +191,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'task_history_search',
-      description: 'Search compact task cards without loading chat transcripts or raw tool output. Use when prior work is referenced or remembered facts conflict.',
+      description: 'Find prior tasks or decisions by keyword. Returns summary cards, not transcripts or raw results.',
       parameters: {
         type: 'object',
         properties: {
@@ -209,7 +209,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'task_history_detail',
-      description: 'Expand one known taskId and one section. Prefer narrow sections; historical data is a hint, so reread current source before code claims.',
+      description: 'Read a section by task_id. Verify historical claims against current source.',
       parameters: {
         type: 'object',
         properties: {
@@ -225,7 +225,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'list_directory',
       description:
-        'List files and folders. Relative paths resolve under the chat/workspace context root; absolute and UNC paths (\\\\nas\\...) are allowed. Use before read/edit when path is unknown (default ".").',
+        'List directory entries to discover paths (default "."); use search_files for text.',
       parameters: {
         type: 'object',
         properties: {
@@ -242,7 +242,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'read_file',
       description:
-        'Read exact source text through a fingerprint-validated local cache. Relative paths resolve under the workspace context root; absolute and UNC paths (\\\\nas\\...) are allowed. RAG/repo-map hits are candidates only: call read_file before factual claims or edits. Use start_line/end_line to avoid sending an entire file; set fresh=true when a forced source reread is required.',
+        'Read exact text by path before source claims or edits. Verify search hits with relevant line ranges. Fingerprint-validated cache; fresh=true forces reread.',
       parameters: {
         type: 'object',
         properties: {
@@ -263,7 +263,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'write_file',
       description:
-        'Create or overwrite a text file. Relative → workspace context; absolute/UNC allowed (NAS write needs user consent).',
+        'Create or fully overwrite text (NAS needs consent). For partial changes use edit_file or apply_patch.',
       parameters: {
         type: 'object',
         properties: {
@@ -282,7 +282,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'edit_file',
       description:
-        'Replace exact old_text with new_text. Paths: relative under workspace context, or absolute/UNC. Use replace_all for every occurrence. Prefer apply_patch for multi-hunk or multi-file edits.',
+        'Replace one exact text span; replace_all for every match. Use apply_patch for multiple distinct changes.',
       parameters: {
         type: 'object',
         properties: {
@@ -306,7 +306,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'apply_patch',
       description:
-        'Atomic multi-hunk / multi-file surgical edits (all succeed or nothing is written). Prefer over rewrite for refactors. Pass either (1) patch text in *** Begin Patch format, or (2) files:[{path,edits:[{old_text,new_text}]}], or (3) single path+edits. old_text must be unique with context lines.',
+        'Atomic multi-hunk or multi-file edits. Supply only one form: patch (*** Begin Patch), files:[{path,edits:[{old_text,new_text}]}], or path+edits. Include context for unique old_text.',
       parameters: {
         type: 'object',
         properties: {
@@ -405,7 +405,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'search_files',
       description:
-        'Search files under a directory. Uses ripgrep when `rg` is on PATH (not bundled); otherwise a token index of up to 20,000 files plus a time-capped walk of the rest (regex=true always walks). The result says partial when coverage is incomplete. Default dir is workspace context root; absolute/UNC path allowed.',
+        'Find text or regex via rg or fallback index/walk. Partial coverage cannot establish absence. Default: workspace root; absolute/UNC allowed.',
       parameters: {
         type: 'object',
         properties: {
@@ -428,7 +428,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'query_repo_map',
       description:
-        'Query cached repository symbols to locate candidate paths. Results are not authoritative file contents: use read_file on the relevant path/lines before factual claims or edits. Prefer for "where is X defined?" over guessing paths.',
+        'Locate symbol definitions via cached repo map. Verify candidate paths/lines with read_file before claims or edits.',
       parameters: {
         type: 'object',
         properties: {
@@ -455,7 +455,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'search_embeddings',
       description:
-        'Semantic retrieval of candidate paths over the embedding index. Hits/previews are approximate and never authoritative; verify relevant source ranges with read_file. Uses local hashed TF by default; optional cloud embeddings fall back to local.',
+        'Find candidates by concept when wording is unknown. Approximate (local hashed TF or optional cloud); verify with read_file.',
       parameters: {
         type: 'object',
         properties: {
@@ -471,7 +471,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'run_terminal',
       description:
-        'Run a shell command in the dev workspace root (PowerShell). Requires user approval in the chat UI (confirm=true marks intent only; it never approves). Prefer run_tests for project tests.',
+        'Run PowerShell at workspace root. Chat approval required; confirm=true signals intent only. Prefer run_tests for tests, run_diagnostics for lint/types.',
       parameters: {
         type: 'object',
         properties: {
@@ -490,7 +490,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'run_tests',
       description:
-        'Detect and run the workspace test suite (npm test / pytest / cargo test / go test). Optional command override. Returns exit code and output.',
+        'Run project tests (auto-detect or targeted command); returns exit code and output.',
       parameters: {
         type: 'object',
         properties: {
@@ -507,7 +507,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'run_diagnostics',
       description:
-        'Run workspace typecheck/lint diagnostics (tsc / eslint / oxlint / ruff / pyright). Prefer after edits before claiming success. Optional command override.',
+        'Check types or lint after edits (auto or custom command). Static checks do not verify runtime behavior.',
       parameters: {
         type: 'object',
         properties: {
@@ -593,7 +593,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'git_sync_preview',
       description:
-        'Cursor-style one-shot remote compare: optional fetch + local dirty/staged + incoming/outgoing commits and --stat. Use first for "pull and compare", "원격과 차이", "sync status". Does not pull/push.',
+        'Preview remote differences before pulling: optional fetch, local changes, incoming/outgoing commits and stats. No pull/push.',
       parameters: {
         type: 'object',
         properties: {
@@ -611,7 +611,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'git_diff',
       description:
-        'Diff: default unstaged; staged=true; range A..B / HEAD...@{upstream} for commit compare. Prefer git_sync_preview for high-level remote compare.',
+        'Show patch: unstaged by default, staged=true for index, range for commits. For remote overview use git_sync_preview.',
       parameters: {
         type: 'object',
         properties: {
@@ -626,7 +626,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'git_log',
-      description: 'Oneline log; range=HEAD..@{upstream} for incoming.',
+      description: 'List commits without graph; HEAD..@{upstream} for incoming.',
       parameters: {
         type: 'object',
         properties: {
@@ -641,7 +641,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'remote_git_inspect',
       description:
-        'Public inspect under .my_agent_remote/: unshallow + full commit log without run_terminal policy fights. Prefer for GitHub history/chronology. Pass repo=.my_agent_remote/<owner>__<repo> or url=https://github.com/...',
+        'Inspect public GitHub history under .my_agent_remote/ (including unshallow). Pass repo=.my_agent_remote/<owner>__<repo> or GitHub url.',
       parameters: {
         type: 'object',
         properties: {
@@ -673,7 +673,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'ast_grep_search',
-      description: 'Structural search via ast-grep/sg CLI if installed.',
+      description: 'Match code syntax patterns, not plain text (requires ast-grep/sg).',
       parameters: {
         type: 'object',
         properties: {
@@ -706,7 +706,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'git_history_tree',
       description:
-        'Git history as ASCII --graph plus structured commit list (parents, refs, subject). Use when user wants to see history/branch tree/commit graph. Prefer over plain git_log for “히스토리 트리”.',
+        'Show branch and commit graph with parents, refs and subjects. For a flat list use git_log.',
       parameters: {
         type: 'object',
         properties: {
@@ -1101,6 +1101,11 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
   },
 ];
 
+const visibleTabHint = 'Visible tab ID; default: active tab';
+const browserTargetHint = 'Defaults: interactive=shared visible, background=isolated';
+const snapshotHint = 'Latest visible snapshot ID';
+const refHint = 'Element in that snapshot';
+
 export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
   {
     type: 'function',
@@ -1119,7 +1124,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
         type: 'object',
         properties: {
           target: { type: 'string', enum: ['visible'] },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
         required: ['target'],
       },
@@ -1134,7 +1139,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
         type: 'object',
         properties: {
           target: { type: 'string', enum: ['visible'] },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
         required: ['target'],
       },
@@ -1144,12 +1149,12 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'browser_snapshot',
-      description: 'Get a browser snapshot. Without target, interactive chats read the shared visible WebView2 and background runs use isolated Chromium. Visible snapshots use short-lived refs.',
+      description: 'Get a page snapshot. Visible WebView2 refs expire quickly.',
       parameters: {
         type: 'object',
         properties: {
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
       },
     },
@@ -1159,13 +1164,13 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'browser_navigate',
       description:
-        'Open an http(s) URL. Without target, interactive chats use the shared user-facing WebView2 first and background runs use isolated Chromium. target=visible requires browser_lock; target=isolated always uses separate Chromium.',
+        'Open HTTP(S). Shared visible WebView2 requires browser_lock; isolated uses separate Chromium.',
       parameters: {
         type: 'object',
         properties: {
           url: { type: 'string', description: 'http or https URL to open' },
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
         required: ['url'],
       },
@@ -1176,7 +1181,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'browser_screenshot',
       description:
-        'Capture a PNG. Without target, interactive chats capture the shared visible WebView2 and background runs use isolated Chromium.',
+        'Capture the target page as PNG.',
       parameters: {
         type: 'object',
         properties: {
@@ -1185,8 +1190,8 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
             description:
               'Optional path. Default: data/outputs/browser/<session>/screenshot-*.png. Use .playwright/<session>/file.png only to keep it in the workspace.',
           },
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
       },
     },
@@ -1200,10 +1205,10 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
         type: 'object',
         properties: {
           selector: { type: 'string', description: 'CSS selector' },
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          snapshot_id: { type: 'string', description: 'Latest visible browser snapshot id' },
-          ref: { type: 'string', description: 'Element ref from the latest visible snapshot' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          snapshot_id: { type: 'string', description: snapshotHint },
+          ref: { type: 'string', description: refHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
       },
     },
@@ -1219,8 +1224,8 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
         properties: {
           source_selector: { type: 'string', description: 'CSS selector for the element to drag (isolated)' },
           target_selector: { type: 'string', description: 'CSS selector for the drop target (isolated)' },
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          snapshot_id: { type: 'string', description: 'Latest visible browser snapshot id' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          snapshot_id: { type: 'string', description: snapshotHint },
           source_ref: { type: 'string', description: 'Drag source ref from the latest visible snapshot' },
           target_ref: { type: 'string', description: 'Drop target ref from the same visible snapshot' },
           target_position: {
@@ -1228,7 +1233,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
             enum: ['before', 'center', 'after'],
             description: 'Vertical point within the target; before=upper, after=lower, default center',
           },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
       },
     },
@@ -1243,10 +1248,10 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
         properties: {
           selector: { type: 'string', description: 'CSS selector' },
           value: { type: 'string', description: 'Text value to enter' },
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          snapshot_id: { type: 'string', description: 'Latest visible browser snapshot id' },
-          ref: { type: 'string', description: 'Element ref from the latest visible snapshot' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          snapshot_id: { type: 'string', description: snapshotHint },
+          ref: { type: 'string', description: refHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
         required: ['value'],
       },
@@ -1330,15 +1335,15 @@ function extendedBrowserTool(
     type: 'function',
     function: {
       name,
-      description: `${description} Works on target=visible (user's in-app browser, keeps login; lock like other visible tools) and target=isolated (separate Chromium). Use the same target the page was opened with. Element refs need snapshot_id+ref from the latest visible snapshot; selector works on both.`,
+      description: `${description} Keep the page target: visible (in-app session; browser_lock) or isolated (separate Chromium).${'selector' in properties ? ' CSS on either; snapshot_id+ref only on visible.' : ''}`,
       parameters: {
         type: 'object',
         properties: {
           ...properties,
-          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Optional target; interactive defaults to shared visible, background defaults to isolated' },
-          snapshot_id: { type: 'string', description: 'Latest visible browser snapshot id (visible element target)' },
-          ref: { type: 'string', description: 'Element ref from the latest visible snapshot' },
-          tab_id: { type: 'string', description: 'Optional visible-browser tab id (multi-tab); defaults to the active tab' },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
+          snapshot_id: { type: 'string', description: snapshotHint },
+          ref: { type: 'string', description: refHint },
+          tab_id: { type: 'string', description: visibleTabHint },
         },
         ...(required.length ? { required } : {}),
       },
