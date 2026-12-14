@@ -566,6 +566,7 @@ export class UserMemoryStore {
     ];
     let remaining = PROMPT_MAX_CHARS - header.join('\n').length;
     const rendered: Array<{ order: number; text: string }> = [];
+    const included = new Set<string>();
     for (const section of sections) {
       if (!section.entries.length) continue;
       const lines = [section.heading];
@@ -574,14 +575,17 @@ export class UserMemoryStore {
       let droppedByCount = 0;
       let droppedBySize = 0;
       for (const e of section.entries) {
+        if (included.has(e.text)) continue;
         if (lines.length - 1 >= PROMPT_MAX_ENTRIES) { droppedByCount++; continue; }
         const line = `- ${e.text}`;
         if (used + line.length + 1 > cap) { droppedBySize++; continue; }
         lines.push(line);
+        included.add(e.text);
         used += line.length + 1;
       }
       const dropped = droppedByCount + droppedBySize;
       const kept = lines.length - 1;
+      if (!kept && !dropped) continue;
       if (droppedByCount) reportPromptCut('user_memory_entries', { original: section.entries.length, kept, detail: section.heading });
       if (droppedBySize) {
         reportPromptCut(cap < PROMPT_SECTION_MAX_CHARS ? 'user_memory' : 'user_memory_section',

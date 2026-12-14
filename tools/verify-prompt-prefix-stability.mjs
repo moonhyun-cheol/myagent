@@ -33,6 +33,7 @@ try {
     }, {}, ['read_file'], false, null, '', false, false);
     const request = input.at(-1);
     const before = JSON.stringify(request);
+    input.splice(-2, 0, { role: 'user', content: '배포는 보류' }, ...Array.from({length: 8}, (_,i) => ({role:'assistant', content:`old ${i}`})));
     input.splice(-2, 0, { role: 'user', content: '같은 질문' }, { role: 'assistant', content: '과거 답변' });
     appendTurnContext(input, '현재 작업');
     input.push({ role: 'user', content: '후속 알림' });
@@ -40,6 +41,7 @@ try {
     for (const phase of ['plan', 'work', 'retry', 'final']) {
       const result = prepareAgentContextForRequest({ messages, evidenceStore, userMessage, phase, forceRebuild: true });
       messages = result.messages;
+      assert.equal(messages.filter(m => m.content === '배포는 보류').length, 1);
       assert.ok(messages.some(m => JSON.stringify(m) === before), `${phase}: missing original content`);
       const at = messages.indexOf(request);
       assert.ok(at > 1, `${phase}: original request with all parts must survive`);

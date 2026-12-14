@@ -119,7 +119,73 @@ export function loadProductFacts(cqrRoot: string): ProductFacts | null {
   return null;
 }
 
-/** Longest line kept verbatim in an AGENTS.md digest (bullets/rules are cut at a sentence). */
+/** Project sections are atomic. Only explicit headings (not user intent) assign priority. */
+function projectDigest(raw: string, max: number): string {
+  const lines = raw.split(/\r?\n/);
+  const sections: { start: number; heading: string; required: boolean }[] = [];
+  let requiredDepth = 0;
+  let fence = '';
+  for (const [i, line] of lines.entries()) {
+    if (fence) {
+      const end = line.trim();
+      if (end.startsWith(fence) && !end.split(fence[0]).join('')) fence = '';
+      continue;
+    }
+    fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? '';
+    const h = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (!h && i !== 0) continue;
+    if (h && h[1].length <= requiredDepth) requiredDepth = 0;
+    if (h && !requiredDepth && /^(?:Hard rules(?: \(P0\))?|필수 규정(?: \(P0\))?|P0(?:\s.*)?)$/i.test(h[2].trim())) requiredDepth = h[1].length;
+    sections.push({ start: i, heading: h ? line : '', required: Boolean(requiredDepth) });
+  }
+  const footer = `(AGENTS.md 요약본 — 원문 ${raw.length}자. 생략한 필수 규정은 작업 전, 참고는 필요할 때 read_file AGENTS.md 줄 범위로 확인)`;
+  if (max <= footer.length) return footer.slice(0, Math.max(0, max));
+  let left = max - footer.length - 2;
+  const parts = sections.map(({ start, heading, required }, i) => {
+    const end = sections[i + 1]?.start ?? lines.length;
+    const full = lines.slice(start, end).join('\n');
+    const index = `${heading}\n[${required ? '필수 규정' : '참고'} L${start + 1}-${end} 생략]`;
+    return { full, index, required, start, end, text: '' };
+  });
+  // Reserve mandatory text first, then the reference index, then expand whole sections.
+  let missing = false;
+  for (const part of parts) {
+    if (!part.required) continue;
+    part.text = part.full.length + 1 <= left ? part.full : part.index;
+    if (part.text.length + 1 > left) return `필수 규정 초과: 작업 전 read_file AGENTS.md L1-${lines.length}`.slice(0, max);
+    left -= part.text.length + 1;
+  }
+  for (const part of parts) {
+    if (part.required) continue;
+    const text = part.full.length <= part.index.length ? part.full : part.index;
+    if (text.length + 1 > left) { missing = true; continue; }
+    part.text = text;
+    left -= text.length + 1;
+  }
+  for (const part of parts) {
+    if (!part.text || part.required) continue;
+    const cost = part.full.length - part.text.length;
+    if (cost <= left) { part.text = part.full; left -= cost; }
+  }
+  // Large lists: point to individual entries. For a flat file retain complete list items.
+  for (const part of parts) {
+    if (part.required || part.text !== part.index) continue;
+    const entries: string[] = [];
+    const body = lines.slice(part.start, part.end);
+    const flat = body.every(line => !line.trim() || /^[-*] /.test(line));
+    for (let j = 0; j < body.length; j++) {
+      const title = /^[-*] \*\*([^*]+)\*\*/.exec(body[j])?.[1];
+      const item = title ? `L${part.start + j + 1} ${title}` : flat ? body[j] : '';
+      if (!item || item.length + 1 > left) continue;
+      entries.push(item);
+      left -= item.length + 1;
+    }
+    if (entries.length) part.text += '\n' + entries.join('\n');
+  }
+  return [...parts.map(p => p.text).filter(Boolean), ...(missing || sections.length === 1 ? ['…'] : []), footer].join('\n');
+}
+
+/** Personalization files retain their own digest policy. */
 const AGENTS_MD_DIGEST_LINE_MAX = 200;
 
 function digestLine(line: string): string {
@@ -140,6 +206,7 @@ function digestLine(line: string): string {
  */
 export function digestMarkdownMemory(raw: string, maxChars: number, fileLabel = 'AGENTS.md'): string {
   if (raw.length <= maxChars) return raw;
+  if (fileLabel === 'AGENTS.md') return projectDigest(raw, maxChars);
   const footer = `(${fileLabel} 요약본 — 원문 ${raw.length}자, 긴 줄은 앞부분만. 전문은 read_file ${fileLabel})`;
   const budget = Math.max(0, maxChars - footer.length - 1);
   const out: string[] = [];
@@ -159,7 +226,7 @@ export function loadAgentsMd(root: string, maxChars = promptLimit('agents_md')):
   const p = path.join(root, 'AGENTS.md');
   if (!existsSync(p)) return '';
   try {
-    const raw = readFileSync(p, 'utf8').trim();
+    const raw = readFileSync(p, 'utf8').trimEnd();
     if (!raw) return '';
     const digest = digestMarkdownMemory(raw, maxChars);
     if (digest !== raw) reportPromptCut('agents_md', { original: raw.length, kept: digest.length });

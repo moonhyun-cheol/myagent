@@ -306,7 +306,20 @@ export function prepareAgentContextForRequest(
   }
   const request = marked ? refreshed[at] : currentRequestMessage(at < 0 ? input.userMessage : refreshed[at].content);
   const rounds = input.recentRoundTrips ?? 3;
-  const history = recentPlainMessages(at < 0 ? refreshed : refreshed.slice(0, at), rounds);
+  const prior = at < 0 ? refreshed : refreshed.slice(0, at);
+  const plain = recentPlainMessages(prior, Infinity);
+  const history = plain.slice(-Math.max(2, rounds * 2));
+  // Retain older user decisions in chronological order, not as new system policy.
+  // Only whole messages; avoid duplicating the recent window on repeated rebuilds.
+  const older = plain.slice(0, -history.length);
+  let remaining = 2_000;
+  for (let i = older.length - 1, count = 0; i >= 0 && count < 6; i--) {
+    const m = older[i];
+    if (m.role !== 'user' || typeof m.content !== 'string' || m.content.length > remaining) continue;
+    history.unshift(m);
+    remaining -= m.content.length;
+    count++;
+  }
   const followup = at < 0 ? [] : recentPlainMessages(refreshed.slice(at + 1), rounds);
   const requestTokensOnly = estimateMessagesTokens([request]);
   const records = input.evidenceStore.list();

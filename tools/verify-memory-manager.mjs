@@ -7,6 +7,10 @@ import { UserMemoryStore } from '../core/dist/memory/user-memory-store.js';
 const dir = mkdtempSync(path.join(os.tmpdir(), 'memory-manager-'));
 try {
   const store = new UserMemoryStore(dir);
+  store.add({ scope: 'project', project_id: 'near', text: 'same memory' });
+  store.add({ scope: 'project', project_id: 'parent', text: 'same memory' });
+  assert.equal(store.formatForPrompt([{id:'near'}, {id:'parent'}]).split('same memory').length, 2);
+  assert.match(store.formatForPrompt('parent'), /same memory/);
   const a = store.add({ scope: 'global', text: 'global rule' });
   const b = store.add({ scope: 'session', session_id: 'chat', text: 'chat rule' });
   const foreign = store.add({ scope: 'project', project_id: 'other', text: 'private' });

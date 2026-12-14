@@ -118,6 +118,12 @@ check('AGENTS.md digest keeps every section within the budget', () => {
   const headings = raw.split(/\r?\n/).filter((l) => /^#{1,3} /.test(l));
   for (const h of headings) assert.ok(digest.includes(h), `heading kept: ${h}`);
   assert.match(digest, /요약본 — 원문 \d+자/);
+  const rules = raw.split('## Hard rules')[1].split(/\n## /)[0].trim().replaceAll('\r', '');
+  assert.ok(digest.includes(rules));
+  const mandatory = '## 필수 규정\n' + '가'.repeat(300) + ' 끝 조건';
+  const indexed = digestMarkdownMemory('## 참고\n' + 'x'.repeat(3000) + '\n' + mandatory, 500);
+  assert.ok(indexed.includes(mandatory) && indexed.includes('L1-2') && indexed.length <= 500);
+  assert.match(digestMarkdownMemory(mandatory, 170), /필수 규정 L1-2/);
   // Short files are returned as-is.
   assert.equal(digestMarkdownMemory('# t\nshort', 6_000), '# t\nshort');
   // Over-budget digests cut whole lines and keep the footer.
