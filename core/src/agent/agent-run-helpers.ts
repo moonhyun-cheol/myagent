@@ -29,7 +29,7 @@ import { formatEvidenceEnvelope } from './agent-evidence-store.js';
 import { COMMAND_RESULT_TOOLS, isCommandFailureOutput } from './agent-tool-result.js';
 import { TOKEN_EFFICIENCY_PRINCIPLES } from './agent-token-efficiency.js';
 import { UNTRUSTED_CONTENT_SYSTEM_RULE } from './untrusted-content.js';
-import { formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
+import { currentRequestMessage, formatTurnContextMessage, formatWorkspaceContextMessage } from './agent-context-assembler.js';
 import { promptLimit } from './prompt-ledger.js';
 import { loadTurnContextRecords, turnContextKey } from './agent-turn-context-store.js';
 import { loadUserAgentsPromptBlock } from '../config/user-agents-store.js';
@@ -305,14 +305,11 @@ export function buildAgentMessages(
       : '',
   ]);
   if (turnContext) messages.push(turnContext);
-  messages.push({
-    role: 'user',
-    content: buildCodeAgentUserContent(
-      opts.userMessage,
-      opts.attachmentContext,
-      opts.imageDataUrls,
-    ),
-  });
+  messages.push(currentRequestMessage(buildCodeAgentUserContent(
+    opts.userMessage,
+    opts.attachmentContext,
+    opts.imageDataUrls,
+  )));
   return messages;
 }
 

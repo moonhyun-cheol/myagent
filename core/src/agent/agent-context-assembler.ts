@@ -44,6 +44,17 @@ export interface AgentContextAssemblyResult {
   budgetTokens: number;
   calibrationRatio: number;
   projectedEvidenceIds: string[];
+  requestDiagnostic?: { source: 'marked' | 'legacy' | 'text-only'; index: number; images: number; tokens: number };
+}
+
+// Process-local identity: survives object spread but never enters the JSON wire payload.
+const requestKey = Symbol('agent.currentRequest');
+type RequestMessage = ChatMessage & { [requestKey]?: true };
+export function currentRequestMessage(content: ChatMessage['content']): RequestMessage {
+  return { role: 'user', content, [requestKey]: true };
+}
+function isCurrentRequest(message: RequestMessage): boolean {
+  return message[requestKey] === true;
 }
 
 const TODO_NOTE_PREFIX = '## TODO · Evidence lifecycle';
@@ -66,13 +77,13 @@ export function formatWorkspaceContextMessage(body: string): string {
 }
 
 export function isWorkspaceContextMessage(message: ChatMessage): boolean {
-  return message.role === 'user'
+  return !isCurrentRequest(message) && message.role === 'user'
     && typeof message.content === 'string'
     && message.content.startsWith(WORKSPACE_CONTEXT_PREFIX);
 }
 
 export function isTurnContextMessage(message: ChatMessage): boolean {
-  return message.role === 'user'
+  return !isCurrentRequest(message) && message.role === 'user'
     && typeof message.content === 'string'
     && message.content.startsWith(TURN_CONTEXT_PREFIX);
 }
@@ -281,8 +292,23 @@ export function prepareAgentContextForRequest(
   const turnContextAt = lastTurnContextIndex(refreshed);
   const turnContext = turnContextAt >= 0 ? refreshed[turnContextAt] : undefined;
   const workspaceContext = refreshed.find(isWorkspaceContextMessage);
-  const recent = recentPlainMessages(refreshed, input.recentRoundTrips ?? 3)
-    .filter((message) => chatContentToText(message.content).trim() !== input.userMessage.trim());
+  // Split BEFORE filtering long prose. A later runtime notice is not the user's request.
+  let at = refreshed.findIndex(isCurrentRequest);
+  const marked = at >= 0;
+  if (!marked) {
+    for (let i = refreshed.length - 1; i >= 0; i--) {
+      const m = refreshed[i];
+      if (m.role === 'user' && chatContentToText(m.content).trim() === input.userMessage.trim()) {
+        at = i;
+        break;
+      }
+    }
+  }
+  const request = marked ? refreshed[at] : currentRequestMessage(at < 0 ? input.userMessage : refreshed[at].content);
+  const rounds = input.recentRoundTrips ?? 3;
+  const history = recentPlainMessages(at < 0 ? refreshed : refreshed.slice(0, at), rounds);
+  const followup = at < 0 ? [] : recentPlainMessages(refreshed.slice(at + 1), rounds);
+  const requestTokensOnly = estimateMessagesTokens([request]);
   const records = input.evidenceStore.list();
   const newestRequiredIds = new Set(
     records.filter(runtimeMustRetain).slice(-12).map((record) => record.evidenceId),
@@ -297,8 +323,9 @@ export function prepareAgentContextForRequest(
     estimateMessagesTokens(systemMessages)
     + (workspaceContext ? estimateMessagesTokens([workspaceContext]) : 0)
     + (turnContext ? estimateMessagesTokens([turnContext]) : 0)
-    + estimateTextTokens(input.userMessage)
-    + estimateMessagesTokens(recent)
+    + requestTokensOnly
+    + estimateMessagesTokens(history)
+    + estimateMessagesTokens(followup)
     + estimateTextTokens(todoView)
     + toolTokens
   ) * ratio;
@@ -415,10 +442,11 @@ export function prepareAgentContextForRequest(
   const messages: ChatMessage[] = [
     ...systemMessages,
     ...(workspaceContext ? [workspaceContext] : []),
-    ...(turnContext ? [turnContext] : []),
-    { role: 'user', content: input.userMessage },
-    ...recent,
+    ...history,
     { role: 'user', content: contextView },
+    ...(turnContext ? [turnContext] : []),
+    request,
+    ...followup,
   ];
   const rawTokens = requestTokens(messages);
   return {
@@ -432,5 +460,11 @@ export function prepareAgentContextForRequest(
     budgetTokens,
     calibrationRatio: ratio,
     projectedEvidenceIds,
+    requestDiagnostic: {
+      source: marked ? 'marked' : at >= 0 ? 'legacy' : 'text-only',
+      index: messages.indexOf(request),
+      images: Array.isArray(request.content) ? request.content.filter(p => p.type === 'image_url').length : 0,
+      tokens: requestTokensOnly,
+    },
   };
 }

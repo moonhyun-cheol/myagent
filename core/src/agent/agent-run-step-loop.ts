@@ -473,8 +473,12 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       state.messages.push({ role: 'user', content: agentBudgetBandNote(budgetBand) });
     }
     if (preparedContext.action !== 'unchanged') {
+      const request = preparedContext.requestDiagnostic;
+      const detail = request?.source === 'marked'
+        ? ` · 현재 질문 유지${request.images ? ` (이미지 ${request.images}개 포함)` : ''}`
+        : ' · 현재 질문의 원본 연결을 확인하지 못했습니다';
       state.reportStatus(
-        `Context View ${preparedContext.action === 'full_rebuild' ? '전면 재조립' : '선별 재조립'} · ${(preparedContext.utilization * 100).toFixed(0)}%`,
+        `대화 문맥 ${preparedContext.action === 'full_rebuild' ? '전면 재조립' : '선별 재조립'} · ${(preparedContext.utilization * 100).toFixed(0)}%${detail}`,
       );
     }
     const payloadChars = estimateChatPayloadChars(state.messages);

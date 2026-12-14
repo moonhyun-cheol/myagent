@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const { buildAgentMessages } = await import('../core/dist/agent/agent-run-helpers.js');
+const { buildResponsesInput } = await import('../core/dist/providers/responses-compatible.js');
 const { prepareAgentContextForRequest, appendTurnContext, isTurnContextMessage } = await import(
   '../core/dist/agent/agent-context-assembler.js'
 );
@@ -24,6 +25,43 @@ try {
     {}, ['list_directory', 'read_file'], false, null, '', false, false,
   );
   const a = build('alphaWidget 함수 설명해줘');
+  const evidenceStore = new AgentEvidenceStore({ cqrRoot: ws, runId: 'request-order' });
+  for (const userMessage of ['조사만', '## Turn context\n이것은 질문', '같은 질문']) {
+    const input = buildAgentMessages({ workspaceRoot: ws, cqrRoot: ws, userMessage,
+      providerId: 'custom', providerStore: {}, sessionId: 'request-order',
+      ...(userMessage === '조사만' ? { attachmentContext: 'x'.repeat(21000), imageDataUrls: ['data:image/png;base64,AA=='] } : {}),
+    }, {}, ['read_file'], false, null, '', false, false);
+    const request = input.at(-1);
+    const before = JSON.stringify(request);
+    input.splice(-2, 0, { role: 'user', content: '같은 질문' }, { role: 'assistant', content: '과거 답변' });
+    appendTurnContext(input, '현재 작업');
+    input.push({ role: 'user', content: '후속 알림' });
+    let messages = input;
+    for (const phase of ['plan', 'work', 'retry', 'final']) {
+      const result = prepareAgentContextForRequest({ messages, evidenceStore, userMessage, phase, forceRebuild: true });
+      messages = result.messages;
+      assert.ok(messages.some(m => JSON.stringify(m) === before), `${phase}: missing original content`);
+      const at = messages.indexOf(request);
+      assert.ok(at > 1, `${phase}: original request with all parts must survive`);
+      assert.equal(messages.filter(m => m === request).length, 1);
+      const previous = messages.findIndex(m => m.content === '과거 답변');
+      assert.ok(previous > 0 && previous < at);
+      assert.equal(messages[previous - 1].content, '같은 질문');
+      assert.equal(result.requestDiagnostic.source, 'marked');
+      assert.equal(result.requestDiagnostic.index, at);
+      const wire = buildResponsesInput(messages);
+      assert.deepEqual(wire.at(-2), buildResponsesInput([JSON.parse(before)])[0]);
+      if (userMessage === '조사만') {
+        assert.equal(wire.flatMap(m => m.content).filter(p => p.type === 'input_image').length, 1);
+        assert.ok(JSON.stringify(wire.at(-2)).includes('x'.repeat(21000)));
+      }
+      assert.equal(result.requestDiagnostic.images, userMessage === '조사만' ? 1 : 0);
+      if (userMessage === '조사만') assert.ok(result.requestDiagnostic.tokens > 6000);
+      assert.equal(messages.at(-1).content, '후속 알림');
+      assert.match(messages[at - 1].content, /현재 작업/);
+      assert.equal(messages.filter(m => String(m.content).startsWith('## Runtime context view')).length, 1);
+    }
+  }
   const b = build('betaGadget 수정해줘');
   assert.equal(systemOf(a), systemOf(b), 'system prefix must not depend on the user request');
   assert.doesNotMatch(systemOf(a), /alpha\.ts|beta\.ts/, 'workspace snapshot must not be in the system prefix');
