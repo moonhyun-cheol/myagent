@@ -92,6 +92,7 @@ import { isOfficeBinaryPath, normalizeWindowsPermissionError } from '../security
 import { appendPostMutateSyntaxCheckAsync } from './agent-post-mutate-syntax.js';
 import {
   loadAgentRunMeta,
+  normalizeTaskTerms,
   setSessionActiveTask,
   setSessionTodoLedger,
   type SessionActiveTask,
@@ -521,9 +522,14 @@ async function executeAgentToolInner(
           if (!objective || !acceptance) {
             return { label: 'active task', output: 'ERROR: active_task set requires objective and acceptance' };
           }
+          const terms = args.terms == null
+            ? (previous?.objective === objective ? previous.terms ?? [] : [])
+            : normalizeTaskTerms(args.terms);
+          if (!terms) return { label: 'active task', output: 'ERROR: terms must be up to 8 nonempty strings of at most 160 characters each; task unchanged' };
           const task: SessionActiveTask = {
             updatedAt: new Date().toISOString(),
             status: 'active',
+            ...(terms.length ? { terms } : {}),
             objective,
             acceptance,
             relatedPaths: Array.isArray(args.related_paths)
@@ -571,6 +577,7 @@ async function executeAgentToolInner(
             ...previous,
             updatedAt: new Date().toISOString(),
             status: 'done',
+            terms: undefined,
             blocker: undefined,
             closeReason: completionReason || 'explicit Acceptance evidence',
             relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
@@ -585,6 +592,7 @@ async function executeAgentToolInner(
             ...previous,
             updatedAt: new Date().toISOString(),
             status: 'cancelled',
+            terms: undefined,
             blocker: undefined,
             closeReason: reason,
           };

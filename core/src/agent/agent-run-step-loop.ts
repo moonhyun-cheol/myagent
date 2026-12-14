@@ -462,6 +462,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       messages: state.messages,
       userMessage: state.opts.userMessage,
       todoLedger: metaBeforeModel.todoLedger,
+      activeTask: metaBeforeModel.activeTask,
       evidenceStore: state.evidenceStore,
       modelId: state.modelId,
       forceRebuild: state.steps === 1 && state.priorSteps > 0,
@@ -521,11 +522,13 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             });
           }
           const beforeChars = estimateChatPayloadChars(state.messages);
+          const retryMeta = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
           const retryContext = prepareAgentContextForRequest({
             phase: 'retry',
             messages: state.messages,
             userMessage: state.opts.userMessage,
-            todoLedger: loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).todoLedger,
+            todoLedger: retryMeta.todoLedger,
+            activeTask: retryMeta.activeTask,
             evidenceStore: state.evidenceStore,
             modelId: state.modelId,
             toolTokens,
@@ -682,6 +685,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       let text = (result.content ?? '').trim();
       if (!text) {
         state.reportStatus('응답 본문이 비어 있어 작업 기록을 바탕으로 최종 답변을 다시 요청합니다');
+        const finalMeta = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
         const finalContext = prepareAgentContextForRequest({
           phase: 'final',
           messages: [
@@ -693,7 +697,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             },
           ],
           userMessage: state.opts.userMessage,
-          todoLedger: loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).todoLedger,
+          todoLedger: finalMeta.todoLedger,
+          activeTask: finalMeta.activeTask,
           evidenceStore: state.evidenceStore,
           modelId: state.modelId,
         });

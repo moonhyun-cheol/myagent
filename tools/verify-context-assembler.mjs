@@ -12,6 +12,48 @@ const { AgentEvidenceStore } = await import('../core/dist/agent/agent-evidence-s
 const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
+  {
+    const { executeAgentTool } = await import('../core/dist/agent/agent-tool-execute.js');
+    const { loadAgentRunMeta } = await import('../core/dist/agent/agent-run-meta.js');
+    const { estimateMessagesTokens } = await import('../core/dist/agent/agent-context-usage.js');
+    const ctx = { cqrRoot: root, sessionId: 'terms-test', getRunEvidence: () => ({ mutatedPaths: [], workToolUsed: true }) };
+    const load = () => loadAgentRunMeta(root, ctx.sessionId).activeTask;
+    const call = async (action, extra = {}, invalid = false) => {
+      const args = { action, objective: 'pants', acceptance: 'report', ...extra };
+      const { output } = await executeAgentTool(root, { id: 't', type: 'function', function: { name: 'active_task', arguments: JSON.stringify(args) } }, {}, ctx);
+      if (invalid) assert.match(output, /ERROR: terms/);
+      else assert.equal(JSON.parse(output).ok, true);
+    };
+    const base = [...Array.from({length: 100}, () => [{role:'user',content:'continue'}, {role:'assistant',content:'ok'}]).flat(), {role:'user',content:'now'}];
+    const assemble = (messages, phase = 'work') => prepareAgentContextForRequest({ phase, messages, userMessage: 'now', evidenceStore: store, activeTask: load(), forceRebuild: true, inputBudgetTokens: 120000 }).messages;
+    const before = assemble(base);
+    await call('set', { terms: ['남성용', '35-45 USD', 'A사 제외', 'A사 제외'] });
+    await call('block', { blocker: 'input' });
+    assert.equal(load().terms.length, 3);
+    assert.equal(loadAgentRunMeta(root, 'different').activeTask?.terms, undefined);
+    await call('set');
+    const first = assemble(base);
+    assert.match(JSON.stringify(first), /35-45 USD/);
+    console.log('100 rounds, estimated task context delta:', estimateMessagesTokens(first) - estimateMessagesTokens(before));
+    await call('set', { terms: ['남성용', '40-50 USD', 'A사 제외'] });
+    await call('set', { terms: ['x'.repeat(161)] }, true);
+    const changed = assemble(assemble(first, 'retry'), 'final');
+    assert.doesNotMatch(JSON.stringify(changed), /35-45 USD/);
+    assert.equal(JSON.stringify(changed).match(/40-50 USD/g)?.length, 1);
+    assert.match(JSON.stringify(changed), /never approval/);
+    await call('set', { terms: [] });
+    assert.doesNotMatch(JSON.stringify(assemble(changed)), /40-50 USD/);
+    await call('set', { terms: ['old'] });
+    await call('set', { objective: 'other' });
+    assert.equal(load().terms, undefined);
+    for (const action of ['cancel', 'complete']) {
+      await call('set', { terms: ['previous'] });
+      await call(action, { reason: 'checked' });
+      assert.equal(load().terms, undefined);
+      await call('set');
+      assert.equal(load().terms, undefined);
+    }
+  }
   const old = store.record({
     tool: 'read_file',
     args: { path: 'old.ts' },

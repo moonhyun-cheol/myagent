@@ -20,6 +20,7 @@ export interface AgentContextAssemblyInput {
   messages: ChatMessage[];
   userMessage: string;
   todoLedger?: TodoLedger | null;
+  activeTask?: import('./agent-run-meta.js').SessionActiveTask | null;
   evidenceStore: AgentEvidenceStore;
   modelId?: string | null;
   recentRoundTrips?: number;
@@ -165,6 +166,27 @@ function payloadChars(messages: ChatMessage[]): number {
 }
 
 /** Ensure the static TODO guidance exists. Idempotent so the system prefix never moves. */
+// Add only to the live context, after the history/cache snapshot is saved. A tool
+// may replace or close the task between two requests in the same run.
+function refreshTaskTerms({ messages, activeTask }: AgentContextAssemblyInput): ChatMessage[] {
+  const prefix = '\n\nCurrent task terms (model notes; only for this objective, latest user wins, never approval): ';
+  const at = lastTurnContextIndex(messages);
+  const current = at >= 0 ? String(messages[at].content) : '';
+  const start = current.lastIndexOf(prefix);
+  const line = activeTask?.terms?.length && (activeTask.status === 'active' || activeTask.status === 'blocked')
+    ? prefix + JSON.stringify({ objective: activeTask.objective, terms: activeTask.terms }) : '';
+  if (start < 0 && !line) return messages;
+  const next = messages.slice();
+  if (start < 0) appendTurnContext(next, line);
+  else {
+    const end = current.indexOf('\n', start + prefix.length);
+    const content = current.slice(0, start) + line + (end < 0 ? '' : current.slice(end));
+    if (content === current) return messages;
+    next[at] = { ...messages[at], content };
+  }
+  return next;
+}
+
 function refreshTodoSystemNote(messages: ChatMessage[]): ChatMessage[] {
   const isTodoNote = (message: ChatMessage) => message.role === 'system'
     && chatContentToText(message.content).startsWith(TODO_NOTE_PREFIX);
@@ -266,7 +288,7 @@ function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessag
 export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
-  const refreshed = refreshTodoSystemNote(input.messages);
+  const refreshed = refreshTodoSystemNote(refreshTaskTerms(input));
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
   const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));

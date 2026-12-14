@@ -33,6 +33,7 @@ export interface SessionActiveTask {
   status: ActiveTaskStatus;
   objective: string;
   acceptance: string;
+  terms?: string[];
   blocker?: string;
   relatedPaths?: string[];
   closeReason?: string;
@@ -103,6 +104,17 @@ function normalizePathList(raw: unknown, cap: number): string[] {
   );
 }
 
+/** A full replacement, never a partial/truncated list of user constraints. */
+export function normalizeTaskTerms(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > 8) return null;
+  const terms = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim() || item.trim().length > 160) return null;
+    terms.add(item.trim());
+  }
+  return [...terms];
+}
+
 function normalizeActiveTask(
   raw: Partial<SessionActiveTask> | null | undefined,
 ): SessionActiveTask | null {
@@ -120,6 +132,8 @@ function normalizeActiveTask(
     objective,
     acceptance,
   };
+  const terms = normalizeTaskTerms(raw.terms);
+  if ((status === 'active' || status === 'blocked') && terms?.length) out.terms = terms;
   const blocker = String(raw.blocker || '').trim().slice(0, 500);
   if (blocker) out.blocker = blocker;
   const relatedPaths = normalizePathList(raw.relatedPaths, 12);
