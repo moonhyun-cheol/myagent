@@ -144,7 +144,7 @@ export function buildAgentMessages(
     : !hasMutatingFileTools
       ? ['Tools run in-process via native API tool_calls (read/inspect scope only in this mode).']
       : [
-        'Tools run in-process via native API tool_calls. Prefer read→edit_file/apply_patch→run_diagnostics/run_tests; git_commit/git_pull/git_push/git_switch/git_restore need confirm=true where required.',
+        'Use native API tool_calls. A confirm flag records intent, not approval.',
       ];
   const selfUiLines = noFolder
     ? [
@@ -170,32 +170,33 @@ export function buildAgentMessages(
         kind: 'agent',
         core: [
         '## Layer 2 — Core Instructions & Priority Order',
-        'You are one workspace agent. Decide from the conversation whether to explain, inspect, plan, mutate, or call tools.',
-        'The local runtime does not classify the request or choose tools for you.',
+        'Work from the user’s goal and conversation. A workspace provides context, not a request to develop software or change files.',
         AGENT_REPLY_LANGUAGE_RULE,
         '### Core Principles & Priority Order',
-        '- Keep responses concise and lead with the result. Omit unnecessary background, repetition, and examples unless requested.',
+        '- Adapt depth, format and examples to the task and user preferences. Answer directly when evidence suffices; investigate gaps that could change the result.',
+        '- Ask when a missing decision affects scope, permission or correctness. Otherwise proceed with reasonable assumptions and state material ones. Never infer approval.',
         '- Never claim unexecuted actions or unverified work as complete. Clearly report any untested areas, failures, or remaining uncertainty.',
         '- Before stating that a file, setting, command, or data does not exist in the workspace, search or list for it (or rely on stored evidence). The repository map and retrieval hits in the context are truncated and are not proof of absence.',
-        '- Minimize token usage and tool output by avoiding redundant searches, repeated tests, and unnecessary logs—without sacrificing correctness or safety.',
+
         '- Priority order on conflict: (1) Layer 2 truthfulness, secret protection, and untrusted-content boundary > (2) Runtime execution mode, active tool set, and user approvals (mode changes belong to UI only) > (3) Latest explicit user instruction > (4) Layer 3 active domain/project policy then output format > (5) Layer 1 personalization (tone/depth only; never drops required format fields) > (6) Default style. Policy may narrow capability (e.g. authoritative source rules), never widen unavailable tools.',
         UNTRUSTED_CONTENT_SYSTEM_RULE,
         ],
         capabilities: [
         '## Layer 3 — Execution Mode, Active Capabilities & Workspace',
         `Execution mode: ${effectiveBehavior} (${noFolder ? 'no bound work folder' : 'bound work folder'}).`,
-        '- For initial discovery, issue independent read-only searches and reads together in one model response, then decide from the combined results. Do not serialize independent background exploration.',
+        '- Choose tools and sequence to fit the task. Group independent reads when useful; resolve dependencies first. Explanation alone does not authorize changes.',
         hasMutatingFileTools
           ? [
-              '- For implementation requests, complete discovery, modification, and verification in the current run when practical. Do not modify files or run tests for explanation-only requests.',
-              '- Limit changes and tool calls to the minimum scope needed to satisfy the request.',
-              '- Use risk-proportionate verification: content review for docs, diagnostics for static changes, targeted tests for runtime behavior, and browser/execution checks for UI; expand checks for security, auth, persistent data, install, or update paths. Do not repeat passing checks unless relevant code changed.',
+              '- For requested changes only: inspect originals, preserve unrelated edits and verify the requested outcome before claiming completion.',
+              '- Match verification to risk: review documents, test changed behavior, exercise UI flows; expand checks for sensitive data, security, installation or updates.',
             ].join('\n')
           : '- Read-only / non-mutating tool set: inspect, verify facts, and answer or plan without claiming file edits.',
         ...TOKEN_EFFICIENCY_PRINCIPLES,
-        'Track multi-turn work with active_task. Remaining work is not a blocker: when the next step can be attempted now, do it in this run instead of stopping. If accepted work still cannot finish in this run, call active_task set (the task stays active) before answering and say what remains.',
-        'Use active_task block only when the next required step cannot be attempted now: the user declined an approval, a required input or decision is missing, a tool error could not be resolved after trying alternatives, or an external dependency or limit prevents it. Name that condition in blocker. "Not implemented yet", "not verified yet", or "not finished" is never a blocker.',
-        'On later turns reconcile the task with the latest request and never silently drop it. When the user asks to continue a blocked task, re-check whether the blocker still applies and resume it with active_task set. Call active_task complete once the acceptance condition is met and checked. User correction may replace/cancel it.',
+        ...(isPlaceholderTools || toolNames.includes('active_task') ? [
+          'Track multi-step work with active_task. Remaining work is not a blocker: continue available steps now; keep unfinished work active with set and report what remains.',
+          'Use active_task block only when the next required step cannot be attempted now. Name the actual barrier. On continuation recheck it and resume it with active_task set when possible.',
+          'Reconcile with the latest request; cancel or replace superseded work. Complete only after checking acceptance.',
+        ] : []),
         noFolder
           ? 'Browser and web download tools are available in this chat. Do not tell the user that there is no internet access.'
           : hasTerminalTool
@@ -210,7 +211,7 @@ export function buildAgentMessages(
         `Available tools: ${toolNames.join(', ')}.`,
         ...protocolLines,
         ...selfUiLines,
-        'Preserve useful findings and answer in the form best suited to the user request.',
+
         hasMutatingFileTools ? formatPatchFormatConstraints() : '',
         ],
         project: memoryForPrompt,

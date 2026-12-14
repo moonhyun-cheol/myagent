@@ -132,7 +132,7 @@ export function evidenceProjectionForm(
 export function formatTodoLifecycleSystemNote(_ledger?: TodoLedger | null): string {
   return [
     '## TODO · Evidence lifecycle',
-    'For multi-step work, update todo_update after first large evidence, before changing exploration to mutation, on TODO/conflict changes, and before interruption/resume.',
+    'For multi-step work, use todo_update for meaningful changes in progress, decisions, conflicts or evidence. Keep the next action current for handoff; skip unchanged updates.',
     'Declare only retainEvidence (exact/digest/reference). You cannot delete evidence; unspecified observed evidence remains retrievable by evidence_read reference.',
     'Turn context summarizes the ledger. todo_update returns submitted IDs/statuses and counts; omitted items stay saved.',
   ].join('\n');

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { CloudChatService } from '../core/dist/providers/cloud-chat.js';
 import { LocalChatService } from '../core/dist/inference/local-chat.js';
 import { buildAgentMessages } from '../core/dist/agent/agent-run-helpers.js';
+import { formatAutopilotSystemNote } from '../core/dist/agent/agent-autopilot.js';
+import { formatTodoLifecycleSystemNote } from '../core/dist/agent/agent-todo-ledger.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'my-agent-instructions-'));
 try {
@@ -25,6 +27,8 @@ try {
         assert.equal(sys.includes('## Layer 2'), !skipDefaultSystemInstruction);
         assert.equal(sys.includes('## Layer 3'), !skipDefaultSystemInstruction && Boolean(skill || workspace));
         assert.equal(sys.includes('Ask/'), workspace);
+        if (!skipDefaultSystemInstruction) assert.match(sys, /답변 형식·깊이·예시/);
+        if (workspace) assert.match(sys, /파일 수정이 필요하면 Agent/);
         assert.equal(sys.includes('SKILL_TEST'), Boolean(skill));
         if (skipDefaultSystemInstruction && !workspace) assert.equal(sys, skill);
       }
@@ -36,5 +40,20 @@ try {
     assert.match(agent.content, /## Layer 2[^]*## Layer 3[^]*Available tools: read_file[^]*SKILL_TEST/);
     assert.ok(!agent.content.includes('Ask/'));
   }
-  console.log('system instructions: cloud/local 16 cases + agent OK');
+  for (const [workspaceBehavior, fileAccess, tools] of [
+    ['agent', 'none', ['browser_snapshot']], ['plan', undefined, ['read_file', 'active_task']],
+    ['agent', undefined, ['read_file', 'edit_file', 'active_task']],
+  ]) {
+    const [{content}] = buildAgentMessages({workspaceRoot:root,cqrRoot:root,userMessage:'question',
+      providerId:'custom',providerStore:{},sessionId:'adaptive',workspaceBehavior,fileAccess}, {}, tools);
+    assert.match(content, /Adapt depth, format and examples/);
+    assert.match(content, /Never infer approval[^]*unverified work[^]*secret protection[^]*<untrusted_content>/);
+    assert.doesNotMatch(content, /Do not serialize|Prefer read→|examples unless requested/);
+    assert.equal(content.includes('Track multi-step work'), tools.includes('active_task'));
+    assert.equal(content.includes('verify the requested outcome'), tools.includes('edit_file'));
+    if (!tools.includes('edit_file')) assert.match(content, /Read-only/);
+  }
+  assert.match(formatAutopilotSystemNote(), /analysis only, deliver findings without changes/);
+  assert.match(formatTodoLifecycleSystemNote(), /skip unchanged updates/);
+  console.log('system instructions: cloud/local 16 cases + agent, plan, no-folder, autopilot & TODO OK');
 } finally { rmSync(root, {recursive:true, force:true}); }

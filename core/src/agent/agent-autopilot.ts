@@ -35,7 +35,7 @@ export function resolveAutopilotEnabled(
 export function formatAutopilotSystemNote(): string {
   return [
     '## Autopilot ON',
-    'Complete discovery, modification, and risk-proportionate verification in this run when practical; repair failures caused by the change.',
+    'Follow through on authorized work in this run when possible. For analysis only, deliver findings without changes. For requested changes, verify and fix regressions you introduce.',
     'Honor do-not-touch constraints and the latest user request. No invented URLs.',
   ].join('\n');
 }

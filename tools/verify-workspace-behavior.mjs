@@ -69,11 +69,18 @@ const normalized = normalizeExecutionPolicy({ workspace_behavior: 'plan' });
 assert.equal(normalized.workspace_behavior, 'plan');
 
 const planSkill = read('core/config/defaults/skills/plan-mode.md');
-assert.match(planSkill, /Investigation order/);
-assert.match(planSkill, /Build handoff/);
+assert.match(planSkill, /Web research .*dataset queries is allowed/);
+assert.match(planSkill, /Never submit forms, change external data, edit files, run commands\/tests or perform Git mutations/);
+assert.match(planSkill, /Build uses only that section from the latest answer/);
+assert.match(planSkill, /Do not assume recommendations are approved/);
+assert.match(planSkill, /Use repository search and read the relevant files/);
+const [general, software] = planSkill.split('## Software changes only');
+assert.match(general, /^## 실행 계획\r?\n- 목표:[\s\S]*^- 완료 기준:/m);
+assert.doesNotMatch(general, /^- (P0|대상 파일|Exit Gate):/m);
+assert.match(software, /^PLAN:\s*\n- 목표:[\s\S]*^- P0:[\s\S]*^- Exit Gate:/m);
 assert.match(planSkill, /Acceptance/);
 assert.match(planSkill, /계층/);
-assert.match(planSkill, /권장:/);
+assert.match(software, /- 미결정: open decisions and recommendations/);
 assert.match(planSkill, /data\/profile|Reuse existing paths/);
 assert.match(planSkill, /harness 비진입|agent-run-loop/);
 
@@ -108,7 +115,7 @@ for (const rel of [
   if (rel.endsWith('ChatPane.tsx')) {
     assert.match(src, /plan-build-button/);
     assert.match(src, /buildFromPlan/);
-    assert.match(src, /P0 미추출/);
+    assert.match(src, /turn\.planConstraintsLocked === false\s*\?\s*'[^']*제약[^']*'/);
   } else if (rel.endsWith('workspaceStore.ts')) {
     assert.match(src, /buildFromPlan/);
     assert.match(src, /planBuildOffer/);

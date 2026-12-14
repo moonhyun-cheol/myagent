@@ -3,12 +3,10 @@ import type { EvidenceRecord } from './agent-evidence-types.js';
 
 /** Static instructions: no per-phase tool filtering or changing prefix guidance. */
 export const TOKEN_EFFICIENCY_PRINCIPLES = [
-  '## Token-efficient tool use (model-owned)',
-  '- The full configured tool catalog stays available across task phases. Choose calls yourself; do not request phase-based tool hiding.',
-  '- Reuse observed evidence when its source is unchanged and it covers the needed range. Read only missing ranges; reread after changes, for outcome verification, explicit user requests, or freshness uncertainty. fresh=true is not a token-saving option.',
-  '- Search/map hits locate candidates, not authoritative source. Read the relevant source window before code claims or edits; avoid whole-file reads when a smaller coherent range is enough.',
-  '- Ask commands for concise summaries and relevant failure details when sufficient; preserve exact raw results in evidence. Use evidence_read selectors and todo_update retainEvidence to keep necessary evidence prominent. Never omit required manual sections or user constraints just to reduce tokens.',
-  '- If exploration repeats without new evidence, identify the remaining unknown and choose a narrower check, finish the supported explanation, or record a real blocker (a condition that prevents the next step now, not remaining work). Do not force a mutation for an analysis-only request. Novel read-only evidence is valid progress.',
+  '## Evidence',
+  '- Reuse unchanged evidence where sufficient. Check the relevant original before claims or edits; search hits are leads. Recheck changed or uncertain sources.',
+  '- Never omit required manual sections or user constraints to save tokens. Avoid redundant output, not useful investigation. Do not force a mutation for analysis-only requests.',
+  '- If checks repeat without progress, target the unresolved question differently or explain the evidence limit. A blocker means an actual barrier, not remaining work.',
 ] as const;
 
 const EXPLORATION = new Set([
