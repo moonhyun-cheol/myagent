@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-14T03:30:26.976Z",
+  "generated_at": "2026-12-14T06:01:56.983Z",
   "note": "Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs",
   "layout": {
     "primary_ui": "ui/workspace",
@@ -51,7 +51,7 @@
       "/debug",
       "/assets/"
     ],
-    "route_count": 138,
+    "route_count": 140,
     "routes": [
       {
         "method": "GET",
@@ -631,6 +631,16 @@
       {
         "method": "GET",
         "path": "/setup/machine-id",
+        "match": "exact"
+      },
+      {
+        "method": "GET",
+        "path": "/setup/optional-runtimes",
+        "match": "exact"
+      },
+      {
+        "method": "POST",
+        "path": "/setup/optional-runtimes/install",
         "match": "exact"
       },
       {

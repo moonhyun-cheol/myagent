@@ -1,7 +1,7 @@
 import type { AttachmentService } from './attachment-service.js';
 import type { SessionMessage } from '../sessions/types.js';
-import { extractDocxText } from './docx-extract.js';
-import { extractPdfText, extractPdfTextLegacy } from './pdf-extract.js';
+import { extractDocxDocument } from './docx-extract.js';
+import { extractPdfDocument, extractPdfTextLegacy } from './pdf-extract.js';
 import { mimeFromFilename } from './types.js';
 import { runMarkitdownSidecar } from '../sidecars/markitdown-sidecar.js';
 import {
@@ -102,16 +102,94 @@ function latestHistoryDocumentIds(
   return [];
 }
 
-function extractMarkitdownAttachment(
-  storedPath: string,
-  originalName: string,
-  maxChars: number,
-  cqrRoot?: string,
-): string {
-  const result = runMarkitdownSidecar({ filePath: storedPath, cqrRoot });
-  const markdown = String(result.rawLog ?? '').trim();
-  if (result.ok && markdown) return markdown.slice(0, Math.max(1, maxChars));
-  return `[문서 첨부: ${originalName} — MarkItDown 변환 실패 (${result.error ?? 'UNKNOWN'}). ${result.summaryKo}]`;
+/** Largest MarkItDown page pulled for one attachment (sidecar pagination ceiling). */
+const MARKITDOWN_ATTACHMENT_PAGE_CHARS = 80_000;
+
+/**
+ * One attachment's extraction before the shared character budget is applied.
+ * `body` is everything we have (not yet truncated); `totalChars` is the true
+ * document length when it is longer than `body` (MarkItDown page ceiling).
+ */
+type AttachmentEntry =
+  | { kind: 'reference'; name: string; chunk: string }
+  | { kind: 'note'; name: string; id: string; storedPath: string; note: string }
+  | {
+      kind: 'failed';
+      name: string;
+      id: string;
+      storedPath: string;
+      state: 'failed' | 'empty';
+      reason: string;
+    }
+  | {
+      kind: 'text';
+      name: string;
+      id: string;
+      storedPath: string;
+      body: string;
+      totalChars: number;
+      /** Offsets line up with markitdown_convert pages (same converter output). */
+      markitdownOffsets: boolean;
+      /** Plain-text original that read_file can page directly. */
+      plainText: boolean;
+    };
+
+function sourceLines(id: string, storedPath: string): string[] {
+  return [
+    '[대화 첨부 원본 — 작업 폴더 밖의 전용 첨부 저장소]',
+    `attachment_id: ${id}`,
+    `stored_path: ${storedPath}`,
+  ];
+}
+
+function renderAttachmentEntry(entry: AttachmentEntry, shown: number): string {
+  if (entry.kind === 'reference') return entry.chunk;
+  const head = [`### ${entry.name}`, ...sourceLines(entry.id, entry.storedPath)];
+  if (entry.kind === 'note') return `${[...head, entry.note].join('\n')}\n`;
+  if (entry.kind === 'failed') {
+    const label = entry.state === 'empty' ? '읽기 상태: 글자 없음' : '읽기 상태: 본문 추출 실패';
+    return `${[
+      ...head,
+      `${label} — ${entry.reason}`,
+      '이 파일의 내용은 확인되지 않았습니다. 내용을 추측해 답하지 말고, 확인하지 못했다고 밝히세요.',
+    ].join('\n')}\n`;
+  }
+  const count = Math.max(0, Math.min(shown, entry.body.length));
+  const complete = count >= entry.body.length && entry.body.length >= entry.totalChars;
+  const status = complete
+    ? [
+        `읽기 상태: 전체 포함 (${entry.totalChars}자)`,
+        '이 파일은 이미 업로드되어 아래 내용으로 읽혔습니다. 워크스페이스 검색 결과에 없다는 이유로 다시 요청하지 마세요.',
+      ]
+    : [
+        count > 0
+          ? `읽기 상태: 일부만 포함 — 앞 ${count}자 / 전체 ${entry.totalChars}자. 나머지 ${entry.totalChars - count}자는 이 메시지에 없습니다.`
+          : `읽기 상태: 본문 미포함 — 첨부 본문 한도(전체 합산)를 다른 첨부가 사용해 이번에는 넣지 못했습니다. 전체 ${entry.totalChars}자.`,
+        '전체를 읽었다고 판단하지 마세요. 빠진 부분이 답에 필요하면 원본을 이어 읽고, 읽지 못한 범위는 답변에 밝히세요.',
+        entry.markitdownOffsets
+          ? `이어 읽기: markitdown_convert에 위 stored_path와 start_char=${count}를 전달하세요.`
+          : entry.plainText
+            ? '이어 읽기: read_file에 위 stored_path 절대경로를 넣어 필요한 줄 범위를 읽으세요.'
+            : '이어 읽기: markitdown_convert에 위 stored_path 절대경로를 넣어 다시 읽으세요(변환 방식이 달라 글자 위치는 다를 수 있음).',
+      ];
+  return `${[...head, ...status, entry.body.slice(0, count)].join('\n')}\n`;
+}
+
+/**
+ * Split `budget` across bodies so a long first file cannot starve later ones:
+ * shorter bodies take what they need, the rest share the remainder evenly.
+ */
+function allocateBodyBudget(lengths: number[], budget: number): number[] {
+  const out = lengths.map(() => 0);
+  let remaining = Math.max(0, budget);
+  const order = lengths.map((len, index) => ({ len, index })).sort((a, b) => a.len - b.len);
+  for (let i = 0; i < order.length; i += 1) {
+    const share = Math.floor(remaining / (order.length - i));
+    const give = Math.min(order[i].len, share);
+    out[order[i].index] = give;
+    remaining -= give;
+  }
+  return out;
 }
 
 function isTextLikeAttachment(name: string, mime: string): boolean {
@@ -154,84 +232,150 @@ export async function buildAttachmentContext(
   maxChars = 12000,
   opts?: { cqrRoot?: string; referenceOnlyIds?: string[] },
 ): Promise<string> {
-  const parts: string[] = [];
-  let total = 0;
   const referenceOnly = new Set(opts?.referenceOnlyIds ?? []);
+  const entries: AttachmentEntry[] = [];
+  const seen = new Set<string>();
 
   for (const id of attachmentIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
     const rec = attachments.get(id, sessionId);
     if (!rec) continue;
+    const name = rec.original_name;
     if (referenceOnly.has(id)) {
-      const chunk = [
-        `### ${rec.original_name}`,
-        '[이전 턴 문서 첨부 — 참조만, 본문 미포함]',
-        `attachment_id: ${rec.id}`,
-        `stored_path: ${rec.stored_path}`,
-        '이번 요청에는 이미지/영상만 새로 첨부되어 이 문서 본문은 다시 넣지 않았습니다.',
-        '이번 질문이 이 문서와 관련 있으면 markitdown_convert에 위 stored_path 절대경로를 넣어 다시 읽고, 관련 없으면 무시하세요.',
-        '',
-      ].join('\n');
-      if (total + chunk.length > maxChars) break;
-      parts.push(chunk);
-      total += chunk.length;
+      entries.push({
+        kind: 'reference',
+        name,
+        chunk: [
+          `### ${name}`,
+          '[이전 턴 문서 첨부 — 참조만, 본문 미포함]',
+          `attachment_id: ${rec.id}`,
+          `stored_path: ${rec.stored_path}`,
+          '이번 요청에는 이미지/영상만 새로 첨부되어 이 문서 본문은 다시 넣지 않았습니다.',
+          '이번 질문이 이 문서와 관련 있으면 markitdown_convert에 위 stored_path 절대경로를 넣어 다시 읽고, 관련 없으면 무시하세요.',
+          '',
+        ].join('\n'),
+      });
       continue;
     }
     const bytes = attachments.readBytes(id, sessionId);
-    if (!bytes) continue;
+    const base = { name, id: rec.id, storedPath: rec.stored_path };
+    if (!bytes) {
+      entries.push({ kind: 'failed', ...base, state: 'failed', reason: '첨부 원본 파일을 저장소에서 읽지 못했습니다.' });
+      continue;
+    }
 
-    const ext = rec.original_name.split('.').pop()?.toLowerCase();
-    const mime = rec.mime || mimeFromFilename(rec.original_name);
-    let text = '';
-    if (isMarkitdownAttachment(rec.original_name)) {
-      text = extractMarkitdownAttachment(
-        rec.stored_path,
-        rec.original_name,
-        maxChars - total,
-        opts?.cqrRoot,
-      );
-    } else if (isTextLikeAttachment(rec.original_name, mime)) {
-      text = bytes.toString('utf8');
+    const ext = name.split('.').pop()?.toLowerCase();
+    const mime = rec.mime || mimeFromFilename(name);
+    if (isMarkitdownAttachment(name)) {
+      const result = runMarkitdownSidecar({
+        filePath: rec.stored_path,
+        cqrRoot: opts?.cqrRoot,
+        maxChars: MARKITDOWN_ATTACHMENT_PAGE_CHARS,
+      });
+      const markdown = String(result.rawLog ?? '');
+      if (result.ok && markdown.trim()) {
+        entries.push({
+          kind: 'text',
+          ...base,
+          body: markdown,
+          totalChars: Math.max(markdown.length, result.coverage?.total_chars ?? markdown.length),
+          markitdownOffsets: true,
+          plainText: false,
+        });
+      } else {
+        entries.push({
+          kind: 'failed',
+          ...base,
+          state: 'failed',
+          reason: `MarkItDown 변환 실패 (${result.error ?? 'UNKNOWN'}). ${result.summaryKo}`,
+        });
+      }
+    } else if (isTextLikeAttachment(name, mime)) {
+      const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
+      entries.push({ kind: 'text', ...base, body: text, totalChars: text.length, markitdownOffsets: false, plainText: true });
     } else if (ext === 'docx') {
-      text = await extractDocxText(bytes, maxChars - total);
+      const doc = await extractDocxDocument(bytes);
+      if (doc.ok) {
+        entries.push({ kind: 'text', ...base, body: doc.text, totalChars: doc.text.length, markitdownOffsets: false, plainText: false });
+      } else {
+        entries.push({ kind: 'failed', ...base, state: 'failed', reason: `Word 본문을 읽지 못했습니다 (${bytes.length} bytes).` });
+      }
     } else if (ext === 'pdf') {
-      text = await extractPdfText(bytes, maxChars - total);
+      const pdf = await extractPdfDocument(bytes);
+      if (pdf.status === 'ok') {
+        entries.push({ kind: 'text', ...base, body: pdf.text, totalChars: pdf.text.length, markitdownOffsets: false, plainText: false });
+      } else {
+        const pages = pdf.pages ? ` (전체 ${pdf.pages}쪽)` : '';
+        entries.push({ kind: 'failed', ...base, state: pdf.status, reason: `${pdf.reason ?? 'PDF 텍스트 추출 실패'}${pages}` });
+      }
     } else if (IMAGE_EXTENSIONS.has(ext ?? '') || mime.toLowerCase().startsWith('image/')) {
-      text = `[이미지 첨부: ${rec.original_name} — 모델에 이미지로 전달됨]`;
-    } else if (isVideoAttachment(rec.original_name, mime)) {
+      entries.push({ kind: 'note', ...base, note: `[이미지 첨부: ${name} — 모델에 이미지로 전달됨]` });
+    } else if (isVideoAttachment(name, mime)) {
+      let note: string;
       if (bytes.length > MAX_VIDEO_BYTES) {
-        text = `[영상 첨부: ${rec.original_name} — 파일이 너무 큼 (${bytes.length} bytes, max ${MAX_VIDEO_BYTES}). 짧은 클립으로 다시 첨부하세요.]`;
+        note = `[영상 첨부: ${name} — 파일이 너무 큼 (${bytes.length} bytes, max ${MAX_VIDEO_BYTES}). 짧은 클립으로 다시 첨부하세요.]`;
       } else {
         const frames = extractVideoKeyframeDataUrls(rec.stored_path, {
           cqrRoot: opts?.cqrRoot,
           maxFrames: 4,
         });
-        text = frames.ok
-          ? `[영상 첨부: ${rec.original_name} — 키프레임 ${frames.dataUrls.length}장 vision으로 전달됨${
+        note = frames.ok
+          ? `[영상 첨부: ${name} — 키프레임 ${frames.dataUrls.length}장 vision으로 전달됨${
               frames.durationSec != null ? ` · ~${Math.round(frames.durationSec)}s` : ''
             }. 장면·UI·카피를 프레임 근거로 답하세요.]`
-          : `[영상 첨부: ${rec.original_name} — 프레임 추출 실패 (${frames.note}). 첫 사용 시 tools/bootstrap-ffmpeg.ps1로 자동 설치를 시도합니다.]`;
+          : `[영상 첨부: ${name} — 프레임 추출 실패 (${frames.note}). 첫 사용 시 tools/bootstrap-ffmpeg.ps1로 자동 설치를 시도합니다.]`;
       }
+      entries.push({ kind: 'note', ...base, note });
     } else {
-      text = `[첨부: ${rec.original_name}, ${mime}, ${rec.size_bytes} bytes]`;
+      entries.push({ kind: 'note', ...base, note: `[첨부: ${name}, ${mime}, ${rec.size_bytes} bytes — 본문 추출을 지원하지 않는 형식]` });
     }
-
-    const sourceNote = [
-      '[대화 첨부 원본 — 작업 폴더 밖의 전용 첨부 저장소]',
-      `attachment_id: ${rec.id}`,
-      `stored_path: ${rec.stored_path}`,
-      '이 파일은 이미 업로드되어 아래 내용으로 읽혔습니다. 워크스페이스 검색 결과에 없다는 이유로 다시 요청하지 마세요.',
-      `원본 재변환이 필요하면 markitdown_convert에 위 stored_path 절대경로를 사용하세요.`,
-    ].join('\n');
-    const chunk = `### ${rec.original_name}\n${sourceNote}\n${text}\n`;
-    if (total + chunk.length > maxChars) {
-      parts.push(chunk.slice(0, maxChars - total));
-      break;
-    }
-    parts.push(chunk);
-    total += chunk.length;
   }
 
-  return parts.join('\n');
+  return assembleAttachmentContext(entries, maxChars);
+}
+
+/**
+ * Every attachment keeps its header and read status; only bodies are cut to fit
+ * `maxChars` (one shared budget). When even headers do not fit, trailing
+ * entries are listed by name so the model knows they exist and were not read.
+ */
+function assembleAttachmentContext(entries: AttachmentEntry[], maxChars: number): string {
+  if (!entries.length) return '';
+  const separator = '\n';
+  const overviewFor = (count: number) =>
+    `[첨부 ${count}개 — 본문은 전체 합산 ${maxChars}자 한도 안에서 나눠 담았습니다. 파일마다 '읽기 상태'를 확인하세요.]\n`;
+  const omittedLine = (names: string[]) =>
+    `[한도 초과로 이번 메시지에서 제외된 첨부 ${names.length}개: ${names.join(', ')} — 본문 미확인. 필요하면 해당 파일을 다시 첨부하거나 나눠서 요청하세요.]\n`;
+
+  // Headers sized with the (longer) partial status so the final text never exceeds the budget.
+  const headCost = (entry: AttachmentEntry) =>
+    // +16: digit-width slack (shown/remaining counts are rendered after allocation).
+    renderAttachmentEntry(entry, 0).length + separator.length + (entry.kind === 'text' ? 16 : 0);
+  let kept = entries.slice();
+  const omitted: string[] = [];
+  const fixedCost = () => {
+    // Always reserve the overview line; it is shown whenever anything is multi/partial.
+    const overview = overviewFor(kept.length + omitted.length).length;
+    const omit = omitted.length ? omittedLine(omitted).length : 0;
+    return overview + omit + kept.reduce((sum, entry) => sum + headCost(entry), 0);
+  };
+  while (kept.length > 1 && fixedCost() > maxChars) {
+    omitted.unshift(kept.pop()!.name);
+  }
+
+  const bodyBudget = Math.max(0, maxChars - fixedCost());
+  const lengths = kept.map((entry) => (entry.kind === 'text' ? entry.body.length : 0));
+  const shares = allocateBodyBudget(lengths, bodyBudget);
+  const rendered = kept.map((entry, index) => renderAttachmentEntry(entry, shares[index]));
+  const anyIncomplete =
+    omitted.length > 0 ||
+    kept.some((entry, index) =>
+      entry.kind === 'failed' || (entry.kind === 'text' && shares[index] < entry.totalChars),
+    );
+  const header = kept.length + omitted.length > 1 || anyIncomplete ? overviewFor(kept.length + omitted.length) : '';
+  const tail = omitted.length ? omittedLine(omitted) : '';
+  return `${header}${rendered.join(separator)}${tail ? `${separator}${tail}` : ''}`;
 }
 
 const MAX_VISION_IMAGES = 6;

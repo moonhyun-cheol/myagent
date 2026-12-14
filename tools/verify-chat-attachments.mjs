@@ -94,6 +94,37 @@ try {
   assert.match(refCtx, /이미지 첨부: 한글 image\.png/);
 
   const source = readFileSync('core/src/chat/chat-orchestrator.ts', 'utf8');
+
+  const docs = new AttachmentService(path.join(root, 'data/attachments-docs'), root, 1024 * 1024);
+  // PDF: pdf-parse v2 class API reads every page; image/no-text PDFs report "no text" instead of scraped garbage.
+  const pdfDoc = docs.saveFile(session.id, 'pages.pdf', minimalPdf(['PAGEMARK0 first', 'PAGEMARK1 second', 'PAGEMARK2 third']));
+  const pdfCtx = await buildAttachmentContext([pdfDoc.id], docs, session.id);
+  for (const mark of ['PAGEMARK0', 'PAGEMARK1', 'PAGEMARK2', '[p.3]']) assert(pdfCtx.includes(mark), `pdf missing ${mark}`);
+  assert.match(pdfCtx, /읽기 상태: 전체 포함/);
+  const blankPdf = docs.saveFile(session.id, 'blank.pdf', minimalPdf(['']));
+  const blankCtx = await buildAttachmentContext([blankPdf.id], docs, session.id);
+  assert.match(blankCtx, /읽기 상태: 글자 없음/);
+  assert(!/읽기 상태: 전체 포함/.test(blankCtx));
+
+  // Shared 12,000-char budget: a long first file no longer hides later ones, and truncation is stated.
+  const longBody = Array.from({ length: 1600 }, (_, i) => `ROW${i}`.padEnd(9, 'x')).join('\n') + '\nLONG_TAIL';
+  const longDoc = docs.saveFile(session.id, 'long.txt', Buffer.from(longBody));
+  const shortDoc = docs.saveFile(session.id, 'short.txt', Buffer.from('SHORT_BODY_MARK'));
+  for (const ids of [[longDoc.id, shortDoc.id], [shortDoc.id, longDoc.id]]) {
+    const ctx = await buildAttachmentContext(ids, docs, session.id);
+    assert(ctx.length <= 12000, `budget exceeded: ${ctx.length}`);
+    assert(ctx.includes('SHORT_BODY_MARK'));
+    assert(ctx.includes('### long.txt'));
+    assert(!ctx.includes('LONG_TAIL'));
+    assert.match(ctx, /읽기 상태: 일부만 포함 — 앞 \d+자 \/ 전체 \d+자/);
+    assert.match(ctx, /^\[첨부 2개/);
+  }
+  // Too many headers for the budget: trailing files are named as excluded, never silently dropped.
+  const crowd = Array.from({ length: 6 }, (_, i) => docs.saveFile(session.id, `crowd-${i}.txt`, Buffer.from(longBody)).id);
+  const tight = await buildAttachmentContext(crowd, docs, session.id, 1500);
+  assert(tight.length <= 1500, `tight budget exceeded: ${tight.length}`);
+  assert.match(tight, /제외된 첨부 \d+개: .*crowd-5\.txt/);
+
   assert.equal(source.split('attachments: this.attachments.messageAttachments(req.attachments ?? [], sessionId)').length - 1, 5); // +1 video generation path (b2332f8)
   assert.equal(source.split('resolveAttachmentContextIds(').length - 1, 2);
   // Both tool-plane sites mark history docs reference-only (chat paths keep bodies).
@@ -101,4 +132,29 @@ try {
   console.log('PASS: scoped references, durable follow-up documents, current-upload priority, image exclusion, source-path context, GC retention');
 } finally {
   rmSync(root, { recursive: true, force: true });
+}
+
+/** Hand-built uncompressed PDF (one Helvetica text line per page; '' = page without text). */
+function minimalPdf(pageTexts) {
+  const objs = [];
+  const kids = pageTexts.map((_, i) => `${4 + i * 2} 0 R`).join(' ');
+  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
+  objs.push(`<< /Type /Pages /Kids [${kids}] /Count ${pageTexts.length} >>`);
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  pageTexts.forEach((text, i) => {
+    const stream = text ? `BT /F1 18 Tf 72 720 Td (${text}) Tj ET` : '';
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`);
+    objs.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
+  let body = '%PDF-1.4\n';
+  const offsets = [];
+  objs.forEach((obj, i) => {
+    offsets.push(body.length);
+    body += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) body += `${String(off).padStart(10, '0')} 00000 n \n`;
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
 }
