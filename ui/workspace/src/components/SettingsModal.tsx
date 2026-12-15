@@ -13,10 +13,10 @@ import {
   X,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { getDataConnections, getSshSharingStatus, type DataConnectionOverview } from '../api/myAgentClient';
 import { ModelManagementModal } from './ModelManagementModal';
-import { SettingsAgentPage } from './SettingsAgentPage';
+import { ReasoningSetting, SettingsAgentPage } from './SettingsAgentPage';
 import { SettingsConversationPage } from './SettingsConversationPage';
 import { SettingsDataConnectionPage } from './SettingsDataConnectionPage';
 import { SettingsGeneralPage } from './SettingsGeneralPage';
@@ -53,21 +53,21 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     group: '일반',
     label: '일반',
     icon: GearSix,
-    keywords: ['일반', '프로그램', '트레이', '업데이트', '파일 연결', '연결 프로그램', 'applications', 'file association', '설치 폴더', 'install root', 'MY_AGENT_ROOT', '관리자'],
-    render: ({ readOnly }) => <SettingsGeneralPage readOnly={readOnly} />,
+    keywords: ['테마', '화면', '일반', '프로그램', '트레이', '업데이트', '파일 연결', '연결 프로그램', 'applications', 'file association', '설치 폴더', 'install root', 'MY_AGENT_ROOT', '관리자'],
+    render: ({ readOnly, onSectionChange }) => <SettingsGeneralPage readOnly={readOnly} onFeatures={() => onSectionChange('features')} />,
   },
   {
     id: 'models',
     group: '모델',
-    label: '모델·프로바이더',
+    label: 'AI 모델',
     icon: Stack,
-    keywords: ['모델', 'llm', 'provider', 'api key', '프로바이더', 'openai', 'gemini'],
-    render: () => <ModelManagementModal open embedded onClose={ignoreEmbeddedClose} />,
+    keywords: ['모델·프로바이더', 'AI 서비스', '모델', 'llm', 'provider', 'api key', '프로바이더', 'openai', 'gemini'],
+    render: ({ readOnly }) => <ModelManagementModal open embedded onClose={ignoreEmbeddedClose} reasoning={<ReasoningSetting readOnly={readOnly} />} />,
   },
   {
     id: 'usage',
     group: '모델',
-    label: '사용량·비용',
+    label: '사용량 및 비용',
     icon: ChartLine,
     keywords: ['사용량', 'usage', '비용', 'cost', 'spending', '토큰', 'token', '청구', '통계'],
     render: () => <SettingsUsagePage />,
@@ -75,7 +75,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'conversation',
     group: '대화',
-    label: '대화 표시',
+    label: '대화 및 개인화',
     icon: ChatText,
     keywords: ['대화', '토큰', 'token', '시간', 'time', '사용량', 'usage', '대화 표시'],
     render: ({ readOnly }) => <SettingsConversationPage readOnly={readOnly} />,
@@ -83,9 +83,9 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'agent',
     group: '에이전트',
-    label: '동작·승인',
+    label: '작업 및 승인',
     icon: Robot,
-    keywords: ['에이전트', '자동화', 'autopilot', 'reasoning', '추론', '승인', 'approval', '위임', 'preset'],
+    keywords: ['에이전트', '자동화', '동작·승인', '승인', 'approval', '위임', 'preset'],
     render: ({ readOnly, onSectionChange }) => (
       <SettingsAgentPage readOnly={readOnly} onManageWorkspaces={() => onSectionChange('workspaces')} />
     ),
@@ -126,7 +126,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'skills',
     group: '확장',
-    label: '스킬',
+    label: '스킬 관리',
     icon: PuzzlePiece,
     keywords: ['스킬', 'skill', '지침'],
     render: ({ readOnly }) => <SettingsSkillsPage readOnly={readOnly} />,
@@ -142,7 +142,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'mcp',
     group: '확장',
-    label: 'MCP',
+    label: '외부 도구 (MCP)',
     icon: Plugs,
     keywords: ['mcp', '서버', 'model context protocol', '외부 도구'],
     render: ({ readOnly }) => <SettingsMcpPage readOnly={readOnly} />,
@@ -150,9 +150,9 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     id: 'ssh',
     group: '확장',
-    label: 'SSH 서버',
+    label: '원격 서버 (SSH)',
     icon: TerminalWindow,
-    keywords: ['ssh', '서버', '원격', '원격 명령', '지문', 'fingerprint', '키', 'remote', '서버 열기', '이 PC 서버', '연결 코드', '초대 코드', '열쇠 코드', '팀원 초대', '클라우드', 'nas', '원격 접속'],
+    keywords: ['SSH 서버', 'ssh', '서버', '원격', '원격 명령', '지문', 'fingerprint', '키', 'remote', '서버 열기', '이 PC 서버', '연결 코드', '초대 코드', '열쇠 코드', '팀원 초대', '클라우드', 'nas', '원격 접속'],
     render: ({ readOnly, onSectionChange }) => <SettingsSshPage readOnly={readOnly} onSectionChange={onSectionChange} />,
   },
 ];
@@ -167,7 +167,53 @@ function matchesSection(definition: SettingsSectionDef, query: string): boolean 
   );
 }
 
+const mainMenu = ['general', 'models', 'conversation', 'agent', 'usage', 'workspaces'];
+const advancedMenu = ['skills', 'plugins', 'mcp', 'ssh'];
+const tabGroups = [
+  { title: '작업 폴더 및 데이터', ids: ['workspaces', 'data'] },
+
+];
+const shortcuts = [
+  ['usage', '토큰 및 캐시 상세', 'cache token', 'settings-token-details'],
+  ['models', '추론 수준', 'reasoning', 'settings-reasoning-level'],
+  ['conversation', '개인화 지침', 'agents.md 답변 스타일', 'settings-user-agents-textarea'],
+  ['general', '설치 경로 및 문제 해결', '진단 설치 폴더', 'settings-diagnostics'],
+  ['agent', '작업 진행 방식', 'autopilot 연속 실행', 'settings-autopilot-mode'],
+  ['agent', '승인 처리', '자동 승인 매번 승인', 'settings-approval-delegation-mode'],
+  ['agent', '승인 검토 AI', '판단 모델 테스트', 'settings-approval-reviewer-model'],
+  ['agent', '자동 통과 예외', '승인 창 생략', 'settings-approval-card-triage'],
+  ['agent', '나 대신 진행', '위임', 'settings-delegate-preset'],
+];
+
 export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [jump, setJump] = useState<{ target: string } | null>(null);
+  const [advanced, setAdvanced] = useState(() => localStorage.getItem('settings.advanced') === '1');
+  function navigate(id: string, target = '') {
+    setQuery('');
+    setActiveSectionId(id);
+    setJump(target ? { target } : null);
+    if (advancedMenu.includes(id)) setAdvanced(true);
+  }
+
+  useEffect(() => {
+    const root = panel.current;
+    if (!open || !jump || !root) return;
+    const reveal = () => {
+      const el = root.querySelector<HTMLElement>('[data-testid="' + jump.target + '"]');
+      if (!el) return false;
+      const details = el.closest('details');
+      if (details) details.open = true;
+      el.scrollIntoView({ block: 'center' });
+      el.focus({ preventScroll: true });
+      el.animate([{ outline: '2px solid currentColor' }, { outline: '2px solid transparent' }], 1600);
+      return true;
+    };
+    if (reveal()) return;
+    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [jump, open]);
   const [activeSectionId, setActiveSectionId] = useState<string>('general');
   const [query, setQuery] = useState('');
   const [dataOverview, setDataOverview] = useState<DataConnectionOverview | null>(null);
@@ -202,26 +248,29 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
     () => visibleSections.filter((section) => matchesSection(section, query)),
     [query, visibleSections],
   );
-  const groupedSections = useMemo(() => {
-    const groups: Array<{ group: string; sections: SettingsSectionDef[] }> = [];
-    for (const section of filteredSections) {
-      const existing = groups.find((entry) => entry.group === section.group);
-      if (existing) existing.sections.push(section);
-      else groups.push({ group: section.group, sections: [section] });
-    }
-    return groups;
-  }, [filteredSections]);
-
-  useEffect(() => {
-    if (!open || filteredSections.length === 0) return;
-    if (!filteredSections.some((section) => section.id === activeSectionId)) {
-      setActiveSectionId(filteredSections[0].id);
-    }
-  }, [activeSectionId, filteredSections, open]);
+  const tabs = tabGroups.find(group => group.ids.includes(activeSectionId));
+  const search = query.trim().toLowerCase();
+  const hits = shortcuts.filter(([, label, aliases]) => (label + ' ' + aliases).toLowerCase().includes(search));
+  function menuItem(id: string, nested = false, target = '', title?: string) {
+    const section = visibleSections.find(item => item.id === id);
+    if (!section) return null;
+    const group = !nested && !search ? tabGroups.find(item => item.ids[0] === id) : undefined;
+    const selected = group ? group === tabs : (activeSectionId === id || (!search && id === 'general' && activeSectionId === 'features')) && !target;
+    const Icon = section.icon;
+    return (
+      <button key={target || id} type="button" aria-current={selected ? 'page' : undefined}
+        data-testid={(nested ? 'settings-tab-' : 'settings-nav-') + (target || id)} onClick={() => navigate(id, target)}
+        className={'flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium ' +
+          (nested ? '' : 'w-full ') + (selected ? 'bg-panel text-accent shadow-sm' : 'text-muted hover:bg-panel/60 hover:text-text')}>
+        <Icon size={17} />{title || group?.title || section.label}
+      </button>
+    );
+  }
 
   useEffect(() => {
     if (!open) {
       setQuery('');
+      setJump(null);
       return;
     }
     const onKey = (event: KeyboardEvent) => {
@@ -242,7 +291,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
   const activeSection = visibleSections.find((section) => section.id === activeSectionId) ?? visibleSections[0];
   const sectionProps: SettingsSectionProps = {
     readOnly,
-    onSectionChange: id => { setQuery(''); setActiveSectionId(id); },
+    onSectionChange: navigate,
     dataOverview,
     onDataOverviewChange: setDataOverview,
   };
@@ -256,7 +305,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
         className="relative flex h-[min(820px,90vh)] w-full max-w-6xl overflow-hidden rounded-2xl border border-line bg-panel text-text shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-ink">
+        <aside className="flex w-52 md:w-60 shrink-0 flex-col border-r border-line bg-ink">
           <div className="sticky top-0 z-10 bg-ink p-4 pb-3">
             <div className="mb-4 flex items-center gap-2 px-2 py-1">
               <GearSix size={20} className="text-accent" />
@@ -268,6 +317,10 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.key === 'Enter' && search && !event.nativeEvent.isComposing) {
+                    if (hits.length) navigate(hits[0][0], hits[0][3]);
+                    else if (filteredSections.length) navigate(filteredSections[0].id);
+                  }
                   if (event.key === 'Escape' && query) {
                     event.preventDefault();
                     event.stopPropagation();
@@ -281,38 +334,27 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
             </label>
           </div>
 
-          <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4" aria-label="설정 범주">
-            {groupedSections.map(({ group, sections }) => (
-              <div key={group}>
-                <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{group}</p>
-                <div className="space-y-1">
-                  {sections.map((section) => {
-                    const SectionIcon = section.icon;
-                    const active = section.id === activeSectionId;
-                    return (
-                      <button
-                        key={section.id}
-                        type="button"
-                        data-testid={`settings-nav-${section.id}`}
-                        onClick={() => setActiveSectionId(section.id)}
-                        className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium ${
-                          active ? 'bg-panel text-text shadow-sm' : 'text-muted hover:bg-panel/60 hover:text-text'
-                        }`}
-                      >
-                        <SectionIcon size={17} />
-                        {section.label}
-                      </button>
-                    );
-                  })}
-                </div>
+          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="설정 범주">
+            {search ? <>
+              {hits.map(([id, label, , target]) => menuItem(id, false, target, label))}
+              {filteredSections.map(section => menuItem(section.id))}
+              {!hits.length && !filteredSections.length && <p className="p-3 text-sm text-muted">검색 결과 없음</p>}
+            </> : <>
+              {mainMenu.map(id => menuItem(id))}
+              <div className="border-t border-line pt-2">
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-sm text-muted" aria-expanded={advanced}
+                  onClick={() => {
+                    setAdvanced(!advanced);
+                    localStorage.setItem('settings.advanced', advanced ? '0' : '1');
+                  }}><span aria-hidden>{advanced ? '▾' : '▸'}</span>고급 설정</button>
+                {advanced && advancedMenu.map(id => menuItem(id))}
               </div>
-            ))}
-            {filteredSections.length === 0 ? <p className="px-3 py-4 text-sm text-muted">검색 결과 없음</p> : null}
+            </>}
           </nav>
           <p className="px-6 pb-4 text-xs leading-5 text-muted">설정은 이 PC에만 저장됩니다.</p>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div ref={panel} className="flex min-w-0 flex-1 flex-col">
           <button
             type="button"
             onClick={onClose}
@@ -321,6 +363,10 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
           >
             <X size={18} />
           </button>
+          {tabs && <div role="group" aria-label={tabs.title} className="flex flex-wrap gap-2 border-b border-line bg-ink py-4 pl-6 pr-16">
+            {tabs.ids.map(id => menuItem(id, true))}
+          </div>}
+          {activeSectionId === 'features' && <button type="button" className="ml-7 my-5 self-start text-sm text-accent" onClick={() => navigate('general')}>← 일반으로 돌아가기</button>}
           {activeSection.render(sectionProps)}
         </div>
       </section>

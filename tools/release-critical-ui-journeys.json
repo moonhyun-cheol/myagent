@@ -3,6 +3,13 @@
   "policy": "A UI surface may be merged, replaced, or removed only after every preserved capability is exercised through its replacement. Add new release-critical interactions here with an outcome-level verifier.",
   "journeys": [
     {
+      "id": "settings-navigation",
+      "surface": "settings",
+      "verification": "browser",
+      "verifier": "tools/verify-settings-navigation.mjs",
+      "preserves": ["Find personal instructions, edit and reopen", "Inspect approval exceptions and reasoning defaults", "Switch combined pages and advanced tools"]
+    },
+    {
       "id": "chat-new-workspace-folder",
       "surface": "chat",
       "verification": "browser",

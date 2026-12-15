@@ -1073,9 +1073,8 @@ export function SettingsUsagePage() {
       ) : null}
 
       {totals ? (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatCard label="총 토큰" value={formatTokens(totals.total_tokens)} hint={`입력 ${formatTokens(totals.input_tokens)} · 출력 ${formatTokens(totals.output_tokens)}`} />
-          <StatCard label="총 비용" value={formatUsd(totals.cost_usd)} hint={costHint || undefined} />
+        <div className="mb-4 grid grid-cols-2 gap-3">
+          <StatCard label="총 비용" value={totals.requests > 0 && totals.unpriced_requests === totals.requests ? '비용 정보 없음' : formatUsd(totals.cost_usd)} hint={costHint || undefined} />
           <StatCard
             label="AI 작업 수"
             value={totals.requests.toLocaleString()}
@@ -1085,11 +1084,17 @@ export function SettingsUsagePage() {
               totals.failed_requests ? `실패·중단 ${totals.failed_requests}회 포함` : null,
             ].filter(Boolean).join(' · ') || undefined}
           />
+          <details className="col-span-2" data-testid="settings-token-details">
+            <summary className="cursor-pointer text-sm text-muted">토큰 및 캐시 상세</summary>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+          <StatCard label="총 토큰" value={formatTokens(totals.total_tokens)} hint={`입력 ${formatTokens(totals.input_tokens)} · 출력 ${formatTokens(totals.output_tokens)}`} />
           <StatCard
             label={`${totals.cache_savings_usd < 0 ? '캐시 저장 추가 비용' : '캐시로 아낀 금액'}${totals.cache_savings_estimated_requests ? ' (추정)' : ''}`}
             value={formatUsd(Math.abs(totals.cache_savings_usd))}
             hint={data?.cache_requests_total ? `캐시 적용 ${data.cache_requests_total.toLocaleString()}건` : undefined}
           />
+            </div>
+          </details>
         </div>
       ) : null}
 

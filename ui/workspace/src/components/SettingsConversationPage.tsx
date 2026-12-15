@@ -1,4 +1,4 @@
-import { ChatText } from '@phosphor-icons/react';
+import { PersonalInstructions } from './SettingsAgentPage';
 import {
   setConversationDisplayPreference,
   useConversationDisplayPreferences,
@@ -10,20 +10,11 @@ export function SettingsConversationPage({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-ink px-8 py-7">
       <header className="mb-6 pr-12">
-        <h2 className="text-xl font-semibold">대화</h2>
-        <p className="mt-1 text-sm text-muted">대화 화면에 표시할 추가 정보를 관리합니다.</p>
+        <h2 className="text-xl font-semibold">대화 및 개인화</h2>
       </header>
 
-      <section className="mb-6 max-w-3xl rounded-2xl border border-line bg-panel p-5 shadow-sm">
-        <div className="mb-4">
-          <div className="mb-1 flex items-center gap-2">
-            <ChatText size={18} className="text-accent" />
-            <h3 className="text-sm font-semibold text-text">대화 표시</h3>
-          </div>
-          <p className="text-xs text-muted">
-            요청·응답별 토큰 사용량과 시간 정보를 표시합니다. 두 항목 모두 기본값은 꺼짐이며 이 PC에만 저장됩니다.
-          </p>
-        </div>
+      <section className="mb-6 max-w-3xl">
+        <h3 className="font-medium">대화 표시</h3>
 
         <div className="space-y-4">
           <label className="flex cursor-pointer items-start justify-between gap-5 rounded-xl border border-border bg-panel/50 px-4 py-3">
@@ -61,6 +52,7 @@ export function SettingsConversationPage({ readOnly }: { readOnly: boolean }) {
           </label>
         </div>
       </section>
+      <PersonalInstructions readOnly={readOnly} />
     </div>
   );
 }

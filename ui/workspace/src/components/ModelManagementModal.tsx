@@ -5,7 +5,7 @@ import {
   Key,
   Plus,
   Trash,
-  UserCircle,
+
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
@@ -70,10 +70,12 @@ export function ModelManagementModal({
   open,
   onClose,
   embedded = false,
+  reasoning,
 }: {
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
+  reasoning?: React.ReactNode;
 }) {
   const [providers, setProviders] = useState<ProviderPublic[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -400,12 +402,8 @@ export function ModelManagementModal({
               </button>
             ) : null}
             <div>
-              <h2 className="text-xl font-semibold text-text">{companyModelsOpen ? 'MY 모델 구성' : '모델 관리'}</h2>
-              <p className="mt-1 text-sm text-muted">
-                {companyModelsOpen
-                  ? 'MY에서 제공하는 모델 중 작업에 표시할 항목을 선택합니다.'
-                  : 'MY 연결을 우선 사용하고, 필요한 개인 연결만 추가합니다.'}
-              </p>
+              <h2 className="text-xl font-semibold text-text">{companyModelsOpen ? 'MY 모델 구성' : embedded ? 'AI 모델' : '모델 관리'}</h2>
+              {companyModelsOpen && <p className="mt-1 text-sm text-muted">작업에 표시할 MY 모델을 선택합니다.</p>}
             </div>
           </div>
           {!embedded ? (
@@ -524,9 +522,10 @@ export function ModelManagementModal({
           ) : (
             <>
 
-          <div className="mb-5 grid gap-3 md:grid-cols-[minmax(0,1fr)_220px]">
+          {reasoning && <div className="mb-5">{reasoning}</div>}
+          <div className="mb-5">
             <div className="rounded-2xl border border-accent/35 bg-accent/5 p-4">
-              <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-accent">MY 기본 연결</p>
+
               {company ? (
                 <>
                   <div className="flex items-center gap-3">
@@ -535,7 +534,7 @@ export function ModelManagementModal({
                       <p className="truncate text-base font-semibold">MY OpenRouter</p>
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
                         <ConnectionDot connected={company.configured} />
-                        {company.configured ? '연결됨 · 기본 사용 가능' : 'OpenRouter API 키 설정 필요'}
+                        {company.configured ? '연결됨' : 'OpenRouter API 키 설정 필요'}
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -562,7 +561,9 @@ export function ModelManagementModal({
                           기본으로 사용
                         </button>
                       ) : <span className="rounded-md bg-accent/15 px-2 py-1 text-accent">현재 기본</span>}
-                      <button type="button" onClick={() => beginEdit(company)} className="rounded-md border border-line px-2 py-1 text-muted hover:text-text">키 교체</button>
+                      <details><summary className="cursor-pointer px-2 py-1 text-muted">연결 관리</summary>
+                        <button type="button" onClick={() => beginEdit(company)} className="rounded-md border border-line px-2 py-1 text-muted hover:text-text">키 교체</button>
+                      </details>
                     </div>
                   ) : null}
                   {editPanel(company, true)}
@@ -570,22 +571,10 @@ export function ModelManagementModal({
               ) : <p className="text-sm text-muted">기본 모델 연결 구성을 찾을 수 없습니다.</p>}
             </div>
 
-            <div className="rounded-2xl border border-line bg-ink/50 p-4">
-              <UserCircle size={24} className="text-muted" />
-              <p className="mt-3 text-2xl font-semibold">{personalConfigured}</p>
-              <p className="text-xs text-muted">연결된 개인 모델</p>
-              <p className="mt-3 text-[10px] leading-relaxed text-muted">
-                API 키는 {secretBackendLabel(company?.secret_backend)}로 보호됩니다.
-              </p>
-            </div>
           </div>
 
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold">개인 모델 추가</h3>
-              <p className="mt-1 text-[11px] text-muted">필요한 서비스만 연결하세요. MY 모델은 계속 기본으로 유지됩니다.</p>
-            </div>
-          </div>
+          <details>
+            <summary className="mb-3 cursor-pointer text-sm font-semibold">{personalConfigured ? `개인 모델 추가 및 관리 · ${personalConfigured}개 연결` : '개인 모델 추가'}</summary>
 
           <div className="grid gap-3 md:grid-cols-3">
             {personal.map((provider) => {
@@ -621,6 +610,7 @@ export function ModelManagementModal({
             })}
           </div>
 
+          </details>
           <section className="mt-5 rounded-2xl border border-line bg-panel p-4" aria-labelledby="global-default-model-title">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="max-w-2xl">

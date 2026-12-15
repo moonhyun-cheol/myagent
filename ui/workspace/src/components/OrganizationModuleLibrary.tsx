@@ -165,7 +165,7 @@ export function OrganizationModuleLibrary({
               {status.last_modified_backup.modified_files.length > 5
                 ? ` 외 ${status.last_modified_backup.modified_files.length - 5}개`
                 : ''}
-              . 개인화 규칙은 「설정 → 동작·승인 → 개인화 지침(AGENTS.md)」으로 옮기면 업데이트 후에도 보존됩니다.
+              . 개인화 규칙은 「설정 → 대화 및 개인화 → 개인화 지침」으로 옮기면 업데이트 후에도 보존됩니다.
             </p>
           </div>
         ) : null}
