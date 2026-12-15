@@ -249,6 +249,43 @@ function renderMessageText(text: string): ReactNode {
   return parts;
 }
 
+const USER_TEXT_COLLAPSE_LINES = 12;
+const USER_TEXT_COLLAPSED_MAX_EM = 18; // 접힌 상태에서 보이는 최대 높이(약 12줄)
+
+function CollapsibleUserText({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const lineCount = text.split('\n').length;
+  const collapsible = lineCount > USER_TEXT_COLLAPSE_LINES;
+
+  if (!collapsible) return <>{renderMessageText(text)}</>;
+
+  return (
+    <div>
+      <div
+        className={expanded ? '' : 'relative overflow-hidden'}
+        style={expanded ? undefined : { maxHeight: `${USER_TEXT_COLLAPSED_MAX_EM}em` }}
+      >
+        {renderMessageText(text)}
+        {!expanded ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-panel-2 to-transparent"
+          />
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
+        className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-accent transition hover:text-accent/80"
+        aria-expanded={expanded}
+      >
+        <CaretDown size={12} weight="bold" className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        {expanded ? '접기' : `더보기 (${lineCount}줄)`}
+      </button>
+    </div>
+  );
+}
+
 function PolicyChoices({ testId, label, value, options, disabled, onSelect }: {
   testId: string;
   label: string;
@@ -2301,7 +2338,7 @@ export function ChatPane() {
                           onOpenDocumentPath={filesRoot ? handleOpenChatDocumentPath : undefined}
                         />
                       )
-                      : renderMessageText(turn.text)}
+                      : <CollapsibleUserText text={turn.text} />}
                 </div>
                 {turn.role === 'assistant'
                 && turn.planBuildOffer

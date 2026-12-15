@@ -1645,7 +1645,7 @@ function SessionRow({
       onKeyDown={(e) => {
         if (e.key === 'Enter') onSelect();
       }}
-      className={`group relative mb-0.5 flex min-h-8 cursor-pointer items-center gap-1 rounded-md pr-1 text-xs transition before:absolute before:bottom-1 before:left-0 before:top-1 before:w-0.5 before:rounded ${
+      className={`group relative mb-px flex min-h-7 cursor-pointer items-center gap-1 rounded-md pr-1 text-xs transition before:absolute before:bottom-1 before:left-0 before:top-1 before:w-0.5 before:rounded ${
         active ? 'bg-selected font-medium text-text before:bg-accent' : 'text-muted before:bg-transparent hover:bg-ink hover:text-text'
       }`}
       aria-current={active ? 'page' : undefined}
