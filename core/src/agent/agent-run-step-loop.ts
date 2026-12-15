@@ -457,7 +457,9 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     const metaBeforeModel = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
     // Tool definitions travel next to the messages on native tool protocols (B50).
     const toolTokens = state.toolProtocol === 'client' ? 0 : estimateToolsTokens(state.agentTools);
+    const canReadPrior = state.agentTools.some(tool => tool.function.name === 'evidence_read');
     const preparedContext = prepareAgentContextForRequest({
+      canReadPrior,
       phase: state.steps === 1 ? 'plan' : 'work',
       messages: state.messages,
       userMessage: state.opts.userMessage,
@@ -524,6 +526,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           const beforeChars = estimateChatPayloadChars(state.messages);
           const retryMeta = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId);
           const retryContext = prepareAgentContextForRequest({
+            canReadPrior,
             phase: 'retry',
             messages: state.messages,
             userMessage: state.opts.userMessage,

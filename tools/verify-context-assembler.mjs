@@ -13,6 +13,15 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
   {
+    const turns = Array.from({length: 60}, (_, i) => `decision-${i}: confirmed`);
+    let messages = [...turns.flatMap(content => [{role:'user',content}, {role:'assistant',content:'ok'}]), {role:'user',content:'now'}];
+    for (let pass = 0; pass < 2; pass++) {
+      messages = prepareAgentContextForRequest({messages, phase:'work', userMessage:'now', evidenceStore:store, forceRebuild:true, inputBudgetTokens:120000}).messages;
+      const kept = messages.filter(m => m.role === 'user' && turns.includes(m.content)).map(m => m.content);
+      assert.deepEqual(kept, turns.slice(-51)); // 48 older + 3 recent
+    }
+  }
+  {
     const assemble = (messages, text, forceRebuild = false) => prepareAgentContextForRequest({
       messages, phase: 'work', userMessage: 'now', evidenceStore: store, forceRebuild, inputBudgetTokens: 120000,
       todoLedger: { todos: [{ id: 'a', status: 'doing', text, evidenceRefs: [] }], workingNotes: [], retainEvidence: [] },
@@ -207,6 +216,30 @@ try {
   }).messages.filter(m => m.role !== 'system');
   const pair = content => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }];
   const recentTurns = Array.from({ length: 4 }, () => pair('continue')).flat();
+  {
+    const { executeAgentTool } = await import('../core/dist/agent/agent-tool-execute.js');
+    const read = async (evidenceStore, evidence_id) => (await executeAgentTool(root, {
+      id:'r', type:'function', function:{name:'evidence_read', arguments:JSON.stringify({evidence_id})},
+    }, {}, {cqrRoot:root, sessionId:'test', evidenceStore})).output;
+    for (const n of [2500,11000]) {
+      const text = '😀'.repeat(n/2) + 'CURRENT=25' + 'a'.repeat(n);
+      let messages = [...pair('OLD=40'), ...pair(text), ...recentTurns, {role:'user',content:'NOW'}];
+      for(let pass=0;pass<2;pass++) messages = prepareAgentContextForRequest({messages,phase:'work',forceRebuild:true,userMessage:'NOW',evidenceStore:store,canReadPrior:true}).messages;
+      const view = JSON.stringify(messages);
+      assert.ok(!view.includes('CURRENT=25') && !view.includes('OLD=40'));
+      let id = view.match(/prior_[a-f0-9]+_0/)?.[0];
+      assert.ok(id, 'partial history must expose a run-local source');
+      assert.match(await read(new AgentEvidenceStore({cqrRoot:root,runId:'other'}), id), /^ERROR/);
+      let full = '';
+      for(let i=0;id && i<8;i++) {
+        const page = await read(store,id);
+        assert.match(page,/^\[Prior user/);
+        full += page.slice(page.indexOf('\n')+1);
+        id = page.split('\n')[0].match(/next=(prior_\w+)/)?.[1];
+      }
+      assert.equal(full,text);
+    }
+  }
   for (const size of [2300, 4001, 22000]) {
     const change = `CANCEL_ALPHA ${'x'.repeat(size)} USE_BETA`;
     const result = rebuild([...pair('USE_ALPHA'), ...pair(change), ...recentTurns]);

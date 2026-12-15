@@ -668,6 +668,10 @@ async function executeAgentToolInner(
           return { label: 'evidence read', output: 'ERROR: evidence_read requires an agent evidence context' };
         }
         const evidenceId = String(args.evidence_id ?? '').trim();
+        if (evidenceId.startsWith('prior_')) {
+          const { priorPage } = await import('./prior-turn-pages.js');
+          return { label: 'prior user history', output: priorPage(ctx.evidenceStore, evidenceId) };
+        }
         if (!evidenceId) return { label: 'evidence read', output: 'ERROR: evidence_id is required' };
         const lines = Array.isArray(args.lines)
           ? args.lines

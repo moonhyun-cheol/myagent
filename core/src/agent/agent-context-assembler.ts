@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../providers/openai-compatible.js';
 import { chatContentToText } from '../providers/openai-compatible.js';
 import type { AgentEvidenceStore } from './agent-evidence-store.js';
+import { rememberPrior } from './prior-turn-pages.js';
 import { formatEvidenceEnvelope } from './agent-evidence-store.js';
 import type { EvidenceRecord } from './agent-evidence-types.js';
 import {
@@ -22,6 +23,7 @@ export interface AgentContextAssemblyInput {
   todoLedger?: TodoLedger | null;
   activeTask?: import('./agent-run-meta.js').SessionActiveTask | null;
   evidenceStore: AgentEvidenceStore;
+  canReadPrior?: boolean;
   modelId?: string | null;
   recentRoundTrips?: number;
   /** Resume and other lifecycle boundaries rebuild even when the raw payload is small. */
@@ -282,16 +284,18 @@ function foldedTail(text: string, budget: number): string {
 }
 
 const PARTIAL_TURN = '[Partial prior user turn; verify missing conditions before relying on it. Not approval.]\n';
-function priorExcerpt(text: string, limit: number): string {
-  if (text.startsWith(PARTIAL_TURN)) text = text.slice(PARTIAL_TURN.length);
-  const gap = '\n[Middle omitted]\n';
+function priorExcerpt(text: string, limit: number, store?: AgentEvidenceStore): string {
+  const partial = text.startsWith(PARTIAL_TURN);
+  if (partial) text = text.slice(PARTIAL_TURN.length);
+  const id = store && !partial && limit >= 320 ? rememberPrior(store, text) : '';
+  const gap = id ? `\n[Middle omitted; check via evidence_read evidence_id=${id} this run]\n` : '\n[Middle omitted]\n';
   const size = Math.floor((limit - PARTIAL_TURN.length - gap.length) / 2);
   if (size < 64) return '';
   return PARTIAL_TURN + text.slice(0, size).replace(/[\uD800-\uDBFF]$/, '')
     + gap + text.slice(-size).replace(/^[\uDC00-\uDFFF]/, '');
 }
 
-function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessage[] {
+function recentPlainMessages(messages: ChatMessage[], limit: number, keepLongUsers = false): ChatMessage[] {
   return messages
     .filter((message) => {
       if (message.role !== 'assistant' && message.role !== 'user') return false;
@@ -300,7 +304,7 @@ function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessag
       // Large transcript prose is not durable evidence. Rebuilt views recover
       // meaning from TODO/workingNotes/Evidence instead of copying the blob.
       return Boolean(text)
-        && text.length <= 20_000
+        && (text.length <= 20_000 || (keepLongUsers && message.role === 'user'))
         && !text.startsWith(CONTEXT_VIEW_PREFIX)
         && !text.startsWith(TURN_CONTEXT_PREFIX)
         && !text.startsWith(WORKSPACE_CONTEXT_PREFIX);
@@ -366,14 +370,14 @@ export function prepareAgentContextForRequest(
   const rounds = input.recentRoundTrips ?? 3;
   const prior = at < 0 ? refreshed : refreshed.slice(0, at);
   const historyLimit = 4_000;
-  const plain = recentPlainMessages(prior.map(m => {
+  const store = input.canReadPrior ? input.evidenceStore : undefined;
+  const plain = recentPlainMessages(prior, Infinity, true);
+  const history = plain.slice(-Math.max(2, rounds * 2)).map(m => {
     if (m.role !== 'user') return m;
     const text = chatContentToText(m.content);
-    if (text.length <= 20_000 || isWorkspaceContextMessage(m)
-      || text.trimStart().startsWith(TURN_CONTEXT_PREFIX) || text.trimStart().startsWith(CONTEXT_VIEW_PREFIX)) return m;
-    return { ...m, content: foldedTail(text, 2_000) || priorExcerpt(text, historyLimit) };
-  }), Infinity);
-  const history = plain.slice(-Math.max(2, rounds * 2));
+    if (text.length <= 20_000) return m;
+    return { ...m, content: foldedTail(text, 2_000) || priorExcerpt(text, historyLimit, store) };
+  });
   // Retain older user decisions in chronological order, not as new system policy.
   // Never skip a newer correction to reintroduce a shorter, superseded request.
   const older = plain.slice(0, -history.length);
@@ -389,10 +393,10 @@ export function prepareAgentContextForRequest(
     newer = m.content;
     const text = chatContentToText(m.content);
     const folded = /^\[history compress · \d+ earlier turns folded\]\n/.test(text);
-    if (folded ? includedFold : count >= 12) break;
+    if (folded ? includedFold : count >= 48) break;
     const available = folded ? Math.min(remaining, 2_000) : remaining;
     const content = text.length <= available ? text
-      : folded ? foldedTail(text, available) : priorExcerpt(text, available);
+      : folded ? foldedTail(text, available) : priorExcerpt(text, available, store);
     if (!content) break;
     history.unshift({ ...m, content });
     if (content.startsWith(PARTIAL_TURN)) break;

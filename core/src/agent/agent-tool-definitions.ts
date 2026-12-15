@@ -167,7 +167,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     type: 'function',
     function: {
       name: 'evidence_read',
-      description: 'Read a stored tool result by evidence_id in this session (optional 1-based ranges), not current file content.',
+      description: 'Read a stored tool result (optional 1-based ranges), not live files. For partial user history use the supplied prior_ ID this run and follow next IDs without ranges.',
       parameters: {
         type: 'object',
         properties: {
