@@ -690,7 +690,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'markitdown_convert',
       description:
-        'Convert a local office/doc/pdf/html file to markdown via markitdown. Returns an explicit character page (default 12000, max 80000). If coverage.truncated, call again with start_char=next_start_char and the same path; conversion runs again, so do not mix pages with different sha256. source_complete=false means the conversion itself failed/incomplete. docx/pdf are read by Core with the same offsets as chat attachments. For xlsx/xlsm/docx the first page adds `structure` (formulas, hidden sheets/rows, headers/footers, pictures).',
+        'Convert a local office/doc/pdf/html file to markdown via markitdown. Returns an explicit character page (default 12000, max 80000). If coverage.truncated, call again with start_char=next_start_char and the same path; conversion runs again, so do not mix pages with different sha256. source_complete=false means the conversion itself failed/incomplete. docx/pdf are read by Core with the same offsets as chat attachments. For xlsx/xlsm/xls/docx/pptx the first page adds `structure` (formulas, hidden sheets/rows/slides, headers/footers, speaker notes, chart values, pictures).',
       parameters: {
         type: 'object',
         properties: {

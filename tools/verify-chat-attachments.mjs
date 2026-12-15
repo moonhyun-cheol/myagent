@@ -4,13 +4,14 @@ import path from 'node:path';
 import { AttachmentService } from '../core/dist/attachments/attachment-service.js';
 import {
   buildAttachmentContext,
+  collectAttachmentImageDataUrls,
   resolveAttachmentContextIds,
   historyReferenceOnlyIds,
   VISUAL_TURN_DOC_LOOKBACK_USER_TURNS,
 } from '../core/dist/attachments/text-extract.js';
 import { SessionStore } from '../core/dist/sessions/session-store.js';
 import { collectLiveTempRefs, pruneSessionTemp } from '../core/dist/sessions/session-temp-gc.js';
-import { describeOfficeStructure } from '../core/dist/attachments/office-structure.js';
+import { describeOfficeStructure, extractOfficeImages } from '../core/dist/attachments/office-structure.js';
 import { convertCoreDocument } from '../core/dist/attachments/document-convert.js';
 import JSZip from 'jszip';
 
@@ -182,14 +183,126 @@ try {
   assert(!bareCtx.includes('이 파일의 내용은 확인되지 않았습니다'));
   assert.equal(await describeOfficeStructure(Buffer.from('not a zip'), 'broken.xlsx'), null);
   assert.equal(await describeOfficeStructure(Buffer.from('plain'), 'notes.txt'), null);
+  assert.equal(await describeOfficeStructure(Buffer.from('not an ole file'), 'broken.xls'), null);
+
+  // Real Office files (saved by Excel/PowerPoint 16): chart values, pictures, legacy .xls, slides.
+  const fixture = (name) => readFileSync(path.join('tools/fixtures/office', name));
+  const realXlsx = await describeOfficeStructure(fixture('structure-sample.xlsx'), 'a.xlsx');
+  assert.match(realXlsx, /차트 1 \(Sales 시트, 막대\) · 제목 "Monthly Qty"/);
+  assert.match(realXlsx, /계열 "Qty" \[Sales!\$B\$2:\$B\$4\]: Jan=10, Mar=40/);
+  assert.match(realXlsx, /그림 1개\(1\) Sales 시트\)는 이번 메시지에 이미지로 붙이지 않아/);
+  const xlsImages = await extractOfficeImages(fixture('structure-sample.xls'), 'a.xls', 4);
+  assert.equal(xlsImages.length, 1);
+  assert.equal(xlsImages[0].mime, 'image/png');
+  assert.deepEqual(xlsImages[0].bytes.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const xlsMemo = await describeOfficeStructure(fixture('structure-sample.xls'), 'a.xls', { attachedImages: 1 });
+  assert.match(xlsMemo, /시트 2개: Sales\(보임\), Secret\(숨김\)/);
+  assert.match(xlsMemo, /숨김 행: 3/);
+  assert.match(xlsMemo, /숨김 행 값: 3행: Feb, 25, 50, 25/);
+  assert.match(xlsMemo, /숨김 열: D/);
+  assert.match(xlsMemo, /병합 셀: E1:F1/);
+  assert.match(xlsMemo, /셀 메모: B2: MEMO-MARK check/);
+  assert.match(xlsMemo, /C2 = B2\*2 → 20/);
+  assert.match(xlsMemo, /C4 = B4\*2 → 80/);
+  assert.match(xlsMemo, /G4 = IFERROR\(B2\/0,"none"\) → none/);
+  assert.match(xlsMemo, /G6 = VLOOKUP\("Feb",A2:B4,2,FALSE\) → 25/);
+  assert.match(xlsMemo, /G5 = '\[외부 파일\]Secret'!A1&"x" → #REF!/);
+  assert.match(xlsMemo, /계열 "Qty" \[Sales!\$B\$2:\$B\$4\]: Jan=10, Feb=25, Mar=40/);
+  assert.match(xlsMemo, /그림 1개 중 1개를 이 메시지에 이미지로 함께 붙였습니다.*1\) 통합 문서 그림 1/);
+  const pptxMemo = await describeOfficeStructure(fixture('structure-sample.pptx'), 'a.pptx');
+  assert.match(pptxMemo, /슬라이드 3개/);
+  assert.match(pptxMemo, /숨김 슬라이드: 3/);
+  assert.match(pptxMemo, /발표자 메모: 1: NOTE-MARK speaker memo/);
+  assert.match(pptxMemo, /그림·차트가 있는 슬라이드: 2\(그림 1, 차트 1\)/);
+  assert.match(pptxMemo, /차트 1 \(슬라이드 2, 막대\) · 제목 "Slide Chart"/);
+  assert.match(pptxMemo, /\[Sheet1!\$B\$2:\$B\$5\]: 항목 1=4\.3, 항목 2=2\.5/);
+
+  // Chat path: this turn's Office pictures go out as images after the user's own images, and the memo says so.
+  const pptxDoc = docs.saveFile(session.id, 'deck.pptx', fixture('structure-sample.pptx'));
+  const shotDoc = docs.saveFile(session.id, 'shot.png', png);
+  const turnIds = [shotDoc.id, pptxDoc.id];
+  const visionCtx = await buildAttachmentContext(turnIds, docs, session.id, 12000, { cqrRoot: bareRoot, visionIds: turnIds });
+  assert.match(visionCtx, /그림 1개 중 1개를 이 메시지에 이미지로 함께 붙였습니다\(사용자가 직접 첨부한 이미지 뒤/);
+  const visionUrls = await collectAttachmentImageDataUrls(turnIds, docs, session.id);
+  assert.equal(visionUrls.length, 2);
+  assert.equal(visionUrls[0], `data:image/png;base64,${png.toString('base64')}`);
+  const pptxImage = (await extractOfficeImages(fixture('structure-sample.pptx'), 'deck.pptx', 4))[0];
+  assert.equal(visionUrls[1], `data:image/png;base64,${pptxImage.bytes.toString('base64')}`);
+  // History-restored documents (no new upload) keep the memo but send no pictures.
+  const historyCtx = await buildAttachmentContext([pptxDoc.id], docs, session.id, 12000, { cqrRoot: bareRoot, visionIds: [] });
+  assert.match(historyCtx, /이번 메시지에 이미지로 붙이지 않아 내용을 보지 못했습니다/);
+  // Legacy .xls without MarkItDown: body fails, structure memo (formulas, chart values) still arrives.
+  const xlsDoc = docs.saveFile(session.id, 'legacy.xls', fixture('structure-sample.xls'));
+  process.env.PATH = '';
+  delete process.env.MY_AGENT_MARKITDOWN_BIN;
+  let xlsCtx;
+  try {
+    xlsCtx = await buildAttachmentContext([xlsDoc.id], docs, session.id, 12000, { cqrRoot: bareRoot, visionIds: [xlsDoc.id] });
+  } finally {
+    process.env.PATH = savedPath;
+    if (savedPin !== undefined) process.env.MY_AGENT_MARKITDOWN_BIN = savedPin;
+  }
+  assert.match(xlsCtx, /구조 메모만 읽었습니다/);
+  assert.match(xlsCtx, /G6 = VLOOKUP/);
+  assert.match(xlsCtx, /Jan=10, Feb=25, Mar=40/);
+
+  // Image caps: 4 per file, 6 across this turn's documents; EMF and tiny pictures are reported, never sent.
+  const bigDoc = docs.saveFile(session.id, 'many.docx', await pictureDocx(5, { emf: true, tiny: true }));
+  const nextDoc = docs.saveFile(session.id, 'more.docx', await pictureDocx(3));
+  const capIds = [bigDoc.id, nextDoc.id];
+  const capCtx = await buildAttachmentContext(capIds, docs, session.id, 12000, { visionIds: capIds });
+  assert.match(capCtx, /그림 5개 중 4개를 이 메시지에 이미지로/);
+  assert.match(capCtx, /나머지 그림 1개\(5\) 본문\)는 이미지 수 한도/);
+  assert.match(capCtx, /EMF·WMF처럼 이미지로 보낼 수 없는 형식의 그림 1개/);
+  assert.match(capCtx, /1KB 미만의 아주 작은 그림 1개/);
+  assert.match(capCtx, /그림 3개 중 2개를 이 메시지에 이미지로/);
+  assert.match(capCtx, /차트 1 \(본문, 꺾은선\) · 제목 "DOC-CHART"/);
+  assert.match(capCtx, /계열 "판매" \[Sheet1!\$B\$2:\$B\$3\]: 1월=7, 2월=9\.5/);
+  const capUrls = await collectAttachmentImageDataUrls(capIds, docs, session.id);
+  assert.equal(capUrls.length, 6);
+  assert(capUrls.every((u) => u.startsWith('data:image/png;base64,')));
 
   assert.equal(source.split('attachments: this.attachments.messageAttachments(req.attachments ?? [], sessionId)').length - 1, 5); // +1 video generation path (b2332f8)
   assert.equal(source.split('resolveAttachmentContextIds(').length - 1, 2);
   // Both tool-plane sites mark history docs reference-only (chat paths keep bodies).
   assert.equal(source.split('historyReferenceOnlyIds(req.attachments ?? [], attachmentContextIds)').length - 1, 2);
+  // Every chat path that builds attachment context tells it which uploads send pictures as images.
+  assert.equal(source.split('visionIds: req.attachments ?? []').length - 1, 4);
+  assert.equal(source.split('await collectAttachmentImageDataUrls(').length - 1, 5);
   console.log('PASS: scoped references, durable follow-up documents, current-upload priority, image exclusion, source-path context, GC retention');
 } finally {
   rmSync(root, { recursive: true, force: true });
+}
+
+/** Word file with `count` distinct PNG-named pictures (≥1KB), optional EMF + tiny picture, and a cached line chart. */
+async function pictureDocx(count, extra = {}) {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"';
+  const zip = new JSZip();
+  const rels = [];
+  const runs = [];
+  const pic = (rid) => `<w:p><w:r><w:drawing><pic:pic><pic:blipFill><a:blip r:embed="${rid}"/></pic:blipFill></pic:pic></w:drawing></w:r></w:p>`;
+  for (let i = 1; i <= count; i += 1) {
+    zip.file(`word/media/image${i}.png`, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(2048, i)]));
+    rels.push(`<Relationship Id="rI${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i}.png"/>`);
+    runs.push(pic(`rI${i}`));
+  }
+  if (extra.emf) {
+    zip.file('word/media/vector.emf', Buffer.alloc(4096, 1));
+    rels.push('<Relationship Id="rE" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/vector.emf"/>');
+    runs.push(pic('rE'));
+  }
+  if (extra.tiny) {
+    zip.file('word/media/dot.png', Buffer.alloc(64, 2));
+    rels.push('<Relationship Id="rT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/dot.png"/>');
+    runs.push(pic('rT'));
+  }
+  rels.push('<Relationship Id="rC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>');
+  runs.push('<w:p><w:r><w:drawing><a:graphic><a:graphicData><c:chart r:id="rC"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>');
+  zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`);
+  zip.file('word/document.xml', `<w:document ${W}><w:body><w:p><w:r><w:t>PICTURES</w:t></w:r></w:p>${runs.join('')}</w:body></w:document>`);
+  const cache = (pts) => `<c:ptCount val="${pts.length}"/>${pts.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}`;
+  zip.file('word/charts/chart1.xml', `<c:chartSpace ${W}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>DOC-CHART</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:lineChart><c:ser><c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache>${cache(['판매'])}</c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:f>Sheet1!$A$2:$A$3</c:f><c:strCache>${cache(['1월', '2월'])}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache>${cache([7, 9.5])}</c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
 }
 
 /** Minimal Word package: two paragraphs, a picture, header + footer. */

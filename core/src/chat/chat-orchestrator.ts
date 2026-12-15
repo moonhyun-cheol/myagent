@@ -734,13 +734,14 @@ export class ChatOrchestrator {
           12_000,
           {
             cqrRoot: this.cqrRoot,
+            visionIds: req.attachments ?? [],
             // File tools (markitdown_convert) exist only with a bound folder; web-only keeps bodies.
             referenceOnlyIds: workspaceAgentAvailable
               ? historyReferenceOnlyIds(req.attachments ?? [], attachmentContextIds)
               : [],
           },
         ),
-        imageDataUrls: collectAttachmentImageDataUrls(
+        imageDataUrls: await collectAttachmentImageDataUrls(
           req.attachments ?? [],
           this.attachments,
           sessionId,
@@ -775,10 +776,10 @@ export class ChatOrchestrator {
       this.attachments,
       sessionId,
       12_000,
-      { cqrRoot: this.cqrRoot },
+      { cqrRoot: this.cqrRoot, visionIds: req.attachments ?? [] },
     );
     const imageDataUrls = await shrinkImagesForModel(
-      collectAttachmentImageDataUrls(
+      await collectAttachmentImageDataUrls(
         req.attachments ?? [],
         this.attachments,
         sessionId,
@@ -1164,13 +1165,14 @@ export class ChatOrchestrator {
               12_000,
               {
                 cqrRoot: this.cqrRoot,
+                visionIds: req.attachments ?? [],
                 // File tools (markitdown_convert) exist only with a bound folder; web-only keeps bodies.
                 referenceOnlyIds: workspaceAgentAvailable
                   ? historyReferenceOnlyIds(req.attachments ?? [], attachmentContextIds)
                   : [],
               },
             ),
-            imageDataUrls: collectAttachmentImageDataUrls(
+            imageDataUrls: await collectAttachmentImageDataUrls(
               req.attachments ?? [],
               this.attachments,
               sessionId,
@@ -1247,7 +1249,7 @@ export class ChatOrchestrator {
                     previousAssistantReply,
                     request: approvalReq,
                     imageDataUrls: await shrinkImagesForModel(
-                      collectAttachmentImageDataUrls(
+                      await collectAttachmentImageDataUrls(
                         req.attachments ?? [],
                         this.attachments,
                         sessionId,
@@ -1731,10 +1733,10 @@ export class ChatOrchestrator {
       this.attachments,
       sessionId,
       12_000,
-      { cqrRoot: this.cqrRoot },
+      { cqrRoot: this.cqrRoot, visionIds: req.attachments ?? [] },
     );
     const imageDataUrls = await shrinkImagesForModel(
-      collectAttachmentImageDataUrls(
+      await collectAttachmentImageDataUrls(
         req.attachments ?? [],
         this.attachments,
         sessionId,

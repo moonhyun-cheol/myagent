@@ -1,7 +1,7 @@
 import type { AttachmentService } from './attachment-service.js';
 import type { SessionMessage } from '../sessions/types.js';
 import { extractDocxDocument } from './docx-extract.js';
-import { describeOfficeStructure } from './office-structure.js';
+import { describeOfficeStructure, extractOfficeImages, supportsOfficeStructure, type OfficeImage } from './office-structure.js';
 import { extractPdfDocument, extractPdfTextLegacy } from './pdf-extract.js';
 import { mimeFromFilename } from './types.js';
 import { runMarkitdownSidecar } from '../sidecars/markitdown-sidecar.js';
@@ -244,9 +244,18 @@ export async function buildAttachmentContext(
   attachments: AttachmentService,
   sessionId: string,
   maxChars = 12000,
-  opts?: { cqrRoot?: string; referenceOnlyIds?: string[] },
+  opts?: {
+    cqrRoot?: string;
+    referenceOnlyIds?: string[];
+    /** Attachments uploaded this turn; their embedded pictures go out as images (see `collectAttachmentImageDataUrls`). */
+    visionIds?: string[];
+  },
 ): Promise<string> {
   const referenceOnly = new Set(opts?.referenceOnlyIds ?? []);
+  const docImages = opts?.visionIds?.length
+    ? await planDocumentImages(opts.visionIds, attachments, sessionId)
+    : new Map<string, OfficeImage[]>();
+  const structureOpts = (id: string) => ({ attachedImages: docImages.get(id)?.length ?? 0 });
   const entries: AttachmentEntry[] = [];
   const seen = new Set<string>();
 
@@ -289,7 +298,7 @@ export async function buildAttachmentContext(
       });
       const markdown = String(result.rawLog ?? '');
       if (result.ok && markdown.trim()) {
-        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
+        const notes = (await describeOfficeStructure(bytes, name, structureOpts(id))) ?? undefined;
         entries.push({
           kind: 'text',
           ...base,
@@ -300,7 +309,7 @@ export async function buildAttachmentContext(
           notes,
         });
       } else {
-        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
+        const notes = (await describeOfficeStructure(bytes, name, structureOpts(id))) ?? undefined;
         entries.push({
           kind: 'failed',
           ...base,
@@ -315,7 +324,7 @@ export async function buildAttachmentContext(
     } else if (ext === 'docx') {
       const doc = await extractDocxDocument(bytes);
       if (doc.ok) {
-        const notes = (await describeOfficeStructure(bytes, name)) ?? undefined;
+        const notes = (await describeOfficeStructure(bytes, name, structureOpts(id))) ?? undefined;
         entries.push({ kind: 'text', ...base, body: doc.text, totalChars: doc.text.length, markitdownOffsets: true, plainText: false, notes });
       } else {
         entries.push({ kind: 'failed', ...base, state: 'failed', reason: `Word 본문을 읽지 못했습니다 (${bytes.length} bytes).` });
@@ -400,14 +409,43 @@ function assembleAttachmentContext(entries: AttachmentEntry[], maxChars: number)
 const MAX_VISION_IMAGES = 6;
 /** Match generated-image & attachment ceiling (25 MiB); callers shrink to 1568px JPEG before sending to chat LLMs. */
 const MAX_VISION_BYTES = 25 * 1024 * 1024;
+/** Pictures embedded in one Office file sent as images, and across all documents of one message (on top of direct images). */
+export const OFFICE_IMAGES_PER_FILE = 4;
+export const MAX_DOCUMENT_VISION_IMAGES = 6;
 
-/** Build data-URL list for multimodal chat (images + video keyframes). */
-export function collectAttachmentImageDataUrls(
+/**
+ * Which embedded pictures of this turn's Office uploads go out as images, in upload
+ * order. `buildAttachmentContext` (memo wording) and `collectAttachmentImageDataUrls`
+ * (actual images) both use this plan, so the memo never claims a picture that was not sent.
+ */
+async function planDocumentImages(
+  attachmentIds: string[],
+  attachments: AttachmentService,
+  sessionId: string,
+): Promise<Map<string, OfficeImage[]>> {
+  const plan = new Map<string, OfficeImage[]>();
+  let left = MAX_DOCUMENT_VISION_IMAGES;
+  for (const id of new Set(attachmentIds.map((v) => String(v || '').trim()).filter(Boolean))) {
+    if (left <= 0) break;
+    const rec = attachments.get(id, sessionId);
+    if (!rec || !supportsOfficeStructure(rec.original_name)) continue;
+    const bytes = attachments.readBytes(id, sessionId);
+    if (!bytes) continue;
+    const images = await extractOfficeImages(bytes, rec.original_name, Math.min(OFFICE_IMAGES_PER_FILE, left));
+    if (!images.length) continue;
+    plan.set(id, images);
+    left -= images.length;
+  }
+  return plan;
+}
+
+/** Build data-URL list for multimodal chat (images + video keyframes, then pictures inside Office documents). */
+export async function collectAttachmentImageDataUrls(
   attachmentIds: string[],
   attachments: AttachmentService,
   sessionId: string,
   opts?: { cqrRoot?: string },
-): string[] {
+): Promise<string[]> {
   const urls: string[] = [];
   for (const id of attachmentIds) {
     if (urls.length >= MAX_VISION_IMAGES) break;
@@ -437,6 +475,9 @@ export function collectAttachmentImageDataUrls(
     if (!bytes || bytes.length > MAX_VISION_BYTES) continue;
     const outMime = mime.startsWith('image/') ? mime.split(';')[0]!.trim() : mimeFromFilename(rec.original_name);
     urls.push(`data:${outMime};base64,${bytes.toString('base64')}`);
+  }
+  for (const images of (await planDocumentImages(attachmentIds, attachments, sessionId)).values()) {
+    for (const image of images) urls.push(`data:${image.mime};base64,${image.bytes.toString('base64')}`);
   }
   return urls;
 }
