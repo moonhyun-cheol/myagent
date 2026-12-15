@@ -103,15 +103,20 @@ try {
   assert.ok(indexQueryCandidatesFromMessage('MainWindow.xaml 고쳐줘').some((q) => /MainWindow/.test(q)));
   assert.ok(indexQueryCandidatesFromMessage('MY_AGENT 로그 확인').includes('MY_AGENT'));
 
-  // 6) Fold note keeps a longer assistant excerpt (was 120 chars).
+  // 6) Short answers stay intact; longer answers share 400 chars between head and tail.
   const hist = [];
   for (let i = 0; i < 10; i++) {
     hist.push({ role: 'user', content: `u${i} ${'질문 '.repeat(100)}` });
-    hist.push({ role: 'assistant', content: `a${i} ${'가'.repeat(300)}결론표식${i} ${'나'.repeat(300)}` });
+    const content = `a${i} ${'가'.repeat(300)}결론표식${i} ${'나'.repeat(300)}끝${i}`;
+    hist.push({ role: 'assistant', content: i === 1 ? content.slice(0, 400) : content });
   }
   const folded = applyHistoryContextCompress(hist, { MY_AGENT_HISTORY_KEEP_RECENT: '4', MY_AGENT_HISTORY_COMPRESS_CHARS: '600' });
   assert.match(folded[0].content, /\[history compress · /);
-  assert.match(folded[0].content, /결론표식0/, 'assistant conclusion within 400 chars survives the fold');
+  const answers = folded[0].content.split('\n').filter(line => line.startsWith('- assistant: '))
+    .map(line => line.slice('- assistant: '.length));
+  assert.equal(answers[0], hist[1].content.slice(0, 237) + ' […] ' + hist[1].content.slice(-158));
+  assert.equal(answers[1], hist[3].content, 'all 400 chars survive, including the middle conclusion');
+  assert.deepEqual(folded.slice(1), hist.slice(-4));
 
   // 7) Loop-guard wording: no mutation steering, no internal names in user-facing text.
   const src = readFileSync(new URL('../core/src/agent/tool-loop-guard.ts', import.meta.url), 'utf8');
