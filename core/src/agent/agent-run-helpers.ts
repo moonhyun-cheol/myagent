@@ -18,7 +18,7 @@ import {
   formatPatchFormatConstraints,
 } from './agent-planner.js';
 import { sanitizeHistoryForModel, looksLikeTruncatedAssistantReply } from '../chat/chat-filters.js';
-import { applyHistoryContentBudget } from '../chat/history-budget.js';
+import { applyHistoryContentBudget, FOLDED_USER_MAX_CHARS } from '../chat/history-budget.js';
 import { buildSessionHistoryBudgetOpts } from '../chat/session-history-budget.js';
 import { loadAgentRunMeta } from './agent-run-meta.js';
 import { loadHarnessPolicy } from '../providers/harness-policy.js';
@@ -123,6 +123,7 @@ export function buildAgentMessages(
   useClientToolProtocol = false,
   productMemoryBlock = '',
   selfWorkspace = false,
+  foldedUsers?: Array<{ position: number; text: string }>,
 ): ChatMessage[] {
   const root = toPosix(path.resolve(opts.workspaceRoot));
   const noFolder = opts.fileAccess === 'none';
@@ -257,7 +258,7 @@ export function buildAgentMessages(
   for (const m of applyHistoryContentBudget(
     historyWithReplay as Array<SessionMessage & { model_context?: string; model_user?: string; model_image_note?: string }>,
     process.env,
-    buildSessionHistoryBudgetOpts({
+    { ...buildSessionHistoryBudgetOpts({
       cqrRoot: opts.cqrRoot,
       sessionId: opts.sessionId,
       modelId: opts.modelId,
@@ -270,6 +271,17 @@ export function buildAgentMessages(
         fixedPromptChars: String(messages[0]?.content ?? '').length + stableWorkspace.length,
       },
     }),
+      // Use the real fold boundary, including cache hits, never a user-supplied marker.
+      onCompress: ({ foldedTurns }) => {
+        if (!foldedUsers || !toolNames.includes('evidence_read')) return;
+        for (let i = foldedTurns - 1; i >= 0; i--) {
+          const m = sanitizedHistory[i];
+          if (m.role === 'user' && m.content && m.content.length > FOLDED_USER_MAX_CHARS) {
+            foldedUsers.push({ position: i + 1, text: m.content });
+          }
+        }
+      },
+    },
   )) {
     const withImageNote = (text: string): string =>
       m.model_image_note ? (text.trim() ? `${text}\n\n${m.model_image_note}` : m.model_image_note) : text;

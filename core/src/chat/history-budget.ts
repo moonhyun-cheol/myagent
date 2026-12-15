@@ -117,10 +117,11 @@ function headTail(text: string, limit: number, marker: string): string {
     + marker + text.slice(-tail).replace(/^[\uDC00-\uDFFF]/, '');
 }
 
+export const FOLDED_USER_MAX_CHARS = 200;
 function excerptForRole(role: string, content: string): string {
   const c = String(content || '').replace(/\s+/g, ' ').trim();
   // Assistant share was 120: too short to keep the conclusion of an earlier answer.
-  const max = role === 'user' ? 200 : role === 'assistant' ? 400 : 80;
+  const max = role === 'user' ? FOLDED_USER_MAX_CHARS : role === 'assistant' ? 400 : 80;
   if (c.length <= max) return c;
   return headTail(c, max, ' […] ');
 }

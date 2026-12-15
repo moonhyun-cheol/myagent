@@ -13,6 +13,38 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
   {
+    const { buildAgentMessages } = await import('../core/dist/agent/agent-run-helpers.js');
+    const { foldedUserNote, priorPage } = await import('../core/dist/agent/prior-turn-pages.js');
+    const { appendTurnContext } = await import('../core/dist/agent/agent-context-assembler.js');
+    const spec = 'a'.repeat(11000) + 'CSV_UTF8' + 'b'.repeat(11000);
+    const history = Array.from({length:100}, (_, i) => i % 2
+      ? {role:'assistant', content:'x'.repeat(9000)} : {role:'user', content:i ? 'short' : spec});
+    let oldId;
+    for (const runId of ['first','second','no-tool']) {
+      const sources = [];
+      const messages = buildAgentMessages({workspaceRoot:root, cqrRoot:root, sessionId:'csv', history, userMessage:'now', fileAccess:'none'},
+        {}, runId === 'no-tool' ? [] : ['evidence_read'], false, '', false, sources);
+      assert.ok(!JSON.stringify(messages).includes('CSV_UTF8'));
+      assert.ok(!JSON.stringify(messages).includes('prior_'));
+      if (runId === 'no-tool') { assert.deepEqual(sources, []); continue; }
+      assert.deepEqual(sources, [{position:1,text:spec}]);
+      const fresh = new AgentEvidenceStore({cqrRoot:root, runId});
+      if (oldId) assert.match(priorPage(fresh, oldId), /^ERROR/);
+      appendTurnContext(messages, foldedUserNote(fresh, sources));
+      const rebuilt = prepareAgentContextForRequest({messages, phase:'work', userMessage:'now', evidenceStore:fresh, forceRebuild:true, inputBudgetTokens:120000, canReadPrior:true});
+      let id = JSON.stringify(rebuilt.messages).match(/prior_[a-f0-9]{24}_0/)?.[0];
+      assert.ok(id && id !== oldId);
+      oldId = id;
+      let full = '';
+      for (let p=0; id && p<3; p++) {
+        const page = priorPage(fresh,id);
+        full += page.slice(page.indexOf('\n')+1);
+        id = page.match(/next=(prior_\w+)/)?.[1];
+      }
+      assert.equal(full === spec, true);
+    }
+  }
+  {
     const turns = Array.from({length: 60}, (_, i) => `decision-${i}: confirmed`);
     let messages = [...turns.flatMap(content => [{role:'user',content}, {role:'assistant',content:'ok'}]), {role:'user',content:'now'}];
     for (let pass = 0; pass < 2; pass++) {

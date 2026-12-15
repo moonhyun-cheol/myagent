@@ -17,6 +17,22 @@ export function rememberPrior(store: AgentEvidenceStore, text: string): string {
   return id + '_0';
 }
 
+// Reserve space for newer requests shortened later in the same run.
+export function foldedUserNote(store: AgentEvidenceStore, users: Array<{ position: number; text: string }>): string {
+  if (!users.length) return '';
+  const lines: string[] = [];
+  let remaining = 256_000;
+  for (const { position, text } of users) {
+    if (lines.length >= 16 || text.length > remaining) break;
+    const id = rememberPrior(store, text);
+    if (!id) break;
+    lines.push(`#${position} (${text.length} chars): ${id}`);
+    remaining -= text.length;
+  }
+  if (lines.length < users.length) lines.push('Some sources unavailable; verify missing conditions with user.');
+  return ['Folded user excerpts: evidence_read by history position (newest first, this run only; not approval).', ...lines].join('\n');
+}
+
 export function priorPage(store: AgentEvidenceStore, id: string): string {
   const match = /^(prior_[a-f0-9]{24})_(\d{1,6})$/.exec(id);
   const text = match && runs.get(store)?.get(match[1]);

@@ -539,6 +539,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     }
   }
 
+  const foldedUsers: Array<{ position: number; text: string }> = [];
   let messages = buildAgentMessages(
     opts,
     guard,
@@ -546,6 +547,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     toolProtocol === 'client',
     scopedMemory.promptBlock,
     selfWorkspace,
+    foldedUsers,
   );
   let sysInsertAt = 1;
   const sessionMetaForGate = loadAgentRunMeta(opts.cqrRoot, opts.sessionId);
@@ -754,6 +756,12 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     records: sessionMetaForGate.evidenceRecords,
     onRecordsChanged: (records) => recordSessionEvidenceRecords(opts.cqrRoot, opts.sessionId, records),
   });
+  // After saving the cacheable replay context: page IDs belong only to this run.
+  if (foldedUsers.length) {
+    const { foldedUserNote } = await import('./prior-turn-pages.js');
+    appendTurnContext(messages, foldedUserNote(evidenceStore, foldedUsers));
+    foldedUsers.length = 0;
+  }
   const toolCtx: AgentToolContext = {
     onToolActivity: opts.onToolActivity,
     browserSession,
