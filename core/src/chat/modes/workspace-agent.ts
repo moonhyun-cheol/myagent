@@ -36,8 +36,7 @@ import { TOOL_PLANE_NO_WORKSPACE_REFUSAL } from '../../agent/agent-failure-plane
 import { hasNasWriteConsent } from '../../security/nas-write-consent.js';
 import { appendAssistantReply } from '../assistant-reply.js';
 import { composerSelectionRef } from '../model-switch.js';
-import { sanitizeHistoryForModel } from '../chat-filters.js';
-import { getHistoryTurns, HISTORY_FOLD_STEP } from '../history-budget.js';
+import { agentHistoryWindow } from '../agent-history-window.js';
 import {
   resolveMemoryProjectId,
   resolveWorkspaceRootForSession,
@@ -322,16 +321,7 @@ export async function runWorkspaceCodeAgent(opts: {
         sessionId,
         routing.mode,
       );
-  // Raw aligned window only; buildAgentMessages applies the single history budget/compress
-  // pass (with replayed turn contexts counted), so on/off cannot flip between two passes.
-  const history = sanitizeHistoryForModel(
-    // Aligned window: a start that slid every turn changed the cached prompt prefix.
-    sessionStore.recentMessagesAligned(
-      sessionId,
-      getHistoryTurns(process.env, { modelId: provider.modelId }),
-      HISTORY_FOLD_STEP,
-    ).slice(0, -1),
-  );
+  const { history, olderHistory } = agentHistoryWindow(sessionStore, sessionId, provider.modelId);
   const overrides = loadUserOverrides(configPath);
   const requestedPolicy = normalizeExecutionPolicy(
     req.execution_policy,
@@ -397,6 +387,7 @@ export async function runWorkspaceCodeAgent(opts: {
     stableWorkspaceContext: workspaceParts.stable,
     attachmentContext: opts.attachmentContext,
     history,
+    olderHistory,
     providerId: provider.providerId,
     modelId: provider.modelId,
     reasoningEffort,

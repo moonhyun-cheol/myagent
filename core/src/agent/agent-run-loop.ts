@@ -757,6 +757,10 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     onRecordsChanged: (records) => recordSessionEvidenceRecords(opts.cqrRoot, opts.sessionId, records),
   });
   // After saving the cacheable replay context: page IDs belong only to this run.
+  if (opts.olderHistory && toolNames.includes('evidence_read')) {
+    const { olderHistoryNote } = await import('./prior-turn-pages.js');
+    appendTurnContext(messages, olderHistoryNote(evidenceStore, opts.olderHistory));
+  }
   if (foldedUsers.length) {
     const { foldedUserNote } = await import('./prior-turn-pages.js');
     appendTurnContext(messages, foldedUserNote(evidenceStore, foldedUsers));

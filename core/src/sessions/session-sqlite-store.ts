@@ -785,12 +785,20 @@ export class SessionSqliteStore {
     });
   }
 
-  /**
-   * Latest messages with a window start aligned to `step` positions, so the first
-   * history message stays the same for several turns instead of sliding every turn
-   * (a sliding start rewrites the provider prompt-cache prefix). Returns between
-   * `limit - step + 1` and `limit` messages once the session exceeds `limit`.
-   */
+  // End is exclusive. Negative end selects the tail; never load the entire transcript.
+  historySlice(id: string, end: number, size: number) {
+    if (!Number.isSafeInteger(end) || !Number.isSafeInteger(size) || size < 1) throw new RangeError('Invalid history slice');
+    return this.withDbReadOnly((db) => {
+      const total = Number((db.prepare('SELECT COUNT(*) AS n FROM messages WHERE session_id = ?').get(id) as { n: number }).n);
+      const stop = end < 0 ? total : Math.min(total, end);
+      const start = Math.max(0, stop - Math.min(160, size));
+      const rows = db.prepare('SELECT body FROM messages WHERE session_id = ? ORDER BY seq ASC LIMIT ? OFFSET ?')
+        .all(id, stop - start, start) as unknown as Row[];
+      return { total, start, messages: rows.map(r => JSON.parse(r.body) as SessionMessage) };
+    });
+  }
+
+  /** Aligned starts keep the provider prompt-cache prefix stable across turns. */
   recentAligned(id: string, limit: number, step: number): SessionMessage[] {
     if (!Number.isSafeInteger(limit) || limit <= 0) return [];
     const safeStep = Number.isSafeInteger(step) && step > 1 && step < limit ? step : 1;

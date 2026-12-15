@@ -10,6 +10,45 @@ const { prepareAgentContextForRequest } = await import(
 const { AgentEvidenceStore } = await import('../core/dist/agent/agent-evidence-store.js');
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
+{
+  const { SessionSqliteStore } = await import('../core/dist/sessions/session-sqlite-store.js');
+  const { agentHistoryWindow } = await import('../core/dist/chat/agent-history-window.js');
+  const { olderHistoryNote, priorPage } = await import('../core/dist/agent/prior-turn-pages.js');
+  const db = new SessionSqliteStore(path.join(root, 'sessions'), root);
+  const at = new Date().toISOString();
+  const spec = 'x'.repeat(11000) + 'CSV_UTF8' + 'z'.repeat(11000);
+  for (const n of [39, 40, 41, 61, 100, 300, 600]) {
+    const id = `chat-${n}`;
+    const messages = Array.from({ length: n }, (_, i) => ({ at, role: i % 2 ? 'assistant' : 'user',
+      content: i === 10 ? spec : `entry-${i}`, model_exclude: i === 2 }));
+    db.save({ id, title: id, created_at: at, updated_at: at, messages });
+    const { history, olderHistory } = agentHistoryWindow(db, id, 'openai/gpt-6.3-astra', {});
+    assert.equal(history.at(-1).content, `entry-${n - 2}`);
+    console.log('history', n, history.length, olderHistory?.count ?? 0);
+    if (n <= 41) assert.ok(history.some(m => m.content === spec));
+    if (n < 300) continue;
+    const store = {};
+    const note = olderHistoryNote(store, olderHistory);
+    const key = note.match(/prior_db_[a-f0-9]{24}/)[0];
+    const index = priorPage(store, `${key}_12`);
+    assert.match(index, /_11_0 user/);
+    assert.doesNotMatch(index, /entry-2\b/);
+    assert.match(priorPage(store, `${key}_3_0`), /^ERROR/);
+    assert.match(priorPage(store, `${key}_2_0`), /assistant.*\nentry-1$/);
+    assert.match(priorPage({}, `${key}_11_0`), /^ERROR/);
+    assert.match(priorPage(store, `${key}_${n}_0`), /^ERROR/);
+    let pageId = `${key}_11_0`, body = '';
+    for (let i = 0; pageId && i < 4; i++) {
+      const page = priorPage(store, pageId);
+      body += page.slice(page.indexOf('\n') + 1);
+      pageId = page.match(/next=(\w+)/)?.[1];
+    }
+    assert.equal(body, spec);
+    assert.equal(agentHistoryWindow(db, id, '', { MY_AGENT_HISTORY_TURNS: '20' }).olderHistory, undefined);
+    db.save({ id, title: id, created_at: at, updated_at: at, messages: messages.slice(1) });
+    assert.match(priorPage(store, `${key}_11_0`), /^ERROR/);
+  }
+}
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
   {

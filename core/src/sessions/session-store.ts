@@ -765,6 +765,11 @@ export class SessionStore {
     return true;
   }
 
+  historySlice(id: string, end: number, size: number) {
+    const safe = sanitizeId(id);
+    return safe ? this.database.historySlice(safe, end, size) : { total: 0, start: 0, messages: [] };
+  }
+
   recentMessages(id: string, limit = 20): SessionMessage[] {
     const safe = sanitizeId(id);
     return safe ? this.database.recent(safe, limit) : [];
