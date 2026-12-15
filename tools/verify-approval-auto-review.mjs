@@ -151,6 +151,19 @@ try {
   assert.equal(allowed.fallback, true);
 
   // Local latest alias: next major / next minor candidates; resolver passes other ids through.
+  {
+    const saved = globalThis.fetch, probes = [];
+    try {
+      globalThis.fetch = async (_, init) => {
+        const model = JSON.parse(init.body).model;
+        probes.push(model);
+        return model.endsWith('-1.1') ? new Response('{}') : new Response('does not exist', { status: 400 });
+      };
+      const model = await reviewer.resolveDecisionModel({endpoint:'https://versions.invalid',apiKey:'test',modelId:'~microsoft/microsoft-decision-latest'});
+      assert.equal(model, 'microsoft/microsoft-decision-1.1');
+      assert.equal(probes.length, 3, JSON.stringify(probes));
+    } finally { globalThis.fetch = saved; }
+  }
   assert.deepEqual(reviewer.nextMicrosoftDecisionCandidates('microsoft/microsoft-decision-1'), ['microsoft/microsoft-decision-2', 'microsoft/microsoft-decision-1.1']);
   assert.deepEqual(reviewer.nextMicrosoftDecisionCandidates('microsoft/microsoft-decision-2.3'), ['microsoft/microsoft-decision-3', 'microsoft/microsoft-decision-2.4']);
   assert.equal(await reviewer.resolveDecisionModel({ endpoint: 'https://x.invalid', apiKey: 'k', modelId: '~typesafe/jev-latest' }), '~typesafe/jev-latest');

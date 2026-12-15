@@ -13,6 +13,18 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
   {
+    const assemble = (messages, text, forceRebuild = false) => prepareAgentContextForRequest({
+      messages, phase: 'work', userMessage: 'now', evidenceStore: store, forceRebuild, inputBudgetTokens: 120000,
+      todoLedger: { todos: [{ id: 'a', status: 'doing', text, evidenceRefs: [] }], workingNotes: [], retainEvidence: [] },
+    }).messages;
+    const first = assemble([{role:'user',content:'now'}], 'OLD_RATIO', true);
+    const next = assemble(first, 'NEW_RATIO');
+    assert.ok(JSON.stringify(next).includes('NEW_RATIO'), 'refresh TODO between rebuilds');
+    assert.ok(!JSON.stringify(next).includes('OLD_RATIO'));
+    assert.deepEqual(assemble(next, 'NEW_RATIO'), next);
+    assert.ok(JSON.stringify(first).includes('OLD_RATIO'));
+  }
+  {
     const { executeAgentTool } = await import('../core/dist/agent/agent-tool-execute.js');
     const { loadAgentRunMeta } = await import('../core/dist/agent/agent-run-meta.js');
     const { estimateMessagesTokens } = await import('../core/dist/agent/agent-context-usage.js');
@@ -194,6 +206,22 @@ try {
     userMessage: 'NOW', todoLedger: null, evidenceStore: store, modelId: 'openai/gpt-5.6-sol',
   }).messages.filter(m => m.role !== 'system');
   const pair = content => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }];
+  const recentTurns = Array.from({ length: 4 }, () => pair('continue')).flat();
+  for (const size of [2300, 4001, 22000]) {
+    const change = `CANCEL_ALPHA ${'x'.repeat(size)} USE_BETA`;
+    const result = rebuild([...pair('USE_ALPHA'), ...pair(change), ...recentTurns]);
+    const first = result[0].content;
+    if (size === 2300) assert.ok(result.some(m => m.content === change), 'retain the entire newer correction');
+    else {
+      assert.match(first, /^\[Partial prior user turn/);
+      assert.equal(first.split('[Partial prior user turn').length, 2);
+      assert.ok(first.includes('CANCEL_ALPHA') && first.endsWith('USE_BETA'));
+      assert.ok(first.length <= 4000 && !result.some(m => m.content === 'USE_ALPHA'));
+    }
+    assert.equal(result.at(-1).content, 'NOW');
+  }
+  const tight = rebuild([...pair('STALE'), ...pair('updated'.repeat(100)), ...pair('x'.repeat(3900)), ...recentTurns]);
+  assert.ok(!tight.some(m => m.content === 'STALE'), 'do not fill a small gap with a superseded request');
   for (const n of [10, 50, 100]) {
     const repeated = Array.from({ length: n }, () => pair('continue')).flat();
     const history = rebuild([...pair('A'), ...pair('B'), ...pair('A'), ...repeated]);

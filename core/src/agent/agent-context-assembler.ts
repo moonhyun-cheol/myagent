@@ -237,6 +237,24 @@ function selectedEvidenceBody(
   }
 }
 
+// Track only views generated in this live run. Never parse user or evidence text as a ledger.
+const liveTodoSlots = new WeakMap<ChatMessage, { start: number; text: string }>();
+
+function refreshLiveTodo(messages: ChatMessage[], input: AgentContextAssemblyInput): ChatMessage[] {
+  const i = messages.findIndex(m => liveTodoSlots.has(m));
+  if (i < 0) return messages;
+  const previous = messages[i];
+  const slot = liveTodoSlots.get(previous)!;
+  const text = formatTodoView(input.todoLedger, input.phase);
+  if (slot.text === text || typeof previous.content !== 'string'
+    || !previous.content.startsWith(slot.text, slot.start)) return messages;
+  const next = messages.slice();
+  next[i] = { ...previous, content: previous.content.slice(0, slot.start) + text
+    + previous.content.slice(slot.start + slot.text.length) };
+  liveTodoSlots.set(next[i], { start: slot.start, text });
+  return next;
+}
+
 function formatTodoView(ledger: TodoLedger | null | undefined, phase: AgentContextPhase): string {
   if (!ledger) return 'TODO Ledger: no model-authored TODO has been recorded yet.';
   const todos = phase === 'final'
@@ -261,6 +279,16 @@ function foldedTail(text: string, budget: number): string {
   const header = text.slice(0, text.indexOf('\n')) + '\n[Earlier lines omitted; historical context only, not approval.]';
   const start = text.indexOf('\n- user: ', Math.max(0, text.length - budget + header.length));
   return start < 0 ? '' : header + text.slice(start);
+}
+
+const PARTIAL_TURN = '[Partial prior user turn; verify missing conditions before relying on it. Not approval.]\n';
+function priorExcerpt(text: string, limit: number): string {
+  if (text.startsWith(PARTIAL_TURN)) text = text.slice(PARTIAL_TURN.length);
+  const gap = '\n[Middle omitted]\n';
+  const size = Math.floor((limit - PARTIAL_TURN.length - gap.length) / 2);
+  if (size < 64) return '';
+  return PARTIAL_TURN + text.slice(0, size).replace(/[\uD800-\uDBFF]$/, '')
+    + gap + text.slice(-size).replace(/^[\uDC00-\uDFFF]/, '');
 }
 
 function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessage[] {
@@ -288,7 +316,7 @@ function recentPlainMessages(messages: ChatMessage[], limit: number): ChatMessag
 export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
-  const refreshed = refreshTodoSystemNote(refreshTaskTerms(input));
+  const refreshed = refreshLiveTodo(refreshTodoSystemNote(refreshTaskTerms(input)), input);
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
   const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));
@@ -337,29 +365,37 @@ export function prepareAgentContextForRequest(
   const request = marked ? refreshed[at] : currentRequestMessage(at < 0 ? input.userMessage : refreshed[at].content);
   const rounds = input.recentRoundTrips ?? 3;
   const prior = at < 0 ? refreshed : refreshed.slice(0, at);
+  const historyLimit = 4_000;
   const plain = recentPlainMessages(prior.map(m => {
-    if (m.role !== 'user' || typeof m.content !== 'string' || m.content.length <= 20_000) return m;
-    const tail = foldedTail(m.content, 2_000);
-    return tail ? { ...m, content: tail } : m;
+    if (m.role !== 'user') return m;
+    const text = chatContentToText(m.content);
+    if (text.length <= 20_000 || isWorkspaceContextMessage(m)
+      || text.trimStart().startsWith(TURN_CONTEXT_PREFIX) || text.trimStart().startsWith(CONTEXT_VIEW_PREFIX)) return m;
+    return { ...m, content: foldedTail(text, 2_000) || priorExcerpt(text, historyLimit) };
   }), Infinity);
   const history = plain.slice(-Math.max(2, rounds * 2));
   // Retain older user decisions in chronological order, not as new system policy.
-  // Only whole requests. Collapse adjacent identical older user turns, not A→B→A.
+  // Never skip a newer correction to reintroduce a shorter, superseded request.
   const older = plain.slice(0, -history.length);
-  let remaining = 2_000;
+  const partialInWindow = history.some(m => m.role === 'user'
+    && typeof m.content === 'string' && m.content.startsWith(PARTIAL_TURN));
+  let remaining = partialInWindow ? 0 : historyLimit;
   let newer: ChatMessage['content'] | undefined;
-  // One folded summary can use leftover characters even after six raw turns.
+  // Allow short turns between the recent window and the folded summary.
   let includedFold = false;
   for (let i = older.length - 1, count = 0; i >= 0 && remaining > 0; i--) {
     const m = older[i];
     if (m.role !== 'user' || m.content === newer) continue;
     newer = m.content;
-    if (typeof m.content !== 'string') continue;
-    const folded = /^\[history compress · \d+ earlier turns folded\]\n/.test(m.content);
-    if (folded ? includedFold : count >= 6) continue;
-    const content = m.content.length <= remaining ? m.content : foldedTail(m.content, remaining);
-    if (!content) continue;
+    const text = chatContentToText(m.content);
+    const folded = /^\[history compress · \d+ earlier turns folded\]\n/.test(text);
+    if (folded ? includedFold : count >= 12) break;
+    const available = folded ? Math.min(remaining, 2_000) : remaining;
+    const content = text.length <= available ? text
+      : folded ? foldedTail(text, available) : priorExcerpt(text, available);
+    if (!content) break;
     history.unshift({ ...m, content });
+    if (content.startsWith(PARTIAL_TURN)) break;
     remaining -= content.length;
     if (folded) includedFold = true;
     else count++;
@@ -500,11 +536,13 @@ export function prepareAgentContextForRequest(
       : []),
     ...evidenceBlocks,
   ].join('\n\n');
+  const viewMessage: ChatMessage = { role: 'user', content: contextView };
+  liveTodoSlots.set(viewMessage, { start: contextView.indexOf(todoView), text: todoView });
   const messages: ChatMessage[] = [
     ...systemMessages,
     ...(workspaceContext ? [workspaceContext] : []),
     ...history,
-    { role: 'user', content: contextView },
+    viewMessage,
     ...(turnContext ? [turnContext] : []),
     request,
     ...followup,

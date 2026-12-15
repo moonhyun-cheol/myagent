@@ -317,10 +317,14 @@ async function probeDecisionModel(endpoint: string, apiKey: string, model: strin
 
 async function refreshMicrosoftDecisionLatest(endpoint: string, apiKey: string, from: string, signal?: AbortSignal): Promise<string> {
   let current = from;
+  const missing = new Set<string>();
   for (let step = 0; step < 4; step += 1) {
     let advanced = false;
     for (const candidate of nextMicrosoftDecisionCandidates(current)) {
-      if (await probeDecisionModel(endpoint, apiKey, candidate, signal)) {
+      if (missing.has(candidate)) continue;
+      const available = await probeDecisionModel(endpoint, apiKey, candidate, signal);
+      if (available === false) missing.add(candidate);
+      if (available) {
         current = candidate;
         advanced = true;
         break;
