@@ -4,6 +4,7 @@ import type { VerifyWitness } from './agent-claim-gates.js';
 import type { TodoLedger } from './agent-todo-types.js';
 
 export interface AgentContinuationSnapshot {
+  workId?: string;
   version: 1;
   at: string;
   step: number;

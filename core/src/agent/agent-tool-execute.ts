@@ -1,6 +1,7 @@
 /**
  * Tool execution for the code agent (split from tools.ts).
  */
+import { randomUUID as newWorkId } from 'node:crypto';
 import {
   editWorkspaceFile,
   listWorkspaceDirectory,
@@ -525,13 +526,28 @@ async function executeAgentToolInner(
           if (!objective || !acceptance) {
             return { label: 'active task', output: 'ERROR: active_task set requires objective and acceptance' };
           }
+          const open = previous?.status === 'active' || previous?.status === 'blocked' ? previous : null;
+          const relation = args.relation;
+          if (relation != null && relation !== 'new' && relation !== 'continue') {
+            return { label: 'active task', output: 'ERROR: invalid task relation; task unchanged' };
+          }
+          if (relation === 'continue' && !open) {
+            return { label: 'active task', output: 'ERROR: no open task to continue; set a new task' };
+          }
+          const parent = relation === 'continue' || (relation == null && open?.objective === objective) ? open : null;
+          const criteria = args.criteria == null ? parent?.criteria : normalizeTaskTerms(args.criteria);
+          if (args.criteria != null && (!Array.isArray(args.criteria) || !criteria || criteria.length < 2 || criteria.length !== args.criteria.length)) {
+            return { label: 'active task', output: 'ERROR: supply 2-8 distinct criteria (160 chars each) or omit; task unchanged' };
+          }
           const terms = args.terms == null
-            ? (previous?.objective === objective ? previous.terms ?? [] : [])
+            ? parent?.terms ?? []
             : normalizeTaskTerms(args.terms);
           if (!terms) return { label: 'active task', output: 'ERROR: terms must be up to 8 nonempty strings of at most 160 characters each; task unchanged' };
-          const sources = decisionSources(terms, args.sources, previous?.objective === objective ? previous.sources : [], ctx.decisionTurn);
+          const sources = decisionSources(terms, args.sources, parent?.sources ?? [], ctx.decisionTurn);
           if (!sources) return { label: 'active task', output: 'ERROR: sources must match distinct terms and exact current user / preceding assistant excerpts (160 chars max). Omit unavailable citations; task unchanged.' };
           const task: SessionActiveTask = {
+            workId: parent?.workId ?? newWorkId(),
+            criteria: criteria ?? undefined,
             updatedAt: new Date().toISOString(),
             status: 'active',
             ...(terms.length ? { terms } : {}),
@@ -540,16 +556,20 @@ async function executeAgentToolInner(
             acceptance,
             relatedPaths: Array.isArray(args.related_paths)
               ? args.related_paths.map((p) => String(p)).filter(Boolean)
-              : undefined,
+              : parent?.relatedPaths,
           };
-          setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
-          ctx.taskEvidence?.setTask(previous, task);
+          setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task, !!parent && !parent.workId);
+          if (!parent) ctx.onWorkBoundary?.(false);
+          ctx.taskEvidence?.setTask(parent, task);
           return { label: 'active task set', output: JSON.stringify({ ok: true, activeTask: task }) };
         }
         if (!previous) {
           return { label: 'active task', output: `ERROR: active_task ${action || '(empty)'} requires an existing task` };
         }
         if (action === 'block') {
+          if (previous.status === 'done' || previous.status === 'cancelled') {
+            return { label: 'active task', output: 'ERROR: cannot block a closed task' };
+          }
           const blocker = String(args.blocker || '').trim();
           if (!blocker) return { label: 'active task', output: 'ERROR: active_task block requires blocker' };
           const task: SessionActiveTask = {
@@ -583,10 +603,15 @@ async function executeAgentToolInner(
               output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_EVIDENCE — this run changed no files. To complete non-file work or work checked in this run, run the check first and pass reason with the outcome and its evidence. If work remains, keep the task active and continue; this is not a blocker.',
             };
           }
+          const links = previous.criteria && ctx.taskEvidence?.link(previous.criteria, args.proofs);
+          if (previous.criteria && !links) {
+            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — provide distinct successful evidence IDs from this task/run after the last edit in criteria order. Recheck state without repeating side effects.' };
+          }
           const task: SessionActiveTask = {
             ...previous,
             updatedAt: new Date().toISOString(),
             status: 'done',
+            criterionEvidence: links,
             sources: undefined,
             terms: undefined,
             blocker: undefined,
@@ -595,9 +620,13 @@ async function executeAgentToolInner(
             relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
+          ctx.onWorkBoundary?.(true);
           return { label: 'active task complete', output: JSON.stringify({ ok: true, activeTask: task, ...openTodoReminder() }) };
         }
         if (action === 'cancel') {
+          if (previous.status === 'done' || previous.status === 'cancelled') {
+            return { label: 'active task', output: 'ERROR: cannot cancel a closed task' };
+          }
           const reason = String(args.reason || '').trim();
           if (!reason) return { label: 'active task', output: 'ERROR: active_task cancel requires reason' };
           const task: SessionActiveTask = {
@@ -610,6 +639,7 @@ async function executeAgentToolInner(
             closeReason: reason,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
+          ctx.onWorkBoundary?.(true);
           return { label: 'active task cancelled', output: JSON.stringify({ ok: true, activeTask: task, ...openTodoReminder() }) };
         }
         return { label: 'active task', output: `ERROR: unsupported active_task action: ${action}` };

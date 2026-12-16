@@ -64,7 +64,7 @@ import {
   clearSessionContinuationState,
   discardStoredRun,
 
-  loadAgentRunMeta,
+  loadCurrentWorkMeta as loadAgentRunMeta,
   recordSessionPerf,
   recordSessionEvidenceRecords,
   recordSessionContinuationSnapshot,
@@ -633,7 +633,13 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     });
     sysInsertAt += 1;
   }
-  appendTurnContext(messages, formatTodoLedgerTurnNote(sessionMetaForGate.todoLedger));
+  const workSections: string[] = [];
+  const appendWorkSection = (text: string) => {
+    if (!text.trim()) return;
+    workSections.push(text.trim());
+    appendTurnContext(messages, text);
+  };
+  appendWorkSection(formatTodoLedgerTurnNote(sessionMetaForGate.todoLedger));
   // Tool results are not replayed across turns; list what is stored so the model can
   // reopen it with evidence_read instead of repeating the same discovery.
   const priorEvidenceNote = formatPriorEvidenceTurnNote(sessionMetaForGate.evidenceRecords);
@@ -656,7 +662,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       )
     : { unchanged: [] as string[], changed: [] as string[] };
   if (sessionContinuity) {
-    appendTurnContext(messages, formatSessionContinuitySystemNote({
+    appendWorkSection(formatSessionContinuitySystemNote({
       readPaths: sessionReadPaths,
       mutatedPaths: sessionMetaForGate.mutatedPaths,
       continuationSnapshot,
@@ -680,7 +686,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     const resumeLine = !modelSwitch && snapModel && !sameModelRef(snapModel, lastModel)
       ? `\n${formatResumeModelSwitchLine(snapModel, lastModel)}`
       : '';
-    appendTurnContext(messages, `${formatPendingContinuationTurnNote(pendingContinuation)}${resumeLine}`);
+    appendWorkSection(`${formatPendingContinuationTurnNote(pendingContinuation)}${resumeLine}`);
     pushThought('미완료 이전 실행 있음 — 이어갈지는 모델이 결정 (resume_run / discard_run)');
   }
   const lockedNote = formatLockedConstraintsSystemNote(lockedConstraints);
@@ -782,6 +788,25 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     ...(packEnforcesToolAllowlist(toolPack) ? { allowedToolNames: new Set(toolNames) } : {}),
     taskEvidence: new TaskCompletionEvidence(),
     decisionTurn: opts.decisionTurn,
+    onWorkBoundary: (closed) => {
+      const live = stepState;
+      if (!live) return;
+      live.workClosed = closed;
+      live.resumeCount = carriedResumeCountOnReplace(live.resumeCount, live.pendingContinuation?.snapshot?.resumeCount);
+      live.pendingContinuation = null;
+      live.continuationOwner = true;
+      live.hadStoredContinuationAtStart = false;
+      // Strip only sections we appended to the current turn, never historical messages.
+      const at = lastTurnContextIndex(live.messages);
+      if (at < 0) return;
+      const message = live.messages[at];
+      let content = String(message.content);
+      for (const section of workSections.splice(0)) {
+        const pos = content.lastIndexOf('\n\n' + section);
+        if (pos >= 0) content = content.slice(0, pos) + content.slice(pos + 2 + section.length);
+      }
+      if (content !== message.content) live.messages[at] = { ...message, content };
+    },
     onContinuationDecision: (action) => decideContinuation(action),
   };
   // Model-decided resume/discard of a stored run (active_task resume_run / discard_run).
@@ -978,7 +1003,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
         live.continuationOwner = true;
         live.pendingContinuation = null;
       }
-      const ownsContinuation = live.continuationOwner;
+      const ownsContinuation = live.continuationOwner && !live.workClosed;
       const meta = loadAgentRunMeta(opts.cqrRoot, opts.sessionId);
       const recentFailures = live.toolTrace
         .filter((entry) => !entry.ok)

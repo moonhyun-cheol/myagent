@@ -5,6 +5,7 @@
 export type ProgressCheckpointReason = 'stage_boundary' | 'three_failures' | 'budget_exhausted';
 
 export interface AgentProgressCheckpoint {
+  workId?: string;
   version: 1;
   at: string;
   reason: ProgressCheckpointReason;

@@ -155,7 +155,7 @@ import {
 } from './agent-continuation-snapshot.js';
 import {
   clearSessionContinuationState,
-  loadAgentRunMeta,
+  loadCurrentWorkMeta as loadAgentRunMeta,
   recordSessionContinuationSnapshot,
 } from './agent-run-meta.js';
 import {
@@ -256,6 +256,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
   // While a stored run is pending (not resumed/discarded), this run may not touch the
   // resume state. Its first mutation makes it a new run that replaces the stored one.
   const ownsContinuation = (): boolean => {
+    if (state.workClosed) return false;
     if (!state.continuationOwner && state.mutatedPathsThisRun.size > 0) {
       state.resumeCount = carriedResumeCountOnReplace(
         state.resumeCount,

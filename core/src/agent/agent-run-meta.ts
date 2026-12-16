@@ -30,6 +30,7 @@ export type ActiveTaskStatus = 'active' | 'blocked' | 'done' | 'cancelled';
  */
 import { decisionSources, type DecisionSource } from './task-decision-source.js';
 export interface SessionActiveTask {
+  workId?: string;
   updatedAt: string;
   status: ActiveTaskStatus;
   objective: string;
@@ -40,6 +41,8 @@ export interface SessionActiveTask {
   relatedPaths?: string[];
   closeReason?: string;
   completionEvidence?: { evidenceId: string; tool: string };
+  criteria?: string[];
+  criterionEvidence?: { criterion: string; evidenceId: string; tool: string }[];
 }
 
 export interface AgentRunMeta {
@@ -62,6 +65,8 @@ export interface AgentRunMeta {
   activeTask?: SessionActiveTask | null;
   /** Model-authored TODO state subordinate to activeTask; evidence retention is advisory only. */
   todoLedger?: TodoLedger;
+  /** One prior ledger for history only, never a source for the current model. */
+  previousTodoLedger?: TodoLedger;
   /** Exact result bodies live under data/evidence-runs; meta also keeps evidence metadata, including tool arguments. */
   evidenceRecords?: EvidenceRecord[];
   /** Last deterministic hand-off retained only for backward-compatible resume reads. */
@@ -130,12 +135,22 @@ function normalizeActiveTask(
     ? raw.status as ActiveTaskStatus
     : 'active';
   const out: SessionActiveTask = {
+    ...(typeof raw.workId === 'string' && /^[0-9a-f-]{36}$/.test(raw.workId) ? { workId: raw.workId } : {}),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
     status,
     objective,
     acceptance,
   };
   const terms = normalizeTaskTerms(raw.terms);
+  const criteria = normalizeTaskTerms(raw.criteria);
+  if (criteria && criteria.length >= 2) {
+    out.criteria = criteria;
+    const links = raw.criterionEvidence;
+    if (status === 'done' && Array.isArray(links) && links.length === criteria.length &&
+        links.every((r, i) => r?.criterion === criteria[i] && typeof r.evidenceId === 'string' && typeof r.tool === 'string')) {
+      out.criterionEvidence = links.map(({ criterion, evidenceId, tool }) => ({ criterion, evidenceId: evidenceId.slice(0, 256), tool: tool.slice(0, 128) }));
+    }
+  }
   if ((status === 'active' || status === 'blocked') && terms?.length) {
     out.terms = terms;
     const sources = decisionSources(terms, raw.sources, [], undefined, true);
@@ -181,6 +196,8 @@ function normalizeMeta(raw: Partial<AgentRunMeta> | null | undefined): AgentRunM
   if (activeTask) out.activeTask = activeTask;
   const todoLedger = normalizeTodoLedger(raw?.todoLedger ?? null);
   if (todoLedger) out.todoLedger = todoLedger;
+  const previousLedger = normalizeTodoLedger(raw?.previousTodoLedger ?? null);
+  if (previousLedger) out.previousTodoLedger = previousLedger;
   if (Array.isArray(raw?.evidenceRecords)) {
     const evidenceRecords = (raw.evidenceRecords as EvidenceRecord[])
       .filter((record) => record?.version === 1 && typeof record.evidenceId === 'string' && typeof record.bodyFile === 'string')
@@ -270,6 +287,7 @@ function carryMeta(prev: AgentRunMeta): Pick<
   | 'roleContributions'
   | 'activeTask'
   | 'todoLedger'
+  | 'previousTodoLedger'
   | 'evidenceRecords'
   | 'readPaths'
   | 'lastProgressCheckpoint'
@@ -285,6 +303,7 @@ function carryMeta(prev: AgentRunMeta): Pick<
     | 'roleContributions'
     | 'activeTask'
     | 'todoLedger'
+    | 'previousTodoLedger'
     | 'evidenceRecords'
     | 'readPaths'
     | 'lastProgressCheckpoint'
@@ -298,6 +317,7 @@ function carryMeta(prev: AgentRunMeta): Pick<
   if (prev.roleContributions?.length) out.roleContributions = prev.roleContributions;
   if (prev.activeTask) out.activeTask = prev.activeTask;
   if (prev.todoLedger) out.todoLedger = prev.todoLedger;
+  if (prev.previousTodoLedger) out.previousTodoLedger = prev.previousTodoLedger;
   if (prev.evidenceRecords?.length) out.evidenceRecords = prev.evidenceRecords;
   if (prev.readPaths?.length) out.readPaths = prev.readPaths;
   if (prev.lastProgressCheckpoint) out.lastProgressCheckpoint = prev.lastProgressCheckpoint;
@@ -474,10 +494,25 @@ export function appendRoleContribution(
   return next;
 }
 
+function openWorkId(task: SessionActiveTask | null | undefined): string | undefined {
+  return task && (task.status === 'active' || task.status === 'blocked') ? task.workId : undefined;
+}
+
+/** Closed TODOs remain editable for the close reminder, but are not live instructions. */
+export function loadCurrentWorkMeta(root: string, sessionId: string | undefined): AgentRunMeta {
+  const meta = loadAgentRunMeta(root, sessionId);
+  const id = openWorkId(meta.activeTask);
+  if (meta.todoLedger?.taskId && meta.todoLedger.taskId !== id) delete meta.todoLedger;
+  if (meta.continuationSnapshot?.workId && meta.continuationSnapshot.workId !== id) delete meta.continuationSnapshot;
+  if (meta.lastProgressCheckpoint?.workId && meta.lastProgressCheckpoint.workId !== id) delete meta.lastProgressCheckpoint;
+  return meta;
+}
+
 export function setSessionActiveTask(
   cqrRoot: string,
   sessionId: string | undefined,
   task: SessionActiveTask | null,
+  continuingLegacy = false,
 ): AgentRunMeta {
   const prev = loadAgentRunMeta(cqrRoot, sessionId);
   const normalized = normalizeActiveTask(task);
@@ -488,6 +523,20 @@ export function setSessionActiveTask(
     activeTask: normalized,
   });
   if (!normalized) delete next.activeTask;
+  const id = openWorkId(normalized);
+  const replaced = id && id !== prev.activeTask?.workId && !continuingLegacy;
+  if (replaced && next.todoLedger) {
+    next.previousTodoLedger = next.todoLedger;
+    delete next.todoLedger;
+  }
+  if (normalized?.workId && next.todoLedger) next.todoLedger.taskId = normalized.workId;
+  if (replaced || !normalized || normalized.status === 'done' || normalized.status === 'cancelled') {
+    delete next.continuationSnapshot;
+    delete next.lastProgressCheckpoint;
+  } else if (continuingLegacy) {
+    if (next.continuationSnapshot) next.continuationSnapshot.workId = id;
+    if (next.lastProgressCheckpoint) next.lastProgressCheckpoint.workId = id;
+  }
   saveAgentRunMeta(cqrRoot, sessionId, next);
   return next;
 }
@@ -502,7 +551,7 @@ export function setSessionTodoLedger(
     updatedAt: new Date().toISOString(),
     mutatedPaths: prev.mutatedPaths,
     ...carryMeta(prev),
-    todoLedger,
+    todoLedger: prev.activeTask?.workId ? { ...todoLedger, taskId: prev.activeTask.workId } : todoLedger,
   });
   saveAgentRunMeta(cqrRoot, sessionId, next);
   return next;
@@ -534,7 +583,7 @@ export function recordSessionProgressCheckpoint(
     updatedAt: new Date().toISOString(),
     mutatedPaths: prev.mutatedPaths,
     ...carryMeta(prev),
-    lastProgressCheckpoint: checkpoint,
+    lastProgressCheckpoint: { ...checkpoint, workId: openWorkId(prev.activeTask) },
   });
   saveAgentRunMeta(cqrRoot, sessionId, next);
   return next;
@@ -550,7 +599,7 @@ export function recordSessionContinuationSnapshot(
     updatedAt: new Date().toISOString(),
     mutatedPaths: prev.mutatedPaths,
     ...carryMeta(prev),
-    continuationSnapshot,
+    continuationSnapshot: { ...continuationSnapshot, workId: openWorkId(prev.activeTask) },
   });
   saveAgentRunMeta(cqrRoot, sessionId, next);
   return next;
@@ -613,7 +662,7 @@ export function formatActiveTaskSystemNote(task: SessionActiveTask): string {
   return [
     ACTIVE_TASK_HEADER,
     '(latest user request wins; never approval):',
-    JSON.stringify({ status, objective, acceptance, blocker, relatedPaths, terms, quotedData: task.sources }),
+    JSON.stringify({ status, objective, acceptance, criteria: task.criteria, blocker, relatedPaths, terms, quotedData: task.sources }),
     task.status === 'blocked'
       ? 'Do not assume the stored blocker is still true. Recheck and resume with active_task set if possible.'
       : '',

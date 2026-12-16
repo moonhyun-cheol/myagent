@@ -11,13 +11,17 @@ const browserAdmin = new Set(['browser_lock', 'browser_unlock', 'browser_targets
 /** Run-local. Never clear the run-wide change review or read gate on task replacement. */
 export class TaskCompletionEvidence {
   private paths = new Set<string>();
+  private results = new Map<string, string>();
   private witness?: Pick<EvidenceRecord, 'evidenceId' | 'tool'>;
 
   setTask(previous: SessionActiveTask | null, next: SessionActiveTask): void {
-    if (!previous || previous.status === 'done' || previous.status === 'cancelled' || previous.objective !== next.objective) {
+    if (!previous || previous.status === 'done' || previous.status === 'cancelled' || (previous.workId && previous.workId !== next.workId)) {
       this.paths.clear();
+      this.results.clear();
       this.witness = undefined;
-    } else if (previous.acceptance !== next.acceptance || JSON.stringify(previous.terms ?? []) !== JSON.stringify(next.terms ?? [])) {
+    } else if (previous.objective !== next.objective || previous.acceptance !== next.acceptance ||
+        JSON.stringify(previous.criteria) !== JSON.stringify(next.criteria) || JSON.stringify(previous.terms ?? []) !== JSON.stringify(next.terms ?? [])) {
+      this.results.clear();
       this.witness = undefined;
     }
   }
@@ -25,16 +29,34 @@ export class TaskCompletionEvidence {
   observe(record: EvidenceRecord, path: unknown, changes: string[], ok: boolean): void {
     const { tool, evidenceId } = record;
     if (changes.length) {
+      this.results.clear();
       for (const changed of changes) this.paths.add(normalizeAgentPath(changed));
       this.witness = undefined;
       return;
     }
     if (bookkeeping.has(tool) || browserAdmin.has(tool)) return;
+    if (ok && record.ok && evidenceId) this.results.set(evidenceId, tool);
+    else {
+      // A later failure supersedes earlier checks by this tool, not independent tools.
+      for (const [id, name] of this.results) if (name === tool) this.results.delete(id);
+    }
     const check = checks.has(tool) || tool.startsWith('browser_') ||
       (tool === 'read_file' && typeof path === 'string' && this.paths.has(normalizeAgentPath(path)));
     if (this.paths.size && !check) return;
     // Keep tool identity, not an inferred claim that e.g. a terminal command tested a UI.
     this.witness = ok && record.ok && evidenceId ? { evidenceId, tool } : undefined;
+  }
+
+  link(criteria: string[], ids: unknown): SessionActiveTask['criterionEvidence'] {
+    if (!Array.isArray(ids) || ids.length !== criteria.length || new Set(ids).size !== ids.length) return;
+    const links = [];
+    for (const [i, criterion] of criteria.entries()) {
+      const evidenceId = ids[i];
+      const tool = typeof evidenceId === 'string' && this.results.get(evidenceId);
+      if (!tool) return;
+      links.push({ criterion, evidenceId, tool });
+    }
+    return links;
   }
 
   snapshot() {

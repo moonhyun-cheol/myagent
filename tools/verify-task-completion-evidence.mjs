@@ -46,11 +46,67 @@ try {
   assert.equal(current().sources[0].proposal, proposal);
   await set('choice');
   assert.equal(current().sources[0].user, '2번 진행');
+  const originalId = current().workId;
+  const meta = await import('../core/dist/agent/agent-run-meta.js');
+  const read = () => loadAgentRunMeta(root, 'test');
+  const seed = () => {
+    meta.setSessionTodoLedger(root, 'test', { version: 1, updatedAt: new Date().toISOString(), todos: [{ id: 'old', text: 'old task', status: 'doing', evidenceRefs: [] }], retainEvidence: [], workingNotes: [] });
+    meta.recordSessionContinuationSnapshot(root, 'test', { version: 1, step: 2, todoLedger: read().todoLedger });
+    meta.recordSessionProgressCheckpoint(root, 'test', { version: 1, reason: 'stage_boundary', completed: [], remaining: [], resumeFrom: 'old' });
+    assert.equal(read().todoLedger.taskId, current().workId);
+    assert.equal(read().continuationSnapshot.workId, current().workId);
+    assert.equal(read().lastProgressCheckpoint.workId, current().workId);
+  };
+  seed();
+  const rename = { action: 'set', relation: 'continue', objective: 'renamed', acceptance: 'check' };
+  const boundaries = [];
+  ctx.onWorkBoundary = closed => boundaries.push(closed);
+  await invoke({ action: 'block', blocker: 'waiting for input' });
+  assert.equal(meta.loadCurrentWorkMeta(root, 'test').todoLedger.taskId, originalId);
+  assert.equal(read().continuationSnapshot.workId, originalId);
+  observe('edit_file', 'ok', ['a.ts']);
+  observe('run_tests');
+  await invoke(rename);
+  assert.equal(current().sources?.[0].user, '2번 진행');
+  assert.ok(originalId && current().workId === originalId);
+  assert.equal(read().todoLedger.todos[0].id, 'old');
+  assert.equal(read().continuationSnapshot.workId, originalId);
+  assert.match(await finish(), /REQUIRES_VERIFICATION/);
+  observe('run_tests');
+  await invoke({ ...rename, relation: 'new' });
+  assert.notEqual(current().workId, originalId);
+  assert.equal(read().todoLedger, undefined);
+  assert.equal(read().previousTodoLedger.taskId, originalId);
+  assert.equal(read().continuationSnapshot, undefined);
+  assert.equal(read().lastProgressCheckpoint, undefined);
+  seed();
+  await invoke({ action: 'cancel', reason: 'test' });
+  assert.equal(read().todoLedger.todos[0].status, 'doing');
+  assert.equal(meta.loadCurrentWorkMeta(root, 'test').todoLedger, undefined);
+  assert.equal(read().continuationSnapshot, undefined);
+  assert.equal(read().lastProgressCheckpoint, undefined);
+  await set('renamed');
+  assert.deepEqual(boundaries, [false, true, false]);
+  seed();
+  observe('list_directory');
+  assert.ok(JSON.parse(await finish()).ok);
+  assert.equal(meta.loadCurrentWorkMeta(root, 'test').todoLedger, undefined);
+  assert.equal(read().continuationSnapshot, undefined);
+  assert.equal(read().lastProgressCheckpoint, undefined);
+  assert.equal(boundaries.at(-1), true);
+  await set('renamed');
+  assert.equal(current().terms, undefined);
+  assert.equal(current().sources, undefined);
+  assert.match(await finish(), /REQUIRES_EVIDENCE/);
+  await invoke(choice);
   await set('choice', 'check', ['90d']);
   assert.equal(current().sources, undefined);
   await invoke(choice);
   await invoke({ action: 'cancel', reason: 'stop' });
   assert.equal(current().sources, undefined);
+  assert.match(await invoke(rename), /no open task/);
+  assert.match(await invoke({ action: 'block', blocker: 'test' }), /closed task/);
+  assert.equal(current().status, 'cancelled');
   await set('A');
   observe('edit_file', 'ok', ['a.ts']);
   observe('run_tests');
@@ -90,6 +146,29 @@ try {
   assert.match(await finish(), /already closed/);
   await set('C');
   assert.match(await finish(), /REQUIRES_EVIDENCE/);
+  const multi = { action: 'set', objective: 'D', acceptance: 'verify both', criteria: ['tests', 'types'] };
+  const close = (...proofs) => invoke({ action: 'complete', reason: 'checked both', proofs });
+  await invoke(multi);
+  assert.deepEqual(current().criteria, multi.criteria);
+  assert.match(formatActiveTaskSystemNote(current()), /types/);
+  const stale = observe('run_tests');
+  observe('edit_file', 'ok', ['a.ts']);
+  const types = observe('run_diagnostics');
+  for (const ids of [[], [types], [types, types], [stale, types], [latest, types], ['invented', types]]) {
+    assert.match(await close(...ids), /REQUIRES_PROOFS/);
+    assert.equal(current().status, 'active');
+  }
+  const oldTest = observe('run_tests');
+  observe('run_tests', 'ERROR: failed');
+  observe('git_diff');
+  assert.match(await close(oldTest, types), /REQUIRES_PROOFS/);
+  const test = observe('run_tests');
+  await invoke({ action: 'set', objective: 'D', acceptance: multi.acceptance });
+  assert.ok(JSON.parse(await close(test, types)).ok);
+  assert.deepEqual(current().criterionEvidence, [
+    { criterion: 'tests', evidenceId: test, tool: 'run_tests' },
+    { criterion: 'types', evidenceId: types, tool: 'run_diagnostics' },
+  ]);
   console.log('task completion evidence: PASS');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

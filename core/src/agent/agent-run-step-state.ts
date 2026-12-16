@@ -55,6 +55,7 @@ export interface AgentRunStepState {
    * resume_run, discard_run, or the first mutation (a new run replaces the stored one).
    */
   continuationOwner: boolean;
+  workClosed?: boolean;
   /**
    * True when this turn started with a stored run (pending, or a host retry of that chain).
    * Survives resume_run clearing pendingContinuation.

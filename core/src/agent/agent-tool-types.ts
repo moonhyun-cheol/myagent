@@ -51,6 +51,7 @@ export interface AgentToolContext {
    * discard_run). Returns the tool output text.
    */
   onContinuationDecision?: (action: 'resume' | 'discard') => string;
+  onWorkBoundary?: (closed: boolean) => void;
   taskEvidence?: import('./task-completion-evidence.js').TaskCompletionEvidence;
   decisionTurn?: import('./task-decision-source.js').DecisionTurn;
 }
