@@ -317,13 +317,17 @@ async function probeDecisionModel(endpoint: string, apiKey: string, model: strin
 
 async function refreshMicrosoftDecisionLatest(endpoint: string, apiKey: string, from: string, signal?: AbortSignal): Promise<string> {
   let current = from;
-  const missing = new Set<string>();
+  // A minor advance offers the same major again. Even an inconclusive probe
+  // should only run once per refresh, without marking that version missing.
+  const attempted = new Set<string>();
   for (let step = 0; step < 4; step += 1) {
     let advanced = false;
     for (const candidate of nextMicrosoftDecisionCandidates(current)) {
-      if (missing.has(candidate)) continue;
+      if (attempted.has(candidate)) continue;
+      signal?.throwIfAborted();
+      attempted.add(candidate);
       const available = await probeDecisionModel(endpoint, apiKey, candidate, signal);
-      if (available === false) missing.add(candidate);
+      signal?.throwIfAborted();
       if (available) {
         current = candidate;
         advanced = true;
@@ -336,8 +340,12 @@ async function refreshMicrosoftDecisionLatest(endpoint: string, apiKey: string, 
   return current;
 }
 
+// Share only cold version discovery, never the approval decision itself.
+const coldDiscovery = new Map<string, { controller: AbortController; result: Promise<string>; users: number }>();
+
 export const resolveDecisionModel: ResolveDecisionModel = async ({ endpoint, apiKey, modelId, signal }) => {
   if (!MICROSOFT_DECISION_LATEST_RE.test(modelId.trim())) return modelId;
+  signal?.throwIfAborted();
   const entry = decisionLatestCache.get(endpoint);
   if (entry && Date.now() - entry.checkedAt < DECISION_LATEST_TTL_MS) return entry.model;
   if (entry) {
@@ -346,7 +354,32 @@ export const resolveDecisionModel: ResolveDecisionModel = async ({ endpoint, api
     }
     return entry.model;
   }
-  return refreshMicrosoftDecisionLatest(endpoint, apiKey, MICROSOFT_DECISION_BASE_MODEL_ID, signal);
+  let flight = coldDiscovery.get(endpoint);
+  if (!flight) {
+    const controller = new AbortController();
+    const result = Promise.resolve().then(() => refreshMicrosoftDecisionLatest(
+      endpoint, apiKey, MICROSOFT_DECISION_BASE_MODEL_ID, controller.signal,
+    ));
+    flight = { controller, result, users: 0 };
+    coldDiscovery.set(endpoint, flight);
+  }
+  const shared = flight;
+  shared.users++;
+  return new Promise<string>((resolve, reject) => {
+    let done = false;
+    const release = () => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener('abort', cancel);
+      if (--shared.users === 0) {
+        coldDiscovery.delete(endpoint);
+        shared.controller.abort();
+      }
+    };
+    const cancel = () => { release(); reject(signal?.reason); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    shared.result.then(value => { release(); resolve(value); }, error => { release(); reject(error); });
+  });
 };
 
 /** Tests / diagnostics: seed the resolved latest model for an endpoint (fresh for 24h). */

@@ -162,6 +162,36 @@ try {
       const model = await reviewer.resolveDecisionModel({endpoint:'https://versions.invalid',apiKey:'test',modelId:'~microsoft/microsoft-decision-latest'});
       assert.equal(model, 'microsoft/microsoft-decision-1.1');
       assert.equal(probes.length, 3, JSON.stringify(probes));
+      for (const status of [400, 429, 503]) {
+        probes.length = 0;
+        globalThis.fetch = async (_, init) => {
+          const model = JSON.parse(init.body).model;
+          probes.push(model);
+          return model.endsWith('-1.1') ? new Response('{}') : new Response('unspecified', { status });
+        };
+        const opts = { endpoint: `https://versions-${status}.invalid`, apiKey: 'test', modelId: '~microsoft/microsoft-decision-latest' };
+        assert.equal(await reviewer.resolveDecisionModel(opts), model);
+        assert.equal(await reviewer.resolveDecisionModel(opts), model);
+        assert.deepEqual(probes, ['microsoft/microsoft-decision-2', model, 'microsoft/microsoft-decision-1.2']);
+      }
+      probes.length = 0;
+      const cold = { endpoint: 'https://cold.invalid', apiKey: 'test', modelId: '~microsoft/microsoft-decision-latest' };
+      const stop = new AbortController();
+      const first = reviewer.resolveDecisionModel({ ...cold, signal: stop.signal });
+      const peers = [reviewer.resolveDecisionModel(cold), reviewer.resolveDecisionModel(cold)];
+      await Promise.resolve();
+      stop.abort();
+      await assert.rejects(first, { name: 'AbortError' });
+      assert.deepEqual(await Promise.all(peers), [model, model]);
+      assert.equal(probes.length, 3);
+      const next = { ...cold, endpoint: 'https://cancel.invalid' };
+      const last = new AbortController();
+      const cancelled = reviewer.resolveDecisionModel({ ...next, signal: last.signal });
+      await Promise.resolve();
+      last.abort();
+      await assert.rejects(cancelled, { name: 'AbortError' });
+      assert.equal(await reviewer.resolveDecisionModel(next), model);
+      assert.equal(probes.length, 7);
     } finally { globalThis.fetch = saved; }
   }
   assert.deepEqual(reviewer.nextMicrosoftDecisionCandidates('microsoft/microsoft-decision-1'), ['microsoft/microsoft-decision-2', 'microsoft/microsoft-decision-1.1']);

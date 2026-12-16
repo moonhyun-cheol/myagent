@@ -362,7 +362,10 @@ expectUnit('U5 no second decision left in the callers', () => {
   assert.doesNotMatch(src('core/src/chat/chat-orchestrator.ts'), /normalizeExecutionPolicy\(\s*req\.execution_policy/);
   assert.match(src('core/src/scheduler/scheduler-decision-hooks.ts'), /decideToolApproval\(/);
   assert.match(src('core/src/agent/agent-run-step-loop.ts'), /profile: 'headless'/);
-  assert.doesNotMatch(src('core/src/agent/agent-run-step-loop.ts'), /=== 'ssh_exec'/);
+  // Only the post-execution evidence classifier may single out SSH; never an approval branch.
+  const loop = src('core/src/agent/agent-run-step-loop.ts');
+  const evidenceStatus = /const status = effect\?\.finish \|\| execCall\.function\.name === 'ssh_exec'\s*\? executionStatus\(execCall\.function\.name, output\) : undefined;/;
+  assert.doesNotMatch(loop.replace(evidenceStatus, ''), /===\s*['"]ssh_exec['"]/);
 });
 for (const u of unit) console.log(`FAIL ${u}`);
 const rowFailures = failures.length;
