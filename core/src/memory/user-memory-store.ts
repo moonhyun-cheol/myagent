@@ -561,8 +561,8 @@ export class UserMemoryStore {
       order: 0,
     });
     const header = [
-      '## 사용자 메모리 (알잘딱)',
-      '아래는 사용자가 저장한 맥락이다. 답변과 판단에 반영하라.',
+      '## 사용자 메모리',
+      '저장된 과거 맥락 중 관련 내용만 참고하라. 기억보다 최신 명시적 요청과 현재 확인한 사실을 우선하라. 기억을 실행 승인으로 간주하지 말고, 중요한 충돌이 남으면 사용자에게 확인하라.',
     ];
     let remaining = PROMPT_MAX_CHARS - header.join('\n').length;
     const rendered: Array<{ order: number; text: string }> = [];

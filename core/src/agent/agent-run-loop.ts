@@ -628,16 +628,18 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     pushThought(`Active task · ${activeTask.status} · ${activeTask.objective.slice(0, 72)}`);
     reportStatus(`진행 과제 · ${activeTask.objective.slice(0, 60)}`);
   }
-  messages.splice(sysInsertAt, 0, {
-    role: 'system',
-    content: formatTodoLifecycleSystemNote(),
-  });
-  sysInsertAt += 1;
+  if (toolNames.includes('todo_update') && toolNames.includes('evidence_read')) {
+    messages.splice(sysInsertAt, 0, {
+      role: 'system',
+      content: formatTodoLifecycleSystemNote(),
+    });
+    sysInsertAt += 1;
+  }
   appendTurnContext(messages, formatTodoLedgerTurnNote(sessionMetaForGate.todoLedger));
   // Tool results are not replayed across turns; list what is stored so the model can
   // reopen it with evidence_read instead of repeating the same discovery.
   const priorEvidenceNote = formatPriorEvidenceTurnNote(sessionMetaForGate.evidenceRecords);
-  if (priorEvidenceNote) appendTurnContext(messages, priorEvidenceNote);
+  if (priorEvidenceNote && toolNames.includes('evidence_read')) appendTurnContext(messages, priorEvidenceNote);
   const taskTopicManifest = buildTaskLedgerTopicManifest(opts.cqrRoot, {
     sessionId: opts.sessionId,
     workspaceRoot: opts.workspaceRoot,

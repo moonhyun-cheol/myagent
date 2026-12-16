@@ -7,6 +7,15 @@ import { UserMemoryStore } from '../core/dist/memory/user-memory-store.js';
 const dir = mkdtempSync(path.join(os.tmpdir(), 'memory-manager-'));
 try {
   const store = new UserMemoryStore(dir);
+  assert.equal(store.formatForPrompt(), '');
+  for (const text of ['period=90', 'period=30']) store.add({ scope: 'project', project_id: 'period', text });
+  const conflict = store.formatForPrompt('period');
+  assert.match(conflict, /^## 사용자 메모리$/m);
+  assert.match(conflict, /최신 명시적 요청과 현재 확인한 사실을 우선/);
+  assert.match(conflict, /실행 승인으로 간주하지/);
+  assert.match(conflict, /중요한 충돌이 남으면 사용자에게 확인/);
+  for (const text of ['period=90', 'period=30']) assert.ok(conflict.includes(text));
+  assert.equal(store.formatForPrompt('near'), '');
   store.add({ scope: 'project', project_id: 'near', text: 'same memory' });
   store.add({ scope: 'project', project_id: 'parent', text: 'same memory' });
   assert.equal(store.formatForPrompt([{id:'near'}, {id:'parent'}]).split('same memory').length, 2);

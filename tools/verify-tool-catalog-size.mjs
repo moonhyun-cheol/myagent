@@ -64,7 +64,7 @@ try {
   report('catalog', catalogReport);
 
   // ---- system prompt parts that grow with tools / memory ----
-  const toolsLine = `Available tools: ${names.join(', ')}.`;
+  let toolsLine = '';
   const scoped = memory.resolveScopedProductMemory(skillsRoot, skillsRoot);
   let systemBytes = null;
   let systemError = null;
@@ -78,11 +78,12 @@ try {
       history: [],
     }, {}, names, false, scoped.promptBlock, scoped.selfWorkspace);
     systemBytes = bytes(messages[0].content);
+    toolsLine = messages[0].content.match(/^Available tools: .*$/m)?.[0] ?? '';
   } catch (error) {
     systemError = error instanceof Error ? error.message : String(error);
   }
   const promptReport = {
-    available_tools_line: { names: names.length, bytes: bytes(toolsLine) },
+    available_tools_line: { names: toolsLine ? names.length : 0, bytes: bytes(toolsLine) },
     product_memory_block: { bytes: bytes(scoped.promptBlock), agents_md_chars: scoped.agentsMd.length, self: scoped.selfWorkspace },
     system_message: systemBytes === null ? { error: systemError } : { bytes: systemBytes },
   };

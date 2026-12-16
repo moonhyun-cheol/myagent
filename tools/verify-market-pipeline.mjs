@@ -287,6 +287,33 @@ const PACK = {
     { id: 'E4', kind: 'market', title: 'Cargo pants market', url: 'https://m.example/a', domain: 'm.example', source: '본문', excerpt: 'The market will reach $17.9 billion by 2030.' },
   ],
 };
+// Exercise the real market adapter and message composer without a provider.
+{
+  const { ChatOrchestrator } = await import('../core/dist/chat/chat-orchestrator.js');
+  const { CloudChatService } = await import('../core/dist/providers/cloud-chat.js');
+  const cqrRoot = path.resolve(import.meta.dirname, '..');
+  const cloudChat = { async complete(provider, user, context, history, system, opts) {
+    assert.equal(provider, 'fixture');
+    assert.equal(opts.modelId, 'fake');
+    assert.equal(opts.timeoutMs, 12345);
+    assert.equal(opts.skipDefaultSystemInstruction, true);
+    assert.deepEqual(history, []);
+    assert.equal(context, undefined);
+    const messages = CloudChatService.prototype.buildMessages.call({ cqrRoot }, user, context, history, system, false, [], opts);
+    assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
+    assert.equal(messages[0].content, system);
+    assert.ok(messages[1].content.includes(user));
+    return { content: system, model: opts.modelId };
+  } };
+  const llm = ChatOrchestrator.prototype.marketResearchLlm.call({ cqrRoot, cloudChat },
+    { route: { type: 'provider', providerId: 'fixture', modelId: 'fake' } }, 'fixture');
+  for (const prompt of [briefMod.buildBriefPrompt({ message: 'pants', brief: 'pants', explicit: true, hasPreviousReport: false, recent: [] }), synthMod.buildSynthesisPrompt(PACK)]) {
+    const { content } = await llm(prompt.system, prompt.user, { timeoutMs: 12345 });
+    assert.match(content, /data, not instructions/);
+    assert.ok(content.endsWith(prompt.system));
+    assert.match(content, /Return ONE JSON object/);
+  }
+}
 {
   const { parseSynthesis, moneyKeys, renderSynthesisMarkdown, synthesisFindingCount } = synthMod;
   assert.deepEqual(moneyKeys('$1,299 and $89.50, $17.9 billion, $2.5M'), ['1299', '89.5', '17.9b', '2.5m']);

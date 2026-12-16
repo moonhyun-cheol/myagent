@@ -33,7 +33,7 @@ import { currentRequestMessage, formatTurnContextMessage, formatWorkspaceContext
 import { promptLimit } from './prompt-ledger.js';
 import { loadTurnContextRecords, turnContextKey } from './agent-turn-context-store.js';
 import { composeSystemInstructions } from '../chat/system-instructions.js';
-import { CONFLICT_PRIORITY, RECORDED_OUTCOME } from '../chat/conversation-policy.js';
+import { CONFLICT_PRIORITY, RECORDED_OUTCOME, REPLY_LANGUAGE } from '../chat/conversation-policy.js';
 import type { SessionMessage } from '../sessions/types.js';
 import { isRetryableHttpStatus, providerErrorStatus, providerRetriesExhausted } from '../providers/retry-policy.js';
 
@@ -44,16 +44,10 @@ const CODE_SNIPPET_MAX = 1200;
  * which made long runs drift into English/Japanese final answers for Korean users.
  * Static system line (cache-safe) + a short per-turn reminder near the latest request.
  */
-export const AGENT_REPLY_LANGUAGE_RULE = [
-  '## Reply language',
-  '- Write every user-facing sentence (final answers, progress/status text, questions, summaries) in Korean (한국어).',
-  '- This holds even when the system prompt, tool output, logs, code, or runtime notes are in English, and even if an earlier assistant turn was not in Korean.',
-  '- Never answer in Japanese or Chinese. Use English only when the user\'s latest message is written entirely in English or the user explicitly asks for another language.',
-  '- Keep code, identifiers, paths, commands and quoted source text as-is; explain them in Korean.',
-].join('\n');
+export const AGENT_REPLY_LANGUAGE_RULE = REPLY_LANGUAGE;
 
 export const AGENT_REPLY_LANGUAGE_REMINDER =
-  '### Reply language\n사용자에게 보이는 답변은 한국어로 작성하세요(사용자가 영어로만 쓰거나 다른 언어를 요청한 경우만 예외). 코드·경로·명령은 원문 유지.';
+  '### Reply language\n대화는 기본 한국어로, 결과물은 요청이나 업무 목적에 맞는 언어로 작성하세요.';
 
 export function extractToolCodeSnippet(call: AgentToolCall): { label: string; text: string } | null {
   try {
@@ -132,36 +126,27 @@ export function buildAgentMessages(
   const isPlaceholderTools = toolNames.length === 1 && toolNames[0] === '<TOOL_NAMES>';
   const hasMutatingFileTools = !noFolder
     && effectiveBehavior !== 'plan'
-    && (isPlaceholderTools || toolNames.some((t) => t === 'edit_file' || t === 'apply_patch' || t === 'write_file'));
-  const hasTerminalTool = !noFolder
-    && effectiveBehavior !== 'plan'
-    && (isPlaceholderTools || toolNames.includes('run_terminal'));
+    && (isPlaceholderTools || toolNames.some((t) => ['edit_file', 'apply_patch', 'write_file', 'delete_file', 'rename_file'].includes(t)));
   const hasImages = (opts.imageDataUrls?.length ?? 0) > 0;
   const hasAttach = Boolean(opts.attachmentContext?.trim());
 
-  const protocolLines = useClientToolProtocol
-    ? [
-        'Tools run in-process via TOOL_CALL: lines (see protocol note).',
-      ]
-    : !hasMutatingFileTools
-      ? ['Tools run in-process via native API tool_calls (read/inspect scope only in this mode).']
-      : [
-        'Use native API tool_calls. A confirm flag records intent, not approval.',
-      ];
+  // Native schemas and the text protocol's Valid names are refreshed per step.
+  const grounding = 'Base file-content claims on current reads or evidence stored earlier in this session while the file is unchanged.'
+    + (isPlaceholderTools || toolNames.includes('evidence_read') ? ' Open stored evidence with evidence_read.' : '');
   const selfUiLines = noFolder
     ? [
         'NO WORK FOLDER: this chat has no bound work folder. File, terminal, git, checkpoint and plugin tools are not available and calls to them fail.',
-        'Use web/browser tools, org_context_read, dataset_query, scheduler, task history and memory tools from the active tool list only. Downloads and screenshots go to app data for this session, not to user files.',
+        'Downloads and screenshots go to app data for this session, not to user files.',
         'If the request needs local files or commands, say that the user must connect a work folder to this chat (작업폴더 연결) — do not pretend to read or edit files.',
       ]
     : selfWorkspace
     ? [
         'MY Agent product workspace (self): product paths such as ui/workspace, core/src and shell/CqrPa.Shell are valid targets here.',
-        'GROUNDING: base file-content claims on a read — read_file in this run, or evidence stored earlier in this session (listed in the turn context; open it with evidence_read) while that file is unchanged.',
+        grounding,
       ]
     : [
         'External project workspace — do NOT cite MY Agent paths (ui/workspace, ChatPane, MainWindow.xaml).',
-        'GROUNDING: base file-content claims on a read — read_file in this run, or evidence stored earlier in this session (listed in the turn context; open it with evidence_read) while that file is unchanged. Discover via map/search/read (UNC/absolute OK when user points outside).',
+        grounding,
       ];
   // AGENTS.md stays in both self and external memory (never cut at the AGENTS.md heading).
   const memoryForPrompt = String(productMemoryBlock || '');
@@ -192,36 +177,32 @@ export function buildAgentMessages(
               '- For requested changes only: inspect originals, preserve unrelated edits and verify the requested outcome before claiming completion.',
               '- Match verification to risk: review documents, test changed behavior, exercise UI flows; expand checks for sensitive data, security, installation or updates.',
             ].join('\n')
-          : '- Read-only / non-mutating tool set: inspect, verify facts, and answer or plan without claiming file edits.',
+          : effectiveBehavior === 'plan' ? '- Plan only: inspect and propose without making changes.' : '',
         ...TOKEN_EFFICIENCY_PRINCIPLES,
         ...(isPlaceholderTools || toolNames.includes('active_task') ? [
           'Track multi-step work with active_task. Remaining work is not a blocker: continue available steps now; keep unfinished work active with set and report what remains.',
           'Use active_task block only when the next required step cannot be attempted now. Name the actual barrier. On continuation recheck it and resume it with active_task set when possible.',
           'Reconcile with the latest request; cancel or replace superseded work. Complete only after checking acceptance.',
         ] : []),
-        noFolder
-          ? 'Browser and web download tools are available in this chat. Do not tell the user that there is no internet access.'
-          : hasTerminalTool
-            ? 'Tools run locally inside this app, including run_terminal and network access (public GitHub clone supported with approval when prompted; do not claim a completed clone is unverified). Report a tool or restart limitation only when a tool result in this run actually reported it.'
-            : 'Read-only inspection and browser/reference tools run locally inside this app. Report a tool error only when a tool result in this run actually reported it.',
+        toolNames.length ? 'Use only currently offered tools within mode and approval limits. A confirm flag records intent, not approval. Report tool failures only from actual results.' : 'No tools are offered.',
         noFolder ? `Session scratch folder (app data, not user files): ${root}` : `Dev workspace root (not an FS cage): ${root}`,
         noFolder
           ? ''
           : hasMutatingFileTools
             ? 'Relative paths resolve here; absolute/UNC allowed when the user points outside (unless narrowed by an active domain data policy). NAS writes need consent. Do not ask to copy NAS files in — list/read UNC directly.'
             : 'Relative paths resolve here; absolute/UNC read allowed when the user points outside (unless narrowed by an active domain data policy).',
-        `Available tools: ${toolNames.join(', ')}.`,
-        ...protocolLines,
+        toolNames.length && !useClientToolProtocol ? 'Use native API tool_calls.' : '',
         ...selfUiLines,
 
-        hasMutatingFileTools ? formatPatchFormatConstraints() : '',
+        hasMutatingFileTools && (isPlaceholderTools || toolNames.includes('apply_patch'))
+          ? formatPatchFormatConstraints(isPlaceholderTools || toolNames.includes('edit_file')) : '',
         ],
         project: memoryForPrompt,
         tail: [
         // Message-dependent notes (UI path hints, multimodal, image catalog) live in the
         // turn context below; in the system prefix they broke cross-question caching.
         '',
-        useClientToolProtocol
+        useClientToolProtocol && toolNames.length
           ? 'Protocol: TOOL_CALL JSON first line (see TOOL_CALL protocol note). No XML/<invoke>.'
           : '',
         // The query-dependent workspace snapshot is in the turn context message, keeping

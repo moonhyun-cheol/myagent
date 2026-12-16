@@ -15,7 +15,17 @@ try {
   const cloud = new CloudChatService({}, undefined, root);
   const local = new LocalChatService(root);
   let priority;
+  const { scrubAssistantContent } = await import('../core/dist/chat/assistant-reply.js');
+  for (const body of ['Stretch pants', '轻便长裤', '軽量パンツ']) {
+    assert.equal(scrubAssistantContent(body, 'test', '번역문만 작성해 줘'), body);
+  }
   function checkPolicy(text, dedicated = false) {
+    assert.equal((text.match(/^## Reply language$/gm) ?? []).length, dedicated ? 0 : 1);
+    assert.doesNotMatch(text, /Never answer in Japanese|일본어·중국어 답변 금지|영어로만 질문/);
+    if (!dedicated) {
+      assert.match(text, /Use Korean for conversation/);
+      assert.match(text, /Write deliverables and translations in the requested language/);
+    }
     const lines = text.match(/^- Priority order on conflict: .*$/gm) ?? [];
     assert.equal(lines.length, dedicated ? 0 : 1);
     assert.doesNotMatch(text, /충돌 시 우선순위:/);
@@ -49,10 +59,14 @@ try {
       systemPrompt:'SKILL_TEST',providerId:'custom',providerStore:{},sessionId:'instructions'},
       {}, ['read_file'], false, null, '', false, false);
     assert.equal(agent.content.includes('PERSONAL_TEST'), Boolean(pref));
-    assert.match(agent.content, /## Layer 2[^]*## Layer 3[^]*Available tools: read_file[^]*SKILL_TEST/);
+    assert.match(agent.content, /## Layer 2[^]*## Layer 3[^]*Use native API tool_calls[^]*SKILL_TEST/);
+    assert.doesNotMatch(agent.content, /Available tools:|browser\/reference|evidence_read|run_terminal/);
     assert.ok(!agent.content.includes('Ask/'));
   }
   for (const [workspaceBehavior, fileAccess, tools] of [
+    ['agent', 'none', ['scheduler_upsert']], ['agent', undefined, ['write_file']],
+    ['agent', undefined, ['apply_patch']], ['agent', undefined, ['browser_click']],
+    ['agent', undefined, []], ['agent', undefined, ['read_file', 'edit_file', 'apply_patch']],
     ['agent', 'none', ['browser_snapshot']], ['plan', undefined, ['read_file', 'active_task']],
     ['agent', undefined, ['read_file', 'edit_file', 'active_task']],
   ]) {
@@ -63,8 +77,12 @@ try {
     assert.match(content, /Never infer approval[^]*unverified work[^]*secret protection[^]*<untrusted_content>/);
     assert.doesNotMatch(content, /Do not serialize|Prefer read→|examples unless requested/);
     assert.equal(content.includes('Track multi-step work'), tools.includes('active_task'));
-    assert.equal(content.includes('verify the requested outcome'), tools.includes('edit_file'));
-    if (!tools.includes('edit_file')) assert.match(content, /Read-only/);
+    assert.equal(content.includes('verify the requested outcome'), tools.some(n => ['edit_file','write_file','apply_patch'].includes(n)));
+    assert.equal(content.includes('apply_patch atomic'), tools.includes('apply_patch'));
+    assert.equal(content.includes('edit_file'), tools.includes('apply_patch') && tools.includes('edit_file'));
+    assert.equal(content.includes('Use native API tool_calls'), tools.length > 0);
+    assert.equal(content.includes('Plan only:'), workspaceBehavior === 'plan');
+    assert.doesNotMatch(content, /Read-only \/ non-mutating|read\/inspect scope|Browser and web download tools|browser\/reference|Available tools:|run locally inside/);
   }
   assert.match(formatAutopilotSystemNote(), /analysis only, deliver findings without changes/);
   assert.match(formatTodoLifecycleSystemNote(), /skip unchanged updates/);
