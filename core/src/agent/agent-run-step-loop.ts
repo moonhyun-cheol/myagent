@@ -10,7 +10,7 @@ import {
 import { currentLlmUsageTurnId, withLlmUsageContext } from '../providers/llm-usage-log.js';
 import { throwIfAborted } from '../chat/abort.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
-import { beginEffect } from './pending-effect.js';
+import { beginEffect, pendingNote } from './pending-effect.js';
 import { executionStatus } from './agent-tool-result.js';
 import { buildToolImageMessage } from './agent-multimodal.js';
 import { shrinkImagesForModel } from './model-image-shrink.js';
@@ -470,6 +470,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       userMessage: state.opts.userMessage,
       todoLedger: metaBeforeModel.todoLedger,
       activeTask: metaBeforeModel.activeTask,
+      pendingEffects: pendingNote(state.opts),
       evidenceStore: state.evidenceStore,
       modelId: state.modelId,
       forceRebuild: state.steps === 1 && state.priorSteps > 0,
@@ -537,6 +538,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
             userMessage: state.opts.userMessage,
             todoLedger: retryMeta.todoLedger,
             activeTask: retryMeta.activeTask,
+            pendingEffects: pendingNote(state.opts),
             evidenceStore: state.evidenceStore,
             modelId: state.modelId,
             toolTokens,
@@ -707,6 +709,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
           userMessage: state.opts.userMessage,
           todoLedger: finalMeta.todoLedger,
           activeTask: finalMeta.activeTask,
+          pendingEffects: pendingNote(state.opts),
           evidenceStore: state.evidenceStore,
           modelId: state.modelId,
         });

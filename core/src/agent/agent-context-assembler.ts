@@ -23,6 +23,7 @@ export interface AgentContextAssemblyInput {
   userMessage: string;
   todoLedger?: TodoLedger | null;
   activeTask?: import('./agent-run-meta.js').SessionActiveTask | null;
+  pendingEffects?: string;
   evidenceStore: AgentEvidenceStore;
   canReadPrior?: boolean;
   modelId?: string | null;
@@ -171,12 +172,17 @@ function payloadChars(messages: ChatMessage[]): number {
 // Add only to the live context, after the history/cache snapshot is saved. A tool
 // may replace or close the task between two requests in the same run.
 function refreshActiveTask({ messages, activeTask }: AgentContextAssemblyInput): ChatMessage[] {
-  const prefix = '\n\n' + ACTIVE_TASK_HEADER + ' ';
+  const task = activeTask && (activeTask.status === 'active' || activeTask.status === 'blocked')
+    ? formatActiveTaskSystemNote(activeTask) : '';
+  return refreshRuntimeLine(messages, ACTIVE_TASK_HEADER, task);
+}
+
+function refreshRuntimeLine(messages: ChatMessage[], header: string, text: string): ChatMessage[] {
+  const prefix = '\n\n' + header + ' ';
   const at = lastTurnContextIndex(messages);
   const current = at >= 0 ? String(messages[at].content) : '';
   const start = current.lastIndexOf(prefix);
-  const line = activeTask && (activeTask.status === 'active' || activeTask.status === 'blocked')
-    ? '\n\n' + formatActiveTaskSystemNote(activeTask) : '';
+  const line = text ? '\n\n' + text : '';
   if (start < 0 && !line) return messages;
   const next = messages.slice();
   if (start < 0) appendTurnContext(next, line);
@@ -320,7 +326,10 @@ function recentPlainMessages(messages: ChatMessage[], limit: number, keepLongUse
 export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
-  const refreshed = refreshLiveTodo(refreshTodoSystemNote(refreshActiveTask(input)), input);
+  const live = refreshLiveTodo(refreshTodoSystemNote(refreshActiveTask(input)), input);
+  const header = 'Pending executions:';
+  const refreshed = input.pendingEffects === undefined ? live : refreshRuntimeLine(live, header,
+    input.pendingEffects ? `${header} ${input.pendingEffects}` : '');
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
   const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));
