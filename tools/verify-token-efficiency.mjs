@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { TokenEfficiencyAdvisor, TOKEN_EFFICIENCY_PRINCIPLES } from '../core/dist/agent/agent-token-efficiency.js';
 import { mergeStableToolCatalog } from '../core/dist/agent/agent-tool-registry.js';
 import { getCodeAgentToolsForPack } from '../core/dist/agent/agent-tool-pack.js';
+import { VisibleReadIndex } from '../core/dist/agent/agent-token-efficiency.js';
+import { projectEvidenceForModel } from '../core/dist/agent/agent-run-helpers.js';
 
 const definition = (name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object' } } });
 const base = [definition('read_file'), definition('apply_patch')];
@@ -23,6 +25,39 @@ for (const pack of ['files', 'browser', 'files+browser']) {
     'runtime browser availability must not filter schemas');
 }
 
+const catalog = getCodeAgentToolsForPack('files+browser', true);
+const executor = readFileSync(new URL('../core/src/agent/agent-tool-execute.ts', import.meta.url), 'utf8');
+assert.equal(new Set(catalog.map(t => t.function.name)).size, catalog.length);
+for (const { function: f } of catalog) {
+  assert.ok(f.description.trim() && executor.includes(`case '${f.name}':`), f.name);
+  for (const arg of f.parameters.required ?? []) assert.ok(Object.hasOwn(f.parameters.properties, arg), `${f.name}.${arg}`);
+}
+console.log('catalog handlers and required fields:', catalog.length);
+{
+  const index = new VisibleReadIndex();
+  const body = 'const value = 123;\n'.repeat(200);
+  const raw = `[read_file meta] path=a.ts lines=1-200/200 bytes=${body.length} complete=true returnedRanges=[] omittedRanges=[] cache=miss stat=123 sha256=${'a'.repeat(64)}\n${body}`;
+  const r = { tool:'read_file', args:{path:'a.ts'}, complete:true, ok:true, evidenceId:'ev_first', bytes:raw.length, fingerprint:'b'.repeat(64) };
+  const full = projectEvidenceForModel(r, raw);
+  assert.equal(index.project(r, raw, full, []), full);
+  const visible = [{role:'tool', content:full}];
+  const hit = raw.replace('cache=miss','cache=hit');
+  const next = {...r, evidenceId:'ev_second'};
+  const repeat = (out=hit, rec=next, messages=visible) => index.project(rec,out,projectEvidenceForModel(rec,out),messages);
+  const compact = repeat();
+  assert.match(compact,/ev_first/); assert.match(compact,/ev_second/); assert.ok(!compact.includes(body));
+  assert.equal(repeat(),compact);
+  for (const change of [{args:{fresh:true}}, {complete:false}, {ok:false}]) assert.ok(repeat(hit,{...next,...change}).includes(body));
+  for (const changed of [hit.replace('a.ts','b.ts'),hit.replace('1-200','2-201'),hit.replace('123;', '124;'),hit.replace('stat=123','stat=456')])
+    assert.equal(repeat(changed),projectEvidenceForModel(next,changed));
+  assert.ok(repeat(hit,next,[]).includes(body));
+  index.project(r,raw,full,[]);
+  assert.ok(repeat(hit,next,[{role:'tool',content:full.slice(0,-1)}]).includes(body));
+  index.project(r,raw,full,[]);
+  index.project({...r,tool:'apply_patch'},'ok','ok',visible);
+  assert.ok(repeat().includes(body));
+  console.log('repeat projection chars:',projectEvidenceForModel(next,hit).length,'->',compact.length);
+}
 let sequence = 0;
 const sha = 'a'.repeat(64);
 function read(advisor, { start = 10, end = 30, sourceSha = sha, cache = 'hit', fresh = false, ok = true, complete = true, file = 'a.ts' } = {}) {
@@ -111,7 +146,9 @@ assert.match(TOKEN_EFFICIENCY_PRINCIPLES.join('\n'), /Do not force a mutation/);
 // Integration contract: one observer per run, raw evidence first, tail after batch.
 const source = readFileSync(new URL('../core/src/agent/agent-run-step-loop.ts', import.meta.url), 'utf8');
 assert.match(source, /const efficiencyAdvisor = new TokenEfficiencyAdvisor\(\)/);
-assert.match(source, /recordToolEvidence\(state, execCall, rawEvidenceOutput\);\s*efficiencyAdvisor.observe\(evidenceRecord, rawEvidenceOutput\)/);
+const saved = source.indexOf('const evidenceRecord = recordToolEvidence(state, execCall, rawEvidenceOutput,');
+const observed = source.indexOf('efficiencyAdvisor.observe(evidenceRecord, rawEvidenceOutput)');
+assert.ok(saved >= 0 && observed > saved && source.indexOf('visibleReads.project(evidenceRecord, output,') > observed);
 assert.match(source, /const efficiencyNote = efficiencyAdvisor.consumeNote\(\);\s*if \(efficiencyNote\) state.messages.push\(\{ role: 'user', content: `\[Runtime advisory\]\\n\$\{efficiencyNote\}` \}\)/);
 const helpers = readFileSync(new URL('../core/src/agent/agent-run-helpers.ts', import.meta.url), 'utf8');
 assert.match(helpers, /\.\.\.TOKEN_EFFICIENCY_PRINCIPLES/);

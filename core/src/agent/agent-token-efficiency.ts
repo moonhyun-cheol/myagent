@@ -29,6 +29,32 @@ function canonical(value: unknown): unknown {
 
 type SeenRead = { path: string; sha: string; start: number; end: number };
 
+/** Per-run projection only. Never reuse a reference as the source of another reference. */
+export class VisibleReadIndex {
+  private originals = new Map<string, { id: string; digest: string }>();
+
+  project(record: EvidenceRecord, output: string, full: string,
+    messages: readonly { role: string; content?: unknown }[]): string {
+    if (MAY_CHANGE_SOURCE.has(record.tool)) this.originals.clear();
+    if (record.tool !== 'read_file' || !record.ok || !record.complete || record.args.fresh
+      || output.length < 2048 || !output.startsWith('[read_file meta] ')
+      || !full.endsWith('\n' + output)) return full;
+    const split = output.indexOf('\n');
+    const meta = output.slice(0, split);
+    const body = output.slice(split + 1);
+    if (body.length < 2048 || !/ complete=true .* cache=(hit|miss) stat=\S+ sha256=[a-f0-9]{64}$/.test(meta)) return full;
+    const key = hash(meta.replace(/ cache=(hit|miss)(?= stat=\S+ sha256=\S+$)/, '') + '\n' + body);
+    const prior = this.originals.get(key);
+    if (prior && messages.some(m => m.role === 'tool' && typeof m.content === 'string'
+      && m.content.startsWith(`[evidence id=${prior.id} `) && hash(m.content) === prior.digest)) {
+      return `${full.slice(0, full.length - body.length)}[Identical body already above: ${prior.id}. Full result: evidence_read ${record.evidenceId} or fresh=true.]`;
+    }
+    this.originals.set(key, { id: record.evidenceId, digest: hash(full) });
+    if (this.originals.size > 128) this.originals.delete(this.originals.keys().next().value!);
+    return full;
+  }
+}
+
 /** Bounded in-run observation only. Never admits/blocks tools or changes results. */
 export class TokenEfficiencyAdvisor {
   private reads: SeenRead[] = [];

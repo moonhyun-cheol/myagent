@@ -248,7 +248,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'read_file',
       description:
-        'Read exact text by path before source claims or edits. Verify search hits with relevant line ranges. Fingerprint-validated cache; fresh=true forces reread.',
+        'Read exact lines before claims or edits; verify search hits. Identical large reads may reference visible text. fresh=true bypasses cache and deduplication.',
       parameters: {
         type: 'object',
         properties: {

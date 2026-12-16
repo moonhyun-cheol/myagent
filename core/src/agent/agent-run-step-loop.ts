@@ -136,7 +136,7 @@ import {
   type RunStepBudget,
 } from '../chat/chat-runs.js';
 import { AgentInfraError } from './agent-failure-plane.js';
-import { TokenEfficiencyAdvisor } from './agent-token-efficiency.js';
+import { TokenEfficiencyAdvisor, VisibleReadIndex } from './agent-token-efficiency.js';
 import { prepareAgentContextForRequest } from './agent-context-assembler.js';
 import {
   actualInputTokens,
@@ -226,6 +226,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     diagnostic.mark('resume', { kind: 'snapshot' });
   }
   const efficiencyAdvisor = new TokenEfficiencyAdvisor();
+  const visibleReads = new VisibleReadIndex();
   let toolFailuresSinceSnapshot = 0;
   // Run ends when tools fail this many times in a row (successes reset it).
   let consecutiveToolFailures = 0;
@@ -1610,7 +1611,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       }
       const untrustedSource = untrustedSourceForCall(execCall.function.name, args);
       if (untrustedSource) state.untrustedSourcesSeen.add(untrustedSource);
-      const projectedOutput = projectEvidenceForModel(evidenceRecord, output);
+      const projectedOutput = visibleReads.project(evidenceRecord, output,
+        projectEvidenceForModel(evidenceRecord, output), state.messages);
       const projectedWithHealHint = !toolOk && autoHealEvidenceNotes.length
         ? `${projectedOutput}\n[read-before-write auto-heal stored evidence: ${autoHealEvidenceNotes.join(', ')} — call evidence_read or read_file for exact lines]`
         : projectedOutput;
