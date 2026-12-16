@@ -14,6 +14,17 @@ try {
   const file = path.join(root, 'data/config/AGENTS.md');
   const cloud = new CloudChatService({}, undefined, root);
   const local = new LocalChatService(root);
+  let priority;
+  function checkPolicy(text, dedicated = false) {
+    const lines = text.match(/^- Priority order on conflict: .*$/gm) ?? [];
+    assert.equal(lines.length, dedicated ? 0 : 1);
+    assert.doesNotMatch(text, /충돌 시 우선순위:/);
+    if (dedicated) return;
+    assert.match(lines[0], /\(1\) Truthfulness.*\(2\) Runtime mode.*\(3\) Explicit mandatory requirements of trusted active policies.*\(4\) Latest explicit user request.*\(5\) Active policy defaults.*\(6\) Layer 1.*\(7\) Default style/);
+    priority ??= lines[0];
+    assert.equal(lines[0], priority);
+    assert.ok(text.includes('Distinguish the outcome of a recorded attempt from the current external state.'));
+  }
   for (const pref of ['PERSONAL_TEST', '']) {
     writeFileSync(file, pref);
     for (const workspace of [false, true]) for (const skill of ['', 'SKILL_TEST']) {
@@ -26,6 +37,7 @@ try {
         assert.equal(sys.includes('PERSONAL_TEST'), Boolean(pref && !skipDefaultSystemInstruction));
         assert.equal(sys.includes('## Layer 2'), !skipDefaultSystemInstruction);
         assert.equal(sys.includes('## Layer 3'), !skipDefaultSystemInstruction && Boolean(skill || workspace));
+        checkPolicy(sys, skipDefaultSystemInstruction);
         assert.equal(sys.includes('Ask/'), workspace);
         if (!skipDefaultSystemInstruction) assert.match(sys, /답변 형식·깊이·예시/);
         if (workspace) assert.match(sys, /파일 수정이 필요하면 Agent/);
@@ -46,6 +58,7 @@ try {
   ]) {
     const [{content}] = buildAgentMessages({workspaceRoot:root,cqrRoot:root,userMessage:'question',
       providerId:'custom',providerStore:{},sessionId:'adaptive',workspaceBehavior,fileAccess}, {}, tools);
+    checkPolicy(content);
     assert.match(content, /Adapt depth, format and examples/);
     assert.match(content, /Never infer approval[^]*unverified work[^]*secret protection[^]*<untrusted_content>/);
     assert.doesNotMatch(content, /Do not serialize|Prefer read→|examples unless requested/);
