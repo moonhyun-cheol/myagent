@@ -10,6 +10,7 @@ import {
 import { currentLlmUsageTurnId, withLlmUsageContext } from '../providers/llm-usage-log.js';
 import { throwIfAborted } from '../chat/abort.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
+import { beginEffect } from './pending-effect.js';
 import { buildToolImageMessage } from './agent-multimodal.js';
 import { shrinkImagesForModel } from './model-image-shrink.js';
 import { untrustedSourceForCall, wrapUntrustedToolOutput } from './untrusted-content.js';
@@ -1304,6 +1305,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       let durationMs: number;
       let followUpImage: string | undefined;
       let followUpImages: string[] | undefined;
+      let effect: ReturnType<typeof beginEffect>;
       if (preflight?.runnable && parallelResults) {
         const resultMap = await parallelResults;
         const parallelResult = resultMap.get(execCall.id);
@@ -1314,17 +1316,41 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         const toolStarted = Date.now();
         state.toolCallCount += 1;
         noteFirstTool(state);
-        const execResult = await executeAgentTool(state.opts.workspaceRoot, execCall, state.guard, {
-          ...batchToolCtx,
-          approvedTerminalCommand,
-        });
-        output = execResult.output;
-        followUpImage = execResult.followUpImage;
-        followUpImages = execResult.followUpImages;
+        try {
+          effect = beginEffect(state.opts, execCall.function.name, parseToolArgs(execCall.function.arguments));
+        } catch {
+          effect = { blocked: 'ERROR: NOT_EXECUTED pending execution storage unavailable' };
+        }
+        if (effect?.blocked) {
+          output = effect.blocked;
+        } else {
+          const execResult = await executeAgentTool(state.opts.workspaceRoot, execCall, state.guard, {
+            ...batchToolCtx,
+            approvedTerminalCommand,
+          });
+          output = execResult.output;
+          followUpImage = execResult.followUpImage;
+          followUpImages = execResult.followUpImages;
+        }
         durationMs = Date.now() - toolStarted;
       }
       const rawEvidenceOutput = output;
       const evidenceRecord = recordToolEvidence(state, execCall, rawEvidenceOutput);
+      let effectUncertain = false;
+      if (effect?.finish) {
+        const saved = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).evidenceRecords?.some(r => r.evidenceId === evidenceRecord.evidenceId);
+        const unknown = effect.finish(Boolean(saved), output);
+        if (unknown) {
+          effectUncertain = true;
+          evidenceRecord.ok = false;
+          // Preserve cancellation metadata consumed by the subtask stop path.
+          let parsed;
+          try { parsed = JSON.parse(output); } catch { /* text output */ }
+          output = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? JSON.stringify({ ...parsed, ok: false, outcome_unknown: unknown })
+            : `ERROR: ${unknown}\n${output}`;
+        }
+      }
       efficiencyAdvisor.observe(evidenceRecord, rawEvidenceOutput);
       if (
         execCall.function.name === 'edit_file'
@@ -1338,7 +1364,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       // keep the structured result (failure_kind) instead of tool_call_failed wrapping.
       const commandFailed = classifyAgentToolOutcome(execCall.function.name, output) === 'command_failed';
       if (
-        !commandFailed
+        !commandFailed && !effect?.blocked && !effectUncertain
         && !isBodyToolSuccess(execCall.function.name, output)
         && isRecoverableToolFailure(output)
         && !output.trimStart().startsWith('ERROR: tool_call_failed')

@@ -81,7 +81,8 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['set', 'block', 'complete', 'cancel', 'resume_run', 'discard_run'] },
+          action: { type: 'string', enum: ['set', 'block', 'complete', 'cancel', 'resume_run', 'discard_run', 'reconcile'] },
+          pending_id: { type: 'string', description: 'Only for reconcile: unknown execution ID. Supply reason and proofs=[fresh state check ID]. Never approval.' },
           objective: { type: 'string', description: 'Concrete user outcome; required for set' },
           sources: { type: 'array', description: 'On set, cite new decisions: term from terms, exact current user excerpt and, for selections, exact preceding assistant option (each ≤160 chars; no secrets or approvals). Omit unchanged sources.', items: { type: 'object', properties: { term: { type: 'string' }, user: { type: 'string' }, proposal: { type: 'string' } }, required: ['term', 'user'] } },
           relation: { type: 'string', enum: ['continue', 'new'], description: 'On set: continue an open task even if reworded; new starts fresh even with the same title. Omitted: continue only an identical open objective.' },

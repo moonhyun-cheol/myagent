@@ -4,6 +4,7 @@ import { refreshOpenRouterChatCatalog } from '../models/openrouter-chat-catalog.
 import { resolveResponsesReasoningSummaryPolicy } from '../providers/responses-compatible.js';
 import { currentLlmUsageTurnId, markLlmUsageTurnContinues } from '../providers/llm-usage-log.js';
 import type { ChatMessage, ToolCompletionResult } from '../providers/openai-compatible.js';
+import { pendingNote } from './pending-effect.js';
 import {
   clientToolProtocolCacheKey,
   peekedClientToolProtocolReason,
@@ -756,6 +757,8 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       browserSession = null;
     }
   }
+  const unknownEffects = pendingNote(opts);
+  if (unknownEffects) appendTurnContext(messages, unknownEffects);
   const evidenceStore = new AgentEvidenceStore({
     cqrRoot: opts.cqrRoot,
     sessionId: opts.sessionId,

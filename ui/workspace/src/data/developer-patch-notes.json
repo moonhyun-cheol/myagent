@@ -1,6 +1,7 @@
 {
   "schema": "my-agent-developer-patch-notes/v1",
   "notes": [
+    {"id":"pending-execution-check","status":"development","title":"중단된 작업을 반복하기 전 결과 확인","detail":"파일 변경이나 명령 실행 중 결과를 확인하지 못한 경우, 같은 요청을 반복하기 전에 현재 상태를 다시 확인합니다.","area":"agent","created_at":"2026-12-16","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/pending-effect.ts"]},
     {"id":"task-criteria-checks","status":"development","title":"여러 완료 조건을 각각 확인","detail":"완료 조건을 여러 항목으로 등록한 작업은 항목마다 서로 다른 성공 기록을 연결해야 완료할 수 있습니다.","area":"agent","created_at":"2026-12-16","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/task-completion-evidence.ts"]},
     {"id":"task-todo-ownership","status":"development","title":"새 작업에서 이전 할 일과 재개 안내 분리","detail":"같은 작업을 이어가면 할 일을 유지하고, 새 작업으로 바꾸거나 종료하면 이전 할 일과 중단된 실행을 현재 작업으로 안내하지 않습니다.","area":"agent","created_at":"2026-12-16","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-run-meta.ts"]},
     {"id":"task-identity","status":"development","title":"작업 이름과 이어서 진행 여부 구분","detail":"같은 작업을 이어갈 때는 목표 표현이 바뀌어도 선택한 조건을 유지하고, 새 작업으로 시작하면 이름이 같아도 이전 조건과 확인 결과를 넘기지 않습니다.","area":"agent","created_at":"2026-12-16","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-tool-execute.ts"]},

@@ -13,6 +13,7 @@ import { isMutatingAgentTool } from './verify-loop.js';
 import { decisionSources } from './task-decision-source.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
 import { extractPathsFromUserMessage } from './agent-outcome-gate.js';
+import { reconcileEffect } from './pending-effect.js';
 import {
   formatRunTerminalOutput,
   gitBlame,
@@ -499,6 +500,11 @@ async function executeAgentToolInner(
           return { label: 'active task', output: 'ERROR: active_task requires a session context' };
         }
         const action = String(args.action || '').trim();
+        if (action === 'reconcile') {
+          return { label: 'check pending execution', output: ctx.evidenceStore
+            ? reconcileEffect({ cqrRoot: ctx.cqrRoot, sessionId: ctx.sessionId, workspaceRoot }, ctx.evidenceStore, args)
+            : 'ERROR: evidence unavailable' };
+        }
         if (action === 'resume_run' || action === 'discard_run') {
           if (!ctx.onContinuationDecision) {
             return { label: 'active task', output: `ERROR: active_task ${action} is unavailable in this run` };
