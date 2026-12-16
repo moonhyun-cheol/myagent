@@ -183,6 +183,32 @@ try {
   const stock = observe('dataset_query');
   assert.match(await invoke({ action: 'complete', proofs: [sales, stock] }), /REQUIRES_EVIDENCE/);
   assert.ok(JSON.parse(await close(sales, stock)).ok);
+  for (const before of [true, false]) {
+    await invoke({ ...multi, objective: 'report', criteria: ['sales', 'document'] });
+    const prior = before && observe('dataset_query');
+    observe('write_file', 'ok', ['report.md']);
+    const data = prior || observe('dataset_query');
+    const doc = observe('read_file', 'ok', [], 'report.md');
+    assert.ok(JSON.parse(await close(data, doc)).ok);
+    assert.equal(current().completionEvidence.evidenceId, doc);
+  }
+  await invoke({ ...multi, objective: 'release check', criteria: ['tests', 'commit'] });
+  observe('edit_file', 'ok', ['a.ts']);
+  const tests = observe('run_tests');
+  assert.ok(JSON.parse(await close(tests, observe('git_log'))).ok);
+  assert.equal(current().completionEvidence.evidenceId, tests);
+  await invoke({ ...multi, objective: 'sources', criteria: ['sales', 'inventory'] });
+  const first = observe('dataset_query');
+  const second = observe('dataset_query');
+  observe('write_file', 'ok', ['a.ts']);
+  assert.match(await close(first, second), /REQUIRES_VERIFICATION/);
+  const old = observe('read_file');
+  observe('edit_file', 'ok', ['a.ts']);
+  assert.match(await close(first, old), /REQUIRES_PROOFS/);
+  assert.match(await close(first, observe('git_status')), /REQUIRES_VERIFICATION/);
+  const checked = observe('read_file');
+  assert.ok(JSON.parse(await close(first, second)).ok);
+  assert.equal(current().completionEvidence.evidenceId, checked);
   console.log('task completion evidence: PASS');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

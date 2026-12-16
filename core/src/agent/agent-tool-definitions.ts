@@ -77,7 +77,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'active_task',
       description:
-        'Persist one model-authored work unit across turns. Use set (objective and acceptance required) when accepting multi-step work, and again to keep the task active while work remains or to resume a blocked task. Use block only when the next required step cannot be attempted now: a declined approval, a missing required input or decision, a tool error that alternatives did not resolve, or an external dependency or limit. Unfinished, unimplemented, or unverified work is not a blocker — keep the task active and continue. Use complete when the acceptance condition is met: after file changes in this run, run an outcome-relevant check first; when this run changed no files (analysis, terminal, browser or database work, or checking earlier changes), pass reason with the outcome and its evidence. Use cancel/replace when the user changes direction. Verification may be content review, diagnostics, targeted tests, terminal execution, or browser checks as appropriate. When the turn context reports an unfinished previous run, use resume_run to continue it (restores its state and unchanged-file read marks) or discard_run when it is obsolete. Never infer a task from keywords.',
+        'Persist one multi-step task across turns. Set to start, continue unfinished work or resume a blocked task. Never infer tasks from keywords. Cancel/replace on user redirection. Block only when the next step is impossible now, not for remaining work or verification. Complete only when acceptance is met. After edits verify the outcome (readback, diff, diagnostics, tests, terminal or browser). For an interrupted run use resume_run to restore state and unchanged-file reads or discard_run if obsolete.',
       parameters: {
         type: 'object',
         properties: {
@@ -89,9 +89,9 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
           terms: { type: 'array', items: { type: 'string' }, description: 'On set, list all current user-confirmed decisions/limits for this task (8 max, 160 chars each). Replace on correction; [] clears. Omit to keep when continuing. Never approvals.' },
           acceptance: { type: 'string', description: 'Disk/runtime completion condition; required for set' },
           criteria: { type: 'array', items: { type: 'string' }, description: 'On set for independently checked outcomes: 2-8 distinct labels (≤160 chars). Omit to retain on continue.' },
-          proofs: { type: 'array', items: { type: 'string' }, description: 'Complete: one successful current-run check ID per criterion in order after edits. Repeat only run_tests IDs covering multiple criteria. Never repeat side effects.' },
-          blocker: { type: 'string', description: 'The concrete condition that prevents attempting the next step now (declined approval, missing input or decision, unresolved tool error, external dependency or limit); required for block. Remaining work is not a blocker.' },
-          reason: { type: 'string', description: 'Completion/cancellation reason; required for cancel, and for complete when this run changed no files' },
+          proofs: { type: 'array', items: { type: 'string' }, description: 'Complete: successful IDs from this task/run in criteria order. Only dataset_query survives edits. Share only run_tests covering multiple criteria. Never repeat side effects.' },
+          blocker: { type: 'string', description: 'Block requires denied approval, missing input/decision, exhausted alternatives or external dependency/limit. Specify which.' },
+          reason: { type: 'string', description: 'Required for cancel or completion without edits this run (outcome and evidence).' },
           related_paths: { type: 'array', items: { type: 'string' } },
         },
         required: ['action'],

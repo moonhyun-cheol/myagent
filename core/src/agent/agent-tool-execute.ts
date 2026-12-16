@@ -591,19 +591,17 @@ async function executeAgentToolInner(
           if (previous.status === 'cancelled' || previous.status === 'done') {
             return { label: 'active task completion rejected', output: 'ERROR: task already closed; set a new task before completing more work' };
           }
-          const evidence = ctx.taskEvidence?.snapshot();
-          const mutated = (evidence?.mutatedPaths.length ?? 0) > 0;
           const completionReason = String(args.reason || '').trim();
           // File changes still need a check after the change. Work that changed no files in
           // this run (analysis, terminal/browser/database work, checking earlier changes) had
           // no way to close before and stayed reinjected every turn.
           const links = previous.criteria && ctx.taskEvidence?.link(previous.criteria, args.proofs);
           if (previous.criteria && !links) {
-            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — supply eligible successful checks from this task/run after the last edit in criteria order. Only a run_tests result covering multiple criteria may repeat. Do not repeat side effects.' };
+            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — supply successful IDs from this task/run in criteria order. Only dataset_query survives edits. Only a run_tests result covering multiple criteria may repeat. Do not repeat side effects.' };
           }
-          // Multi-criterion completion is backed by the submitted checks, not the last tool call.
-          const last = links?.at(-1);
-          const witness = last ? { evidenceId: last.evidenceId, tool: last.tool } : evidence?.witness;
+          const evidence = ctx.taskEvidence?.snapshot(links);
+          const mutated = (evidence?.mutatedPaths.length ?? 0) > 0;
+          const witness = evidence?.witness;
           if (mutated && !witness) {
             return {
               label: 'active task completion rejected',
