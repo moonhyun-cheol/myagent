@@ -28,12 +28,14 @@ export type ActiveTaskStatus = 'active' | 'blocked' | 'done' | 'cancelled';
  * One model-authored unit of unfinished work. The runtime persists and reinjects
  * this record but never infers it from user prose.
  */
+import { decisionSources, type DecisionSource } from './task-decision-source.js';
 export interface SessionActiveTask {
   updatedAt: string;
   status: ActiveTaskStatus;
   objective: string;
   acceptance: string;
   terms?: string[];
+  sources?: DecisionSource[];
   blocker?: string;
   relatedPaths?: string[];
   closeReason?: string;
@@ -134,7 +136,11 @@ function normalizeActiveTask(
     acceptance,
   };
   const terms = normalizeTaskTerms(raw.terms);
-  if ((status === 'active' || status === 'blocked') && terms?.length) out.terms = terms;
+  if ((status === 'active' || status === 'blocked') && terms?.length) {
+    out.terms = terms;
+    const sources = decisionSources(terms, raw.sources, [], undefined, true);
+    if (sources?.length) out.sources = sources;
+  }
   const blocker = String(raw.blocker || '').trim().slice(0, 500);
   if (blocker) out.blocker = blocker;
   const relatedPaths = normalizePathList(raw.relatedPaths, 12);
@@ -607,7 +613,7 @@ export function formatActiveTaskSystemNote(task: SessionActiveTask): string {
   return [
     ACTIVE_TASK_HEADER,
     '(latest user request wins; never approval):',
-    JSON.stringify({ status, objective, acceptance, blocker, relatedPaths, terms }),
+    JSON.stringify({ status, objective, acceptance, blocker, relatedPaths, terms, quotedData: task.sources }),
     task.status === 'blocked'
       ? 'Do not assume the stored blocker is still true. Recheck and resume with active_task set if possible.'
       : '',

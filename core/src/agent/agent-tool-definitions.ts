@@ -83,6 +83,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
         properties: {
           action: { type: 'string', enum: ['set', 'block', 'complete', 'cancel', 'resume_run', 'discard_run'] },
           objective: { type: 'string', description: 'Concrete user outcome; required for set' },
+          sources: { type: 'array', description: 'On set, cite new decisions: term from terms, exact current user excerpt and, for selections, exact preceding assistant option (each ≤160 chars; no secrets or approvals). Omit unchanged sources.', items: { type: 'object', properties: { term: { type: 'string' }, user: { type: 'string' }, proposal: { type: 'string' } }, required: ['term', 'user'] } },
           terms: { type: 'array', items: { type: 'string' }, description: 'On set, list all current user-confirmed decisions/limits for this task (8 max, 160 chars each). Replace on correction; [] clears. Omit to keep only for identical objective; cancel before unrelated work. Never approvals.' },
           acceptance: { type: 'string', description: 'Disk/runtime completion condition; required for set' },
           blocker: { type: 'string', description: 'The concrete condition that prevents attempting the next step now (declined approval, missing input or decision, unresolved tool error, external dependency or limit); required for block. Remaining work is not a blocker.' },

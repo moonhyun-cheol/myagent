@@ -5,7 +5,8 @@ import path from 'node:path';
 import { TaskCompletionEvidence } from '../core/dist/agent/task-completion-evidence.js';
 import { AgentEvidenceStore } from '../core/dist/agent/agent-evidence-store.js';
 import { executeAgentTool } from '../core/dist/agent/agent-tool-execute.js';
-import { loadAgentRunMeta } from '../core/dist/agent/agent-run-meta.js';
+import { loadAgentRunMeta, formatActiveTaskSystemNote } from '../core/dist/agent/agent-run-meta.js';
+import { agentHistoryWindow } from '../core/dist/chat/agent-history-window.js';
 import { agentToolOutputOk } from '../core/dist/agent/agent-tool-result.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-evidence-'));
@@ -21,6 +22,35 @@ try {
     ctx.taskEvidence.observe(record, file, changes, ok);
     return record.evidenceId;
   };
+  const proposal = '2. use 30 days';
+  const messages = [{ role: 'assistant', content: 'a'.repeat(500) + proposal + 'b'.repeat(500) }, { role: 'user', content: '2번 진행' }];
+  ctx.decisionTurn = agentHistoryWindow({ historySlice: () => ({ start: 100, total: 102, messages }) }, 'test').decisionTurn;
+  const choice = { action: 'set', objective: 'choice', acceptance: 'check', terms: ['30d'], sources: [{ term: '30d', user: '2번 진행', proposal }] };
+  assert.ok(JSON.parse(await invoke(choice)).ok);
+  const current = () => loadAgentRunMeta(root, 'test').activeTask;
+  assert.match(formatActiveTaskSystemNote(current()), /2\. use 30 days/);
+  assert.equal(current().sources[0].userPosition, 102);
+  const { applyHistoryContextCompress } = await import('../core/dist/chat/history-budget.js');
+  const { prepareAgentContextForRequest } = await import('../core/dist/agent/agent-context-assembler.js');
+  const folded = applyHistoryContextCompress([...messages, ...Array.from({ length: 120 }, (_, i) => ({role: i % 2 ? 'assistant' : 'user', content: 'repeat '.repeat(80)}))], { MY_AGENT_HISTORY_KEEP_RECENT:'4', MY_AGENT_HISTORY_COMPRESS_CHARS:'600' }, {});
+  assert.ok(folded.length < 122 && !JSON.stringify(folded).includes(proposal));
+  for (const phase of ['work', 'retry', 'final']) {
+    const result = prepareAgentContextForRequest({ phase, messages: [...folded, {role:'user',content:'now'}], userMessage:'now', evidenceStore:store, activeTask:current(), forceRebuild:true, inputBudgetTokens:120000 });
+    assert.ok(JSON.stringify(result.messages).includes(proposal));
+    assert.ok(JSON.stringify(result.messages).includes('2번 진행'));
+  }
+  for (const change of [{ user: proposal }, { proposal: 'not proposed' }, { term: '90d' }]) {
+    assert.match(await invoke({ ...choice, sources: [{ ...choice.sources[0], ...change }] }), /ERROR/);
+  }
+  await invoke({ action: 'block', blocker: 'missing input' });
+  assert.equal(current().sources[0].proposal, proposal);
+  await set('choice');
+  assert.equal(current().sources[0].user, '2번 진행');
+  await set('choice', 'check', ['90d']);
+  assert.equal(current().sources, undefined);
+  await invoke(choice);
+  await invoke({ action: 'cancel', reason: 'stop' });
+  assert.equal(current().sources, undefined);
   await set('A');
   observe('edit_file', 'ok', ['a.ts']);
   observe('run_tests');

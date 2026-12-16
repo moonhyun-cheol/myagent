@@ -36,5 +36,11 @@ export function agentHistoryWindow(store: Pick<SessionStore, 'historySlice'>, id
       });
     },
   };
-  return { history, olderHistory };
+  const current = tail.messages.at(-1);
+  const prior = candidates.at(-1);
+  const decisionTurn = current?.role === 'user' ? {
+    userPosition: tail.total, user: current.content,
+    proposal: prior?.role === 'assistant' && history.at(-1)?.content === prior.content ? prior.content : undefined,
+  } : undefined;
+  return { history, olderHistory, decisionTurn };
 }

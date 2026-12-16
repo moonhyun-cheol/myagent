@@ -781,6 +781,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     fileAccess,
     ...(packEnforcesToolAllowlist(toolPack) ? { allowedToolNames: new Set(toolNames) } : {}),
     taskEvidence: new TaskCompletionEvidence(),
+    decisionTurn: opts.decisionTurn,
     onContinuationDecision: (action) => decideContinuation(action),
   };
   // Model-decided resume/discard of a stored run (active_task resume_run / discard_run).

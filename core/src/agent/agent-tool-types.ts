@@ -52,4 +52,5 @@ export interface AgentToolContext {
    */
   onContinuationDecision?: (action: 'resume' | 'discard') => string;
   taskEvidence?: import('./task-completion-evidence.js').TaskCompletionEvidence;
+  decisionTurn?: import('./task-decision-source.js').DecisionTurn;
 }

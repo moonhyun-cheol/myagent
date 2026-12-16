@@ -50,6 +50,7 @@ export interface CodeAgentOptions extends CodeAgentCallbacks {
   userMessage: string;
   systemPrompt?: string;
   history?: SessionMessage[];
+  decisionTurn?: import('./task-decision-source.js').DecisionTurn;
   olderHistory?: import('./prior-turn-pages.js').OlderHistory;
   providerId: string;
   /** Resolved once from provider/model configuration before the first LLM step. */

@@ -9,6 +9,7 @@ import {
 } from './dev-workspace-fs.js';
 import { formatEmptyRetrievalHint, formatToolSelfCorrection } from './tool-self-correction.js';
 import { isMutatingAgentTool } from './verify-loop.js';
+import { decisionSources } from './task-decision-source.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
 import { extractPathsFromUserMessage } from './agent-outcome-gate.js';
 import {
@@ -528,10 +529,13 @@ async function executeAgentToolInner(
             ? (previous?.objective === objective ? previous.terms ?? [] : [])
             : normalizeTaskTerms(args.terms);
           if (!terms) return { label: 'active task', output: 'ERROR: terms must be up to 8 nonempty strings of at most 160 characters each; task unchanged' };
+          const sources = decisionSources(terms, args.sources, previous?.objective === objective ? previous.sources : [], ctx.decisionTurn);
+          if (!sources) return { label: 'active task', output: 'ERROR: sources must match distinct terms and exact current user / preceding assistant excerpts (160 chars max). Omit unavailable citations; task unchanged.' };
           const task: SessionActiveTask = {
             updatedAt: new Date().toISOString(),
             status: 'active',
             ...(terms.length ? { terms } : {}),
+            ...(sources.length ? { sources } : {}),
             objective,
             acceptance,
             relatedPaths: Array.isArray(args.related_paths)
@@ -583,6 +587,7 @@ async function executeAgentToolInner(
             ...previous,
             updatedAt: new Date().toISOString(),
             status: 'done',
+            sources: undefined,
             terms: undefined,
             blocker: undefined,
             closeReason: completionReason || 'Post-change check recorded',
@@ -599,6 +604,7 @@ async function executeAgentToolInner(
             ...previous,
             updatedAt: new Date().toISOString(),
             status: 'cancelled',
+            sources: undefined,
             terms: undefined,
             blocker: undefined,
             closeReason: reason,

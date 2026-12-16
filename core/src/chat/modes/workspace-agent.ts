@@ -321,7 +321,7 @@ export async function runWorkspaceCodeAgent(opts: {
         sessionId,
         routing.mode,
       );
-  const { history, olderHistory } = agentHistoryWindow(sessionStore, sessionId, provider.modelId);
+  const { history, olderHistory, decisionTurn } = agentHistoryWindow(sessionStore, sessionId, provider.modelId);
   const overrides = loadUserOverrides(configPath);
   const requestedPolicy = normalizeExecutionPolicy(
     req.execution_policy,
@@ -388,6 +388,7 @@ export async function runWorkspaceCodeAgent(opts: {
     attachmentContext: opts.attachmentContext,
     history,
     olderHistory,
+    decisionTurn: decisionTurn?.user === message ? decisionTurn : undefined,
     providerId: provider.providerId,
     modelId: provider.modelId,
     reasoningEffort,
