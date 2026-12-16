@@ -621,7 +621,7 @@ async function postResponse(
   const url = `${baseUrl.replace(/\/$/, '')}/responses`;
   const serialized = JSON.stringify(body);
   const summary = {
-    transport: body.previous_response_id ? 'delta' as const : (opts?.responsesState?.mode === 'client_replay' && opts.responsesState.request_contract ? 'replay' as const : 'full' as const),
+    transport: body.previous_response_id ? 'delta' as const : (opts?.responsesState?.mode === 'client_replay' && opts.responsesState.request_contract && opts.responsesState.replay_items?.length ? 'replay' as const : 'full' as const),
     input_items: (body.input as unknown[]).length,
     serialized_bytes: Buffer.byteLength(serialized),
     invalidation_reason: opts?.responsesState?.invalidation_reason,
@@ -639,7 +639,7 @@ async function postResponse(
       ...(sessionPin ? { 'x-session-id': sessionPin } : {}),
     },
     body: serialized,
-  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 }, (init) => fetchWithUsage(url, init));
+  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 }, (init) => fetchWithUsage(url, init, 1, summary));
   if (!response.ok) {
     let doc: ResponsesDocument = {};
     try { doc = await response.clone().json() as ResponsesDocument; } catch { /* no raw body logging */ }

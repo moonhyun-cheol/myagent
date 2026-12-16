@@ -410,7 +410,9 @@ export function recordLlmUsageEvent(event: {
 }
 
 /** Same fetch contract; observes bytes only while the caller consumes them. No tee/background drain. */
-export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1): Promise<Response> {
+export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1,
+  boundary?: { transport: 'full' | 'delta' | 'replay'; invalidation_reason?: string },
+): Promise<Response> {
   if (/^(0|off|false|no)$/i.test(process.env.MY_AGENT_LLM_USAGE_LOG ?? '')) return fetch(url, init);
   // Model calls are POSTs. A GET (provider `/models` listing) is no model request: logging it
   // added free, model-less "chat" rows and inflated request counts.
@@ -453,6 +455,14 @@ export async function fetchWithUsage(url: string, init: RequestInit, attempt = 1
       items: items.slice(0, 40).map((item) => shortHash(item)),
     },
     previous_response: typeof body.previous_response_id === 'string',
+    // Request construction, not a provider cache hit. Never spread diagnostic objects into usage rows.
+    ...(wire === 'responses' && boundary && ['full', 'delta', 'replay'].includes(boundary.transport) ? {
+      transport: boundary.transport,
+      invalidation_reason: boundary.invalidation_reason && [
+        'legacy_contract', 'settings_changed', 'prefix_range', 'prefix_changed', 'replay_changed',
+        'missing_response_id', 'tool_schema_changed', 'missing_output_items', 'request_failed',
+      ].includes(boundary.invalidation_reason) ? boundary.invalidation_reason : undefined,
+    } : {}),
     // Presence only — the pin value itself is never logged.
     session_pinned: new Headers(init.headers).has('x-session-id') || typeof body.session_id === 'string',
   };

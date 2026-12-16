@@ -68,6 +68,19 @@ try {
     reply.doc = { id: 'resp_1', status: 'completed', output_text: 'answer', usage: { input_tokens: 80, output_tokens: 12, input_tokens_details: { cached_tokens: 30 }, output_tokens_details: { reasoning_tokens: 3 } } };
     await responses.responsesCompletion(base, key, 'model', input);
     assert.equal(last().wire_api, 'responses'); assert.equal(last().input_tokens, 80); assert.equal(last().reasoning_tokens, 3);
+    assert.equal(last().transport, 'full');
+  });
+  await test('Responses replay and reset are observable without logging arbitrary reasons', async () => {
+    const responsesState = { mode: 'client_replay', invalidation_reason: 'PRIVATE_REPLY_SENTINEL' };
+    reply.doc = { id: 'resp_reuse', status: 'completed', output_text: 'answer', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }] };
+    const ask = messages => responses.responsesCompletion(base, key, 'model', messages, { responsesState });
+    await ask(input);
+    assert.equal(last().invalidation_reason, undefined);
+    await ask([...input, { role: 'assistant', content: 'answer' }, { role: 'user', content: 'next' }]);
+    assert.equal(last().transport, 'replay');
+    await ask([{ role: 'user', content: 'changed' }]);
+    assert.equal(last().transport, 'full');
+    assert.match(last().invalidation_reason, /^prefix_(range|changed)$/);
   });
   await test('OpenRouter session pin: hashed, host-scoped, opt-out; upstream provider + billed cost logged', async () => {
     const pin = responses.resolveResponsesSessionPin('https://openrouter.ai/api/v1', 'session_PRIVATE');
