@@ -154,6 +154,8 @@ try {
   const stale = observe('run_tests');
   observe('edit_file', 'ok', ['a.ts']);
   const types = observe('run_diagnostics');
+  const dir = observe('list_directory');
+  assert.match(await close(dir, observe('list_directory')), /REQUIRES_PROOFS/);
   for (const ids of [[], [types], [types, types], [stale, types], [latest, types], ['invented', types]]) {
     assert.match(await close(...ids), /REQUIRES_PROOFS/);
     assert.equal(current().status, 'active');
@@ -164,11 +166,23 @@ try {
   assert.match(await close(oldTest, types), /REQUIRES_PROOFS/);
   const test = observe('run_tests');
   await invoke({ action: 'set', objective: 'D', acceptance: multi.acceptance });
+  observe('run_terminal', 'ERROR: unrelated');
   assert.ok(JSON.parse(await close(test, types)).ok);
+  assert.equal(current().completionEvidence.evidenceId, types);
   assert.deepEqual(current().criterionEvidence, [
     { criterion: 'tests', evidenceId: test, tool: 'run_tests' },
     { criterion: 'types', evidenceId: types, tool: 'run_diagnostics' },
   ]);
+  await invoke(multi);
+  observe('edit_file', 'ok', ['a.ts']);
+  const suite = observe('run_tests');
+  assert.ok(JSON.parse(await close(suite, suite)).ok);
+  assert.deepEqual(current().criterionEvidence.map(x => x.evidenceId), [suite, suite]);
+  await invoke({ ...multi, objective: 'analysis', criteria: ['sales', 'inventory'] });
+  const sales = observe('dataset_query');
+  const stock = observe('dataset_query');
+  assert.match(await invoke({ action: 'complete', proofs: [sales, stock] }), /REQUIRES_EVIDENCE/);
+  assert.ok(JSON.parse(await close(sales, stock)).ok);
   console.log('task completion evidence: PASS');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

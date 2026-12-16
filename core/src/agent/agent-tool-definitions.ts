@@ -89,7 +89,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
           terms: { type: 'array', items: { type: 'string' }, description: 'On set, list all current user-confirmed decisions/limits for this task (8 max, 160 chars each). Replace on correction; [] clears. Omit to keep when continuing. Never approvals.' },
           acceptance: { type: 'string', description: 'Disk/runtime completion condition; required for set' },
           criteria: { type: 'array', items: { type: 'string' }, description: 'On set for independently checked outcomes: 2-8 distinct labels (≤160 chars). Omit to retain on continue.' },
-          proofs: { type: 'array', items: { type: 'string' }, description: 'On complete with criteria: one distinct successful current-run evidence ID per criterion in order. Recheck after edits; do not repeat side effects.' },
+          proofs: { type: 'array', items: { type: 'string' }, description: 'Complete: one successful current-run check ID per criterion in order after edits. Repeat only run_tests IDs covering multiple criteria. Never repeat side effects.' },
           blocker: { type: 'string', description: 'The concrete condition that prevents attempting the next step now (declined approval, missing input or decision, unresolved tool error, external dependency or limit); required for block. Remaining work is not a blocker.' },
           reason: { type: 'string', description: 'Completion/cancellation reason; required for cancel, and for complete when this run changed no files' },
           related_paths: { type: 'array', items: { type: 'string' } },

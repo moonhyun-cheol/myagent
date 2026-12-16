@@ -35,25 +35,26 @@ export class TaskCompletionEvidence {
       return;
     }
     if (bookkeeping.has(tool) || browserAdmin.has(tool)) return;
-    if (ok && record.ok && evidenceId) this.results.set(evidenceId, tool);
-    else {
+    const success = ok && record.ok && evidenceId;
+    if (!success) {
       // A later failure supersedes earlier checks by this tool, not independent tools.
       for (const [id, name] of this.results) if (name === tool) this.results.delete(id);
     }
     const check = checks.has(tool) || tool.startsWith('browser_') ||
       (tool === 'read_file' && typeof path === 'string' && this.paths.has(normalizeAgentPath(path)));
     if (this.paths.size && !check) return;
+    if (success) this.results.set(evidenceId, tool);
     // Keep tool identity, not an inferred claim that e.g. a terminal command tested a UI.
-    this.witness = ok && record.ok && evidenceId ? { evidenceId, tool } : undefined;
+    this.witness = success ? { evidenceId, tool } : undefined;
   }
 
   link(criteria: string[], ids: unknown): SessionActiveTask['criterionEvidence'] {
-    if (!Array.isArray(ids) || ids.length !== criteria.length || new Set(ids).size !== ids.length) return;
+    if (!Array.isArray(ids) || ids.length !== criteria.length || criteria.length < 2) return;
     const links = [];
     for (const [i, criterion] of criteria.entries()) {
       const evidenceId = ids[i];
       const tool = typeof evidenceId === 'string' && this.results.get(evidenceId);
-      if (!tool) return;
+      if (!tool || (tool !== 'run_tests' && ids.indexOf(evidenceId) !== i)) return;
       links.push({ criterion, evidenceId, tool });
     }
     return links;

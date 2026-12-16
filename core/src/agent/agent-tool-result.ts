@@ -112,10 +112,28 @@ export function isBodyToolSuccess(toolName: string, output: string): boolean {
   return (BODY_RESULT_TOOLS.has(toolName) || toolName.startsWith('mcp_')) && agentToolOutputOk(output);
 }
 
+// SSH state describes transport completion, not command success.
+export function executionStatus(tool: string, output: string): 'success' | 'failed' | 'unknown' | 'not_executed' {
+  const text = output.trim();
+  if (/^ERROR: NOT_EXECUTED\b/.test(text)) return 'not_executed';
+  if (!text || /^ERROR:.*(?:timeout|timed out|aborted|stopped|connection reset)/i.test(text)) return 'unknown';
+  let result;
+  try { result = JSON.parse(text); } catch { /* plain text */ }
+  if (result?.spawn_error) return 'not_executed';
+  if (result?.cancelled || result?.termination_unconfirmed || result?.timedOut || result?.timed_out
+    || result?.failure_kind === 'timeout' || (result?.ok === false && result.exit_code === null)) return 'unknown';
+  if (tool === 'ssh_exec' && !text.startsWith('ERROR:')) {
+    if (result?.state !== 'ok' || !Number.isInteger(result.exitCode)) return 'unknown';
+    if (result.exitCode !== 0) return 'failed';
+  }
+  return agentToolOutputOk(output) ? 'success' : 'failed';
+}
+
 export type AgentToolOutcome = 'ok' | 'command_failed' | 'call_failed';
 
 /** ok / command ran but failed (code miss) / tool call itself failed. */
 export function classifyAgentToolOutcome(toolName: string, output: string): AgentToolOutcome {
+  if (toolName === 'ssh_exec') return executionStatus(toolName, output) === 'success' ? 'ok' : 'call_failed';
   if (agentToolOutputOk(output)) return 'ok';
   return isCommandFailureOutput(toolName, output) ? 'command_failed' : 'call_failed';
 }

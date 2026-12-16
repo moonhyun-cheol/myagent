@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 
 import path from 'node:path';
 import type { AgentEvidenceStore } from './agent-evidence-store.js';
 import { isMutatingAgentTool } from './verify-loop.js';
+import { executionStatus } from './agent-tool-result.js';
 
 type Scope = { cqrRoot: string; sessionId?: string; workspaceRoot: string };
 type Entry = { id: string; tool: string; at: string };
@@ -43,13 +44,8 @@ export function beginEffect(s: Scope, tool: string, args: Record<string, unknown
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     return { blocked: `ERROR: NOT_EXECUTED ${guidance(read(file))}` };
   }
-  return { finish(persisted: boolean, output: string) {
-    let result;
-    try { result = JSON.parse(output); } catch { /* non-JSON result */ }
-    if (!persisted || !output.trim() || result?.cancelled || result?.termination_unconfirmed
-      || result?.timedOut || result?.timed_out || result?.failure_kind === 'timeout'
-      || (result?.ok === false && result.exit_code === null && !result.spawn_error)
-      || /^ERROR:.*(?:timeout|timed out|aborted|stopped|connection reset)/i.test(output)) return guidance(entry);
+  return { finish(persisted: boolean, output: string, status = executionStatus(tool, output)) {
+    if (!persisted || status === 'unknown') return guidance(entry);
     try {
       if (read(file).id === entry.id) unlinkSync(file);
     } catch { return guidance(entry); }

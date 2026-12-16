@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beginEffect, pendingNote, reconcileEffect } from '../core/dist/agent/pending-effect.js';
 import { AgentEvidenceStore } from '../core/dist/agent/agent-evidence-store.js';
+import { executionStatus, classifyAgentToolOutcome } from '../core/dist/agent/agent-tool-result.js';
 import { executeAgentTool } from '../core/dist/agent/agent-tool-execute.js';
 const child = process.argv[2] === '--interrupt';
 const root = child ? process.argv[3] : mkdtempSync(join(tmpdir(),'pending-effect-'));
@@ -43,5 +44,24 @@ try {
   assert.match(beginEffect(scope,'git_commit',{}).finish(false,'{"ok":true}'),/UNKNOWN/);
   assert.match(beginEffect(scope,'run_tests',{}).finish(true,'{"cancelled":true}'),/UNKNOWN/);
   assert.match(beginEffect(scope,'git_commit',{}).blocked,/NOT_EXECUTED/);
+  for (const [state,exitCode,expected] of [['ok',0,'success'],['ok',1,'failed'],['ok',null,'unknown'],['timeout',null,'unknown'],['cancelled',null,'unknown'],['disconnected',null,'unknown']]) {
+    const output = JSON.stringify({state,exitCode,stdout:'',stderr:''});
+    const status = executionStatus('ssh_exec',output);
+    assert.equal(status,expected);
+    assert.equal(classifyAgentToolOutcome('ssh_exec',output)==='ok',expected==='success');
+    const request = {state,exitCode};
+    const effect = beginEffect(scope,'ssh_exec',request);
+    assert.equal(Boolean(effect.finish(true,output)),expected==='unknown');
+    if (expected==='unknown') assert.match(beginEffect(scope,'ssh_exec',request).blocked,/NOT_EXECUTED/);
+  }
+  assert.equal(executionStatus('mcp_call','{"state":"timeout","exitCode":1}'),'success');
+  assert.equal(executionStatus('run_terminal','ERROR: NOT_EXECUTED timeout'),'not_executed');
+  const writes = [];
+  const audit = new AgentEvidenceStore({...scope,onRecordsChanged: rows => writes.push(rows.map(r=>r.ok))});
+  const output = '{"cancelled":true}';
+  audit.record({tool:'run_tests',args:{},output,ok:executionStatus('run_tests',output)==='success'});
+  const succeeded = audit.record({tool:'write_file',args:{},output:'ok',ok:true});
+  audit.invalidateSuccess(succeeded.evidenceId);
+  assert.deepEqual(writes,[[false],[false,true],[false,false]]);
   console.log('pending effect: PASS');
 } finally { rmSync(root,{recursive:true,force:true}); }

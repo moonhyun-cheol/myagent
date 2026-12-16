@@ -135,6 +135,13 @@ export class AgentEvidenceStore {
     return record;
   }
 
+  invalidateSuccess(id: string): void {
+    const record = this.records.get(id);
+    if (!record?.ok) return;
+    record.ok = false;
+    this.onRecordsChanged?.(this.list());
+  }
+
   read(selector: EvidenceSelector): EvidenceReadResult {
     const record = this.records.get(selector.evidenceId);
     if (!record) throw new Error(`Evidence not found: ${selector.evidenceId}`);

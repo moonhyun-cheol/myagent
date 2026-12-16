@@ -11,6 +11,7 @@ import { currentLlmUsageTurnId, withLlmUsageContext } from '../providers/llm-usa
 import { throwIfAborted } from '../chat/abort.js';
 import { formatToolNotInPack } from './agent-tool-pack.js';
 import { beginEffect } from './pending-effect.js';
+import { executionStatus } from './agent-tool-result.js';
 import { buildToolImageMessage } from './agent-multimodal.js';
 import { shrinkImagesForModel } from './model-image-shrink.js';
 import { untrustedSourceForCall, wrapUntrustedToolOutput } from './untrusted-content.js';
@@ -186,12 +187,13 @@ function recordToolEvidence(
   state: AgentRunStepState,
   call: AgentToolCall,
   output: string,
+  success = agentToolOutputOk(output),
 ): EvidenceRecord {
   return state.evidenceStore.record({
     tool: call.function.name,
     args: parseToolArgs(call.function.arguments),
     output,
-    ok: agentToolOutputOk(output) && !toolOutputHasSyntaxBroken(call.function.name, output),
+    ok: success && !toolOutputHasSyntaxBroken(call.function.name, output),
     complete: !/"complete"\s*:\s*false|\bselection_required\b|\bRANGE_TOO_LARGE\b/.test(output),
   });
 }
@@ -1335,14 +1337,16 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         durationMs = Date.now() - toolStarted;
       }
       const rawEvidenceOutput = output;
-      const evidenceRecord = recordToolEvidence(state, execCall, rawEvidenceOutput);
+      const status = effect?.finish || execCall.function.name === 'ssh_exec'
+        ? executionStatus(execCall.function.name, output) : undefined;
+      const evidenceRecord = recordToolEvidence(state, execCall, rawEvidenceOutput, status && status === 'success');
       let effectUncertain = false;
       if (effect?.finish) {
         const saved = loadAgentRunMeta(state.opts.cqrRoot, state.opts.sessionId).evidenceRecords?.some(r => r.evidenceId === evidenceRecord.evidenceId);
-        const unknown = effect.finish(Boolean(saved), output);
+        const unknown = effect.finish(Boolean(saved), output, status);
         if (unknown) {
           effectUncertain = true;
-          evidenceRecord.ok = false;
+          state.evidenceStore.invalidateSuccess(evidenceRecord.evidenceId);
           // Preserve cancellation metadata consumed by the subtask stop path.
           let parsed;
           try { parsed = JSON.parse(output); } catch { /* text output */ }
@@ -1377,7 +1381,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         });
       }
       const syntaxBroken = toolOutputHasSyntaxBroken(execCall.function.name, output);
-      const toolOk = !syntaxBroken && agentToolOutputOk(output);
+      const toolOk = evidenceRecord.ok && !syntaxBroken && agentToolOutputOk(output);
       const mutatedNow = toolOk || syntaxBroken ? collectMutatedPathsForTool(execCall.function.name, args) : [];
       state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk);
       const toolSummary = summarizeAgentToolResult(output);

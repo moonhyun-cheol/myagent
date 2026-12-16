@@ -597,22 +597,26 @@ async function executeAgentToolInner(
           // File changes still need a check after the change. Work that changed no files in
           // this run (analysis, terminal/browser/database work, checking earlier changes) had
           // no way to close before and stayed reinjected every turn.
-          if (mutated && !evidence?.witness) {
+          const links = previous.criteria && ctx.taskEvidence?.link(previous.criteria, args.proofs);
+          if (previous.criteria && !links) {
+            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — supply eligible successful checks from this task/run after the last edit in criteria order. Only a run_tests result covering multiple criteria may repeat. Do not repeat side effects.' };
+          }
+          // Multi-criterion completion is backed by the submitted checks, not the last tool call.
+          const last = links?.at(-1);
+          const witness = last ? { evidenceId: last.evidenceId, tool: last.tool } : evidence?.witness;
+          if (mutated && !witness) {
             return {
               label: 'active task completion rejected',
               output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_VERIFICATION — files changed in this run but no outcome check ran after the change. Run a relevant check after the last change (read back a changed file, git_diff, diagnostics, tests, terminal, or browser), then call complete again. The task stays active; this is not a blocker.',
             };
           }
-          if (!mutated && (!completionReason || !evidence?.witness)) {
+          if (!mutated && (!completionReason || !witness)) {
             return {
               label: 'active task completion rejected',
               output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_EVIDENCE — this run changed no files. To complete non-file work or work checked in this run, run the check first and pass reason with the outcome and its evidence. If work remains, keep the task active and continue; this is not a blocker.',
             };
           }
-          const links = previous.criteria && ctx.taskEvidence?.link(previous.criteria, args.proofs);
-          if (previous.criteria && !links) {
-            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — provide distinct successful evidence IDs from this task/run after the last edit in criteria order. Recheck state without repeating side effects.' };
-          }
+
           const task: SessionActiveTask = {
             ...previous,
             updatedAt: new Date().toISOString(),
@@ -622,7 +626,7 @@ async function executeAgentToolInner(
             terms: undefined,
             blocker: undefined,
             closeReason: completionReason || 'Post-change check recorded',
-            completionEvidence: evidence?.witness,
+            completionEvidence: witness,
             relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
@@ -1494,7 +1498,7 @@ async function executeAgentToolInner(
             signal: ctx.signal,
             onOutput: ctx.onOutput,
           });
-          return { label, output: JSON.stringify(result) };
+          return { label, output: JSON.stringify({ ...result, ok: result.state === 'ok' && result.exitCode === 0 }) };
         } catch (error) {
           if (error instanceof SshError) return { label, output: `ERROR: ${error.code} — ${error.message}` };
           throw error;
