@@ -171,10 +171,50 @@ function payloadChars(messages: ChatMessage[]): number {
 
 // Add only to the live context, after the history/cache snapshot is saved. A tool
 // may replace or close the task between two requests in the same run.
-function refreshActiveTask({ messages, activeTask }: AgentContextAssemblyInput): ChatMessage[] {
+// Only in-run messages created here are deltas. Never classify user text by its wording.
+const runtimeDeltas = new WeakMap<ChatMessage, 'task' | 'done' | 'pending'>();
+const taskOwners = new WeakMap<ChatMessage, string>();
+
+function refreshRuntime(input: AgentContextAssemblyInput, compact: boolean): ChatMessage[] {
+  const { activeTask, pendingEffects } = input;
+  const oldPending = input.messages.find(m => runtimeDeltas.get(m) === 'pending');
+  // Remove all deltas together before locating the original request on rebuild.
+  let messages = compact ? input.messages.filter(m => !runtimeDeltas.has(m)) : input.messages;
   const task = activeTask && (activeTask.status === 'active' || activeTask.status === 'blocked')
     ? formatActiveTaskSystemNote(activeTask) : '';
-  return refreshRuntimeLine(messages, ACTIVE_TASK_HEADER, task);
+  const pending = 'Pending executions:';
+  const baseline = messages[lastTurnContextIndex(messages)];
+  const hasLine = (header: string) => String(baseline?.content ?? '').includes('\n\n' + header + ' ');
+  const previous = messages.find(m => runtimeDeltas.get(m) === 'task') ?? baseline;
+  const id = activeTask?.workId;
+  const finished = !compact && activeTask?.status === 'done' && id && previous && taskOwners.get(previous) === id;
+  const append = (kind: 'task' | 'done' | 'pending', text: string) => {
+    const note: ChatMessage = { role: 'user', content: `Runtime update (not a user request):\n${text}` };
+    runtimeDeltas.set(note, kind);
+    messages = [...messages, note];
+    return note;
+  };
+  const canAppend = !compact && messages.some(m => m.role === 'tool');
+  const sync = (kind: 'task' | 'pending', header: string, text: string) => {
+    const old = messages.find(m => runtimeDeltas.get(m) === kind);
+    if (!compact && old && old.content === `Runtime update (not a user request):\n${text}`
+        && (kind !== 'task' || taskOwners.get(old) === id)) return old;
+    if (old) messages = messages.filter(m => m !== old);
+    if (text && canAppend && !hasLine(header)) return append(kind, text);
+    messages = refreshRuntimeLine(messages, header, text);
+    return undefined;
+  };
+  const closed = messages.find(m => runtimeDeltas.get(m) === 'done');
+  if (closed && !finished) messages = messages.filter(m => m !== closed);
+  if (finished && !closed) append('done', 'Task completed. No active task. The preceding task note is obsolete; do not resume it.');
+  const slot = finished ? previous : sync('task', ACTIVE_TASK_HEADER, task);
+  if (pendingEffects !== undefined || (compact && oldPending)) {
+    sync('pending', pending, pendingEffects === undefined ? String(oldPending?.content).split('\n').slice(1).join('\n')
+      : pendingEffects ? `${pending} ${pendingEffects}` : '');
+  }
+  const owner = slot && runtimeDeltas.has(slot) ? slot : messages[lastTurnContextIndex(messages)];
+  if (id && owner && (task || finished)) taskOwners.set(owner, id);
+  return messages;
 }
 
 function refreshRuntimeLine(messages: ChatMessage[], header: string, text: string): ChatMessage[] {
@@ -326,10 +366,9 @@ function recentPlainMessages(messages: ChatMessage[], limit: number, keepLongUse
 export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
-  const live = refreshLiveTodo(refreshTodoSystemNote(refreshActiveTask(input)), input);
-  const header = 'Pending executions:';
-  const refreshed = input.pendingEffects === undefined ? live : refreshRuntimeLine(live, header,
-    input.pendingEffects ? `${header} ${input.pendingEffects}` : '');
+  const forceRebuild = input.forceRebuild === true || input.phase === 'retry' || input.phase === 'final';
+  const prepare = (compact: boolean) => refreshLiveTodo(refreshTodoSystemNote(refreshRuntime(input, compact)), input);
+  let refreshed = prepare(forceRebuild);
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
   const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));
@@ -340,7 +379,6 @@ export function prepareAgentContextForRequest(
   const utilization = (inputRawTokens * ratio) / budgetTokens;
   const charsPerToken = usedChars / Math.max(1, (inputRawTokens - toolTokens) * ratio);
   const budgetChars = Math.max(4_096, Math.round(budgetTokens * charsPerToken));
-  const forceRebuild = input.forceRebuild === true || input.phase === 'retry' || input.phase === 'final';
   if (!forceRebuild && utilization < REBUILD_TRIGGER) {
     return {
       messages: refreshed,
@@ -359,6 +397,7 @@ export function prepareAgentContextForRequest(
   const action: AgentContextAction = forceRebuild || utilization >= FULL_REBUILD_AT
     ? 'full_rebuild'
     : 'selective_rebuild';
+  if (!forceRebuild) refreshed = prepare(true);
   const systemMessages = refreshed.filter((message) => message.role === 'system');
   const turnContextAt = lastTurnContextIndex(refreshed);
   const turnContext = turnContextAt >= 0 ? refreshed[turnContextAt] : undefined;

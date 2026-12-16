@@ -52,6 +52,45 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'my-agent-context-'));
 try {
   const store = new AgentEvidenceStore({ cqrRoot: root, runId: 'verify' });
   {
+    const { buildResponsesInput: wire } = await import('../core/dist/providers/responses-compatible.js');
+    const task = { status:'active', workId:'test-a', objective:'original_job', acceptance:'verified' };
+    const run = (messages, activeTask, pendingEffects = '', phase = 'work') => prepareAgentContextForRequest({
+      messages, activeTask, pendingEffects, phase, userMessage:'question', evidenceStore:store,
+    }).messages;
+    const base = run([{role:'system',content:'test'}, {role:'user',content:'question'}]);
+    const step = (messages,i) => [...messages,
+      {role:'assistant',content:'',tool_calls:[{id:`c${i}`,type:'function',function:{name:'read_file',arguments:'{}'}}]},
+      {role:'tool',tool_call_id:`c${i}`,content:'data '.repeat(120)}];
+    const prefix = (a,b) => assert.deepEqual(wire(b).slice(0,wire(a).length),wire(a));
+    let live = run(step(base,0),task);
+    prefix(base,live);
+    for(let i=1;i<=100;i++) {
+      const next = run(step(live,i), task);
+      prefix(live,next);
+      assert.equal(next.length,live.length+2);
+      live = next;
+    }
+    const pending = run(live,task,'unknown_123');
+    prefix(live,pending);
+    assert.deepEqual(run(pending,task),live);
+    const done = {...task,status:'done'};
+    const closed = run(live,done);
+    prefix(live,closed);
+    assert.match(closed.at(-1).content,/No active task/);
+    assert.deepEqual(run(closed,done),closed);
+    for(const phase of ['retry','final']) {
+      assert.doesNotMatch(JSON.stringify(run(closed,done,'',phase)),/original_job|Task completed/);
+      const rebuilt = JSON.stringify(run(pending,task,'unknown_123',phase));
+      for(const key of ['original_job','unknown_123','question']) assert.equal(rebuilt.split(key).length,2,key);
+    }
+    for(const update of [{status:'cancelled'}, {objective:'edited'}, {workId:'other',objective:'replacement'}]) {
+      assert.doesNotMatch(JSON.stringify(run(live,{...task,...update})),/original_job/);
+    }
+    assert.doesNotMatch(JSON.stringify(run(closed,{...task,workId:'other',objective:'replacement'})),/original_job|Task completed/);
+    const initial = run(base,task);
+    prefix(initial,run(step(initial,1),done));
+  }
+  {
     const { buildAgentMessages } = await import('../core/dist/agent/agent-run-helpers.js');
     const { foldedUserNote, priorPage } = await import('../core/dist/agent/prior-turn-pages.js');
     const { appendTurnContext } = await import('../core/dist/agent/agent-context-assembler.js');

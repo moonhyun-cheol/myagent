@@ -207,7 +207,7 @@ export function buildAgentMessages(
           : '',
         // The query-dependent workspace snapshot is in the turn context message, keeping
         // this system prefix byte-identical across turns for provider prompt caching.
-        'The stable workspace overview (memory, folder tree, repository map) is in the "## Workspace context" message before the conversation history. Per-request retrieval hits, active task and TODO ledger arrive in the "## Turn context" message before the latest user request.',
+        'The stable workspace overview (memory, folder tree, repository map) is in the "## Workspace context" message before the conversation history. "## Turn context" includes retrieval and task context. Later runtime updates supersede earlier task notes, not user instructions.',
         ],
       }, opts.systemPrompt),
     },
