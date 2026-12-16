@@ -32,11 +32,11 @@ try {
   assert.match(system, /are not proof of absence/);
   assert.match(system, /evidence stored earlier in this session/);
   assert.doesNotMatch(system, /set\/block before answering|Manager Restart|NEVER invent|without read_file this run/);
-  assert.match(TOKEN_EFFICIENCY_PRINCIPLES.join('\n'), /not remaining work/);
+  assert.doesNotMatch(TOKEN_EFFICIENCY_PRINCIPLES.join('\n'), /blocker/i, 'keep blocker guidance with active_task only');
 
   // 2) Tool description + turn note.
   const defs = readFileSync(new URL('../core/src/agent/agent-tool-definitions.ts', import.meta.url), 'utf8');
-  assert.match(defs, /Unfinished, unimplemented, or unverified work is not a blocker/);
+  assert.match(defs, /Block only when the next step is impossible now, not for remaining work or verification/);
   assert.doesNotMatch(defs, /may be blocked\/deferred|'Current blocker; required for block'/);
   const task = { updatedAt: 'x', status: 'blocked', objective: 'o', acceptance: 'a', blocker: '구현 미완료' };
   assert.match(formatActiveTaskSystemNote(task), /Do not assume the stored blocker is still true/);

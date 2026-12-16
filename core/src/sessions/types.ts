@@ -141,6 +141,8 @@ export interface ResponsesContinuationState {
     replay_hash?: string;
   };
   invalidation_reason?: string;
+  /** Random correlation key for requests carrying this reset, including retries. */
+  invalidation_id?: string;
   /** Exact Responses input/output items used when provider-side storage is unavailable. */
   replay_items?: unknown[];
   reasoning_context?: string;

@@ -180,9 +180,8 @@ export function buildAgentMessages(
           : effectiveBehavior === 'plan' ? '- Plan only: inspect and propose without making changes.' : '',
         ...TOKEN_EFFICIENCY_PRINCIPLES,
         ...(isPlaceholderTools || toolNames.includes('active_task') ? [
-          'Track multi-step work with active_task. Remaining work is not a blocker: continue available steps now; keep unfinished work active with set and report what remains.',
-          'Use active_task block only when the next required step cannot be attempted now. Name the actual barrier. On continuation recheck it and resume it with active_task set when possible.',
-          'Reconcile with the latest request; cancel or replace superseded work. Complete only after checking acceptance.',
+          'Track multi-step work with active_task. Remaining work is not a blocker: continue available steps; report what remains. Cancel or replace superseded work.',
+          'Use active_task block only when the next required step cannot be attempted now. Name the barrier; recheck on continuation and resume it with active_task set when possible.',
         ] : []),
         toolNames.length ? 'Use only currently offered tools within mode and approval limits. A confirm flag records intent, not approval. Report tool failures only from actual results.' : 'No tools are offered.',
         noFolder ? `Session scratch folder (app data, not user files): ${root}` : `Dev workspace root (not an FS cage): ${root}`,

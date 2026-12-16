@@ -6,7 +6,7 @@ export const TOKEN_EFFICIENCY_PRINCIPLES = [
   '## Evidence',
   '- Reuse unchanged evidence where sufficient. Check the relevant original before claims or edits; search hits are leads. Recheck changed or uncertain sources.',
   '- Never omit required manual sections or user constraints to save tokens. Avoid redundant output, not useful investigation. Do not force a mutation for analysis-only requests.',
-  '- If checks repeat without progress, target the unresolved question differently or explain the evidence limit. A blocker means an actual barrier, not remaining work.',
+  '- If checks repeat without progress, target the unresolved question differently or explain the evidence limit.',
 ] as const;
 
 const EXPLORATION = new Set([

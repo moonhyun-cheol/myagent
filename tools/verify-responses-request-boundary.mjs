@@ -152,6 +152,9 @@ try {
     await invoke(s);
     await invoke(s, follow);
     assert.equal(received.at(-1).body.input[1].encrypted_content, 'ENCRYPTED_SENTINEL');
+    const switched = structuredClone(s);
+    await invoke(switched, follow, {}, [], base, key, 'other-model');
+    assert.doesNotMatch(JSON.stringify(received.at(-1).body), /ENCRYPTED_SENTINEL/);
     s.replay_items[0] = { role: 'user', content: 'tampered' };
     const messages = [...follow, { role: 'assistant', content: 'answer' }, { role: 'user', content: 'third' }];
     await invoke(s, messages);

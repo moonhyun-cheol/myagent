@@ -115,6 +115,8 @@ assert.equal(externalWrite.access, 'external_write');
 assert.equal(externalWrite.expires, 'once');
 
 const temp = mkdtempSync(path.join(os.tmpdir(), 'cqr-pa-auto-review-'));
+// Mock probes must not keep a SQLite handle open on the temporary fixture on Windows.
+process.env.MY_AGENT_LLM_USAGE_LOG = 'off';
 const responsesProvider = {
   resolveProvider: (providerId, modelId) => {
     assert.equal(providerId, 'custom');
@@ -204,6 +206,27 @@ try {
     resolveProvider: (providerId, modelId) => ({ def: { name: 'OpenRouter' }, secret: { api_key: 'or-key' }, modelId, baseUrl: 'https://openrouter.ai/api/v1', wireApi: 'responses' }),
   };
   const decideSeen = [];
+  {
+    const saved = globalThis.fetch;
+    const decisions = [];
+    let probes = 0;
+    try {
+      globalThis.fetch = async () => { probes++; return new Response('does not exist', {status:400}); };
+      const review = userMessage => reviewer.reviewToolApproval({
+        providerStore:openRouter,cqrRoot:temp,sessionId:userMessage,userMessage,request:{...request,id:userMessage},
+        resolveModel: opts => reviewer.resolveDecisionModel({...opts, endpoint:'https://parallel.invalid'}),
+        decide: async ({state}) => {
+          decisions.push(state.user_request);
+          return {answers:ans('severe',0.99,state.user_request === 'first' ? 'yes' : 'no',0.99)};
+        },
+        complete: async () => { throw Error('unexpected fallback'); },
+      });
+      const pair = await Promise.all([review('first'),review('second')]);
+      assert.equal(probes,2);
+      assert.deepEqual(decisions.sort(),['first','second']);
+      assert.deepEqual(pair.map(x=>x.decision),['allow','ask_user']);
+    } finally { globalThis.fetch = saved; }
+  }
   const severeAsk = await reviewer.reviewToolApproval({
     providerStore: openRouter, cqrRoot: temp, userMessage: '빌드 캐시 정리해줘',
     request: { id: 'd1', tool: 'delete_file', summary: '파일 삭제: data/sessions/sessions.sqlite', argsPreview: '{"path":"data/sessions/sessions.sqlite"}', danger: true, delegable: true },

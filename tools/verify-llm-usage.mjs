@@ -31,7 +31,7 @@ try {
     for await (const chunk of req) chunks.push(chunk);
     const raw = Buffer.concat(chunks).toString();
     received.push(raw ? JSON.parse(raw) : null);
-    res.writeHead(reply.status ?? 200, { 'content-type': reply.frames ? 'text/event-stream' : 'application/json', ...reply.headers });
+    res.writeHead(reply.statuses?.shift() ?? reply.status ?? 200, { 'content-type': reply.frames ? 'text/event-stream' : 'application/json', ...reply.headers });
     const data = reply.frames ?? reply.raw ?? JSON.stringify(reply.doc ?? {});
     if (reply.cut) { res.write(data); setTimeout(() => res.destroy(), 20); }
     else if (reply.split) { for (const byte of Buffer.from(data)) res.write(Buffer.from([byte])); res.end(); }
@@ -81,6 +81,37 @@ try {
     await ask([{ role: 'user', content: 'changed' }]);
     assert.equal(last().transport, 'full');
     assert.match(last().invalidation_reason, /^prefix_(range|changed)$/);
+  });
+  await test('Responses reset events survive retries without merging independent resets', async () => {
+    const { summarize } = await import('./agent-quality-report.mjs');
+    process.env.MY_AGENT_PROVIDER_RETRY_BASE_MS = '1';
+    process.env.MY_AGENT_RESPONSES_RATE_LIMIT_BASE_MS = '1';
+    reply.doc = { id:'resp_fixture', status:'completed', output_text:'ok', output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'ok'}]}] };
+    const before = finished().length;
+    const states = [{mode:'client_replay'}, {mode:'client_replay'}];
+    for (const [i, errors] of [[],[503],[503,503],[429],[503,503,503,503]].entries()) {
+      const k = i % 2;
+      const ask = messages => withLlmUsageContext({sessionId:`reset_${k}`,runId:`case_${i}`,purpose:'chat'}, () =>
+        responses.responsesCompletion(base,key,'model',messages,{responsesState:states[k]}));
+      await ask([...input,{role:'assistant',content:'ok'},{role:'user',content:'more'}]);
+      const start = finished().length;
+      reply.statuses = [...errors];
+      if (errors.length === 4) await assert.rejects(ask(input)); else await ask(input);
+      const attempts = finished().slice(start);
+      assert.deepEqual(attempts.map(r=>r.http_status), errors.length === 4 ? errors : [...errors,200]);
+      assert.ok(attempts.every(r=>r.invalidation_reason === 'prefix_range'));
+      const [m] = summarize(attempts).models;
+      assert.equal(m.resets.prefix_range, attempts.length);
+      assert.equal(m.resetEvents?.prefix_range, 1, `expected one event for ${attempts.length} requests`);
+    }
+    const [all] = summarize(finished().slice(before)).models;
+    assert.equal(all.resetEvents.prefix_range,5);
+    assert.equal(all.resets.prefix_range,12);
+    const count = rows().length;
+    process.env.MY_AGENT_LLM_USAGE_LOG = 'off';
+    await responses.responsesCompletion(base,key,'model',input,{responsesState:states[1]});
+    assert.equal(rows().length,count);
+    delete process.env.MY_AGENT_LLM_USAGE_LOG;
   });
   await test('OpenRouter session pin: hashed, host-scoped, opt-out; upstream provider + billed cost logged', async () => {
     const pin = responses.resolveResponsesSessionPin('https://openrouter.ai/api/v1', 'session_PRIVATE');

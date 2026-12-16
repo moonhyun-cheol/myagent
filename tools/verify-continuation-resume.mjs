@@ -90,6 +90,7 @@ try {
   appendSessionReadPaths(root, 's1', ['src/a.ts']);
   const refs = Array.from({ length: 245 }, (_, i) => `ev_${i + 1}`);
   const snap = buildAgentContinuationSnapshot({
+    approvedNetworkGrants: ['OLD_GRANT'], approvedExternalReadRoots: ['OLD_GRANT'],
     step: 100,
     elapsedMs: 1,
     payloadChars: 1,
@@ -102,6 +103,7 @@ try {
   recordSessionContinuationSnapshot(root, 's1', snap);
   const loaded = loadAgentRunMeta(root, 's1');
   assert.equal(loaded.continuationSnapshot?.resumeCount, 2, 'resumeCount survives normalize');
+  assert.doesNotMatch(JSON.stringify(loaded.continuationSnapshot), /OLD_GRANT/);
   assert.equal(loaded.continuationSnapshot?.step, 100);
   assert.deepEqual(loaded.continuationSnapshot.evidenceRefs, refs.slice(-240), 'latest unique evidence survives reload');
   const fp = agentRunMetaPath(root, 's1');

@@ -58,6 +58,10 @@ try {
       messages, activeTask, pendingEffects, phase, userMessage:'question', evidenceStore:store,
     }).messages;
     const base = run([{role:'system',content:'test'}, {role:'user',content:'question'}]);
+    assert.doesNotMatch(JSON.stringify(base), /todo_update/, 'do not invent TODO capability');
+    const { formatTodoLifecycleSystemNote } = await import('../core/dist/agent/agent-todo-ledger.js');
+    const offered = [{role:'system',content:formatTodoLifecycleSystemNote()},...base];
+    assert.equal(JSON.stringify(run(run(offered,task),task,'','retry')).split('todo_update').length,2);
     const step = (messages,i) => [...messages,
       {role:'assistant',content:'',tool_calls:[{id:`c${i}`,type:'function',function:{name:'read_file',arguments:'{}'}}]},
       {role:'tool',tool_call_id:`c${i}`,content:'data '.repeat(120)}];
@@ -88,6 +92,23 @@ try {
     }
     assert.doesNotMatch(JSON.stringify(run(closed,{...task,workId:'other',objective:'replacement'})),/original_job|Task completed/);
     const initial = run(base,task);
+    const prior = run(live,{...task,terms:['obsolete_limit']},'pending_previous');
+    const cancelled = run(prior,{...task,status:'cancelled'},'pending_previous');
+    const sameTitle = run(cancelled,{...task,workId:'test-b',terms:['current_limit']},'pending_previous');
+    const replaced = run(sameTitle,{...task,workId:'test-c',objective:'new_job',terms:['new_limit']},'pending_previous');
+    const rebuild = (messages,activeTask,pendingEffects='') => prepareAgentContextForRequest({
+      messages,activeTask,pendingEffects,phase:'retry',userMessage:'question',modelId:'other-model',
+      evidenceStore:store,forceRebuild:true,inputBudgetTokens:4000,
+    }).messages;
+    assert.doesNotMatch(JSON.stringify(sameTitle),/obsolete_limit/);
+    assert.match(JSON.stringify(sameTitle),/current_limit/);
+    const revised = rebuild(replaced,{...task,workId:'test-c',objective:'new_job',terms:['revised_limit']},'pending_previous');
+    const text = JSON.stringify(revised);
+    for (const key of ['new_job','revised_limit','pending_previous']) assert.equal(text.split(key).length,2,key);
+    assert.doesNotMatch(text,/obsolete_limit|new_limit|current_limit|original_job/);
+    const unrelated = rebuild([...closed,{role:'user',content:'another question'}],done);
+    assert.doesNotMatch(JSON.stringify(unrelated),/original_job|Task completed/);
+    assert.match(JSON.stringify(unrelated),/another question/);
     prefix(initial,run(step(initial,1),done));
   }
   {

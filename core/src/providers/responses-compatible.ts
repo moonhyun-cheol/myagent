@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PROVIDER_LIMITS } from '../runtime/limits-ledger.js';
 import { currentLlmUsageSessionId, fetchWithUsage } from './llm-usage-log.js';
 import { fetchWithDeadline } from './request-deadline.js';
@@ -233,6 +233,7 @@ function invalidateResponsesState(opts: ChatCompletionOptions | undefined, reaso
   delete state.usage;
   state.next_message_index = 0;
   state.invalidation_reason = reason;
+  state.invalidation_id = randomUUID();
   state.updated_at = new Date().toISOString();
   opts?.onResponsesState?.(structuredClone(state));
 }
@@ -556,6 +557,8 @@ function advanceResponsesState(
   };
   delete next.invalidation_reason;
   delete current.invalidation_reason;
+  delete next.invalidation_id;
+  delete current.invalidation_id;
   Object.assign(current, next);
   opts?.onResponsesState?.(structuredClone(next));
 }
@@ -639,7 +642,9 @@ async function postResponse(
       ...(sessionPin ? { 'x-session-id': sessionPin } : {}),
     },
     body: serialized,
-  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 }, (init) => fetchWithUsage(url, init, 1, summary));
+  }, { signal: opts?.signal, timeoutMs: opts?.timeoutMs ?? 300_000 }, (init) => fetchWithUsage(url, init, 1, {
+    ...summary, invalidation_id: opts?.responsesState?.invalidation_id,
+  }));
   if (!response.ok) {
     let doc: ResponsesDocument = {};
     try { doc = await response.clone().json() as ResponsesDocument; } catch { /* no raw body logging */ }

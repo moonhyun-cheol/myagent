@@ -11,7 +11,7 @@ import {
   estimateTextTokens,
   resolveInputBudgetTokens,
 } from './agent-context-usage.js';
-import { evidenceProjectionForm, formatTodoLifecycleSystemNote } from './agent-todo-ledger.js';
+import { evidenceProjectionForm } from './agent-todo-ledger.js';
 import type { RetainHint, TodoLedger } from './agent-todo-types.js';
 
 export type AgentContextPhase = 'plan' | 'work' | 'retry' | 'final';
@@ -62,7 +62,7 @@ function isCurrentRequest(message: RequestMessage): boolean {
   return message[requestKey] === true;
 }
 
-const TODO_NOTE_PREFIX = '## TODO · Evidence lifecycle';
+
 const CONTEXT_VIEW_PREFIX = '## Runtime context view';
 /**
  * Per-turn dynamic context (query-dependent workspace snapshot, active task, TODO
@@ -235,14 +235,6 @@ function refreshRuntimeLine(messages: ChatMessage[], header: string, text: strin
   return next;
 }
 
-function refreshTodoSystemNote(messages: ChatMessage[]): ChatMessage[] {
-  const isTodoNote = (message: ChatMessage) => message.role === 'system'
-    && chatContentToText(message.content).startsWith(TODO_NOTE_PREFIX);
-  if (messages.some(isTodoNote)) return messages;
-  const next = [...messages];
-  next.splice(Math.min(1, next.length), 0, { role: 'system', content: formatTodoLifecycleSystemNote() });
-  return next;
-}
 
 function evidenceReference(record: EvidenceRecord, note?: string): string {
   return [
@@ -367,7 +359,8 @@ export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
   const forceRebuild = input.forceRebuild === true || input.phase === 'retry' || input.phase === 'final';
-  const prepare = (compact: boolean) => refreshLiveTodo(refreshTodoSystemNote(refreshRuntime(input, compact)), input);
+  // The run loop owns the static lifecycle note: only it knows which tools were offered.
+  const prepare = (compact: boolean) => refreshLiveTodo(refreshRuntime(input, compact), input);
   let refreshed = prepare(forceRebuild);
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
