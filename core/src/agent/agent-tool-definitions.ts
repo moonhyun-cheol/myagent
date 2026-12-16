@@ -1303,7 +1303,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     },
     ['key']),
   ...extendedBrowserTool('browser_select',
-    'Choose an option in a <select> by value or label (visible: snapshot_id+ref or selector).',
+    'Choose a <select> option by value or label.',
     {
       selector: { type: 'string', description: 'CSS selector of the <select>' },
       value: { type: 'string', description: 'Option value or label' },
@@ -1318,7 +1318,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     { text: { type: 'string', description: 'Text to find (case-insensitive)' } },
     ['text']),
   ...extendedBrowserTool('browser_read_text',
-    'Extract page data. mode=text returns innerText (max 12000 chars); mode=table returns JSON rows [{table,cells[]}] for every <table>. Optional selector limits the scope. Use for data collection, then save results with write_file.',
+    'Extract innerText (max 12000 chars) or table rows [{table,cells[]}] as JSON.',
     {
       selector: { type: 'string', description: 'Optional CSS selector to scope extraction (default body)' },
       mode: { type: 'string', enum: ['text', 'table'], description: 'Default text' },
@@ -1327,7 +1327,7 @@ export const BROWSER_AGENT_TOOLS: AgentToolDefinition[] = [
     'Read recent console errors/warnings, HTTP >=400 responses and failed requests captured on the page (max 100).',
     { clear: { type: 'boolean', description: 'Clear the buffer after reading' } }),
   ...extendedBrowserTool('browser_download',
-    'Click a download link/button (visible: snapshot_id+ref or selector; isolated: selector) and save the file under data/outputs/browser/<session>/downloads/. Returns the saved path; open it with read_file or markitdown_convert.',
+    'Click a download link/button. Returns the saved path under data/outputs/browser/<session>/downloads/.',
     { selector: { type: 'string', description: 'CSS selector of the download link/button' } }),
 ];
 
@@ -1337,18 +1337,22 @@ function extendedBrowserTool(
   properties: Record<string, unknown>,
   required: string[] = [],
 ): AgentToolDefinition[] {
+  // Only actions forwarding VISIBLE_ELEMENT_KEYS accept snapshot references.
+  const element = 'selector' in properties && name !== 'browser_wait';
   return [{
     type: 'function',
     function: {
       name,
-      description: `${description} Keep the page target: visible (in-app session; browser_lock) or isolated (separate Chromium).${'selector' in properties ? ' CSS on either; snapshot_id+ref only on visible.' : ''}`,
+      description: `${description} Keep target.${element ? ' CSS on either; snapshot_id+ref only on visible.' : ''}`,
       parameters: {
         type: 'object',
         properties: {
           ...properties,
-          target: { type: 'string', enum: ['visible', 'isolated'], description: browserTargetHint },
-          snapshot_id: { type: 'string', description: snapshotHint },
-          ref: { type: 'string', description: refHint },
+          target: { type: 'string', enum: ['visible', 'isolated'], description: 'Defaults: interactive=visible (in-app; browser_lock), background=isolated (separate Chromium)' },
+          ...(element ? {
+            snapshot_id: { type: 'string', description: snapshotHint },
+            ref: { type: 'string', description: refHint },
+          } : {}),
           tab_id: { type: 'string', description: visibleTabHint },
         },
         ...(required.length ? { required } : {}),

@@ -15,6 +15,23 @@ import { bigCatalog, smallCatalog, startFakeMcpServer } from './fixtures/fake-mc
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const baseline = process.argv.includes('--baseline');
+if (!baseline) {
+  const { getCodeAgentToolsForPack: packTools } = await import('../core/dist/agent/agent-tool-pack.js');
+  for (const pack of ['web', 'browser', 'files+browser', 'read_only']) {
+    const tools = packTools(pack, true, root);
+    assert.deepEqual(packTools(pack, false, root), tools);
+    for (const op of ['history','find','console_logs','wait','press_key','scroll','select','download','read_text']) {
+      const tool = tools.find(t => t.function.name === `browser_${op}`)?.function;
+      if (pack === 'read_only' && !tool) continue;
+      const props = tool.parameters.properties;
+      const acceptsRef = ['press_key','scroll','select','download','read_text'].includes(op);
+      for (const key of ['snapshot_id','ref']) assert.equal(key in props, acceptsRef, `${pack}/${op}/${key}`);
+      assert.ok(props.tab_id && props.target);
+      assert.doesNotMatch(tool.description, /write_file|markitdown_convert|read_file/);
+      if (op === 'wait') assert.ok(props.selector && props.url);
+    }
+  }
+}
 const skillsRootArg = process.argv.indexOf('--skills-root');
 const tryRoot = path.join(root, '.tmp', 'worktrees', 'cqr-pa-try');
 const skillsRoot = skillsRootArg > 0
