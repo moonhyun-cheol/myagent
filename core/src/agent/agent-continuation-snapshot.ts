@@ -129,7 +129,8 @@ export function buildAgentContinuationSnapshot(
     payloadChars: Math.max(0, Math.trunc(input.payloadChars)),
     ...(model ? { model } : {}),
     ...(input.todoLedger ? { todoLedger: input.todoLedger } : {}),
-    evidenceRefs: unique(input.evidenceRefs, 240),
+    // Store lists oldest first. Keep the newest distinct IDs, still in chronological order.
+    evidenceRefs: unique([...input.evidenceRefs].reverse(), 240).reverse(),
     readPaths: unique(input.readPaths, 40),
     mutatedPaths: unique(input.mutatedPaths, 40),
     unresolvedFailures: unique(input.unresolvedFailures ?? [], 12),

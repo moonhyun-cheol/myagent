@@ -66,7 +66,7 @@ assert.doesNotMatch(runLoop, /persistConstraintsFromAssistantText\(/);
 assert.doesNotMatch(runLoop, /withExecutePriorReviewExpansion\(/);
 assert.doesNotMatch(runLoop, /sanitizeFinalAgentContent\(/);
 assert.doesNotMatch(runLoop, /rewriteIf(?:SecretaryMapDump|KnowledgeInspectDefer|PendingShellHandoff|ExternalPathDefer)\(/);
-assert.match(runLoop, /formatActiveTaskSystemNote\(activeTask\)/);
+assert.doesNotMatch(runLoop, /formatActiveTaskSystemNote\(activeTask\)/);
 assert.doesNotMatch(runLoop, /const finalContent = stripToolMimeticNoise/);
 assert.match(toolDefinitions, /name: 'active_task'/);
 assert.match(runMeta, /The runtime persists and reinjects[\s\S]*never infers it from user prose/);

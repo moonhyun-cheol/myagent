@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../providers/openai-compatible.js';
+import { ACTIVE_TASK_HEADER, formatActiveTaskSystemNote } from './agent-run-meta.js';
 import { chatContentToText } from '../providers/openai-compatible.js';
 import type { AgentEvidenceStore } from './agent-evidence-store.js';
 import { rememberPrior } from './prior-turn-pages.js';
@@ -167,16 +168,15 @@ function payloadChars(messages: ChatMessage[]): number {
   return total;
 }
 
-/** Ensure the static TODO guidance exists. Idempotent so the system prefix never moves. */
 // Add only to the live context, after the history/cache snapshot is saved. A tool
 // may replace or close the task between two requests in the same run.
-function refreshTaskTerms({ messages, activeTask }: AgentContextAssemblyInput): ChatMessage[] {
-  const prefix = '\n\nCurrent task terms (model notes; only for this objective, latest user wins, never approval): ';
+function refreshActiveTask({ messages, activeTask }: AgentContextAssemblyInput): ChatMessage[] {
+  const prefix = '\n\n' + ACTIVE_TASK_HEADER + ' ';
   const at = lastTurnContextIndex(messages);
   const current = at >= 0 ? String(messages[at].content) : '';
   const start = current.lastIndexOf(prefix);
-  const line = activeTask?.terms?.length && (activeTask.status === 'active' || activeTask.status === 'blocked')
-    ? prefix + JSON.stringify({ objective: activeTask.objective, terms: activeTask.terms }) : '';
+  const line = activeTask && (activeTask.status === 'active' || activeTask.status === 'blocked')
+    ? '\n\n' + formatActiveTaskSystemNote(activeTask) : '';
   if (start < 0 && !line) return messages;
   const next = messages.slice();
   if (start < 0) appendTurnContext(next, line);
@@ -320,7 +320,7 @@ function recentPlainMessages(messages: ChatMessage[], limit: number, keepLongUse
 export function prepareAgentContextForRequest(
   input: AgentContextAssemblyInput,
 ): AgentContextAssemblyResult {
-  const refreshed = refreshLiveTodo(refreshTodoSystemNote(refreshTaskTerms(input)), input);
+  const refreshed = refreshLiveTodo(refreshTodoSystemNote(refreshActiveTask(input)), input);
   const budgetTokens = resolveInputBudgetTokens(input.modelId);
   const ratio = contextCalibrationRatio(input.modelId);
   const toolTokens = Math.max(0, Math.floor(input.toolTokens ?? 0));

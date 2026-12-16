@@ -46,7 +46,7 @@ try {
   // 3) Completion: file changes still need a check; non-file work needs reason + real work.
   const call = (args) => ({ id: 'c', type: 'function', function: { name: 'active_task', arguments: JSON.stringify(args) } });
   const run = async (args, evidence) => (await executeAgentTool(ws, call(args), {}, {
-    cqrRoot: ws, sessionId: 'hotfix', getRunEvidence: () => evidence,
+    cqrRoot: ws, sessionId: 'hotfix', taskEvidence: { setTask() {}, snapshot: () => evidence },
   })).output;
   const reset = () => setSessionActiveTask(ws, 'hotfix', { updatedAt: 'x', status: 'active', objective: 'o', acceptance: 'a' });
   const status = () => loadAgentRunMeta(ws, 'hotfix').activeTask?.status;
@@ -55,17 +55,17 @@ try {
   assert.match(await run({ action: 'complete' }, { mutatedPaths: ['a.ts'], acceptanceOk: false, workToolUsed: true }),
     /REQUIRES_VERIFICATION/);
   assert.equal(status(), 'active', 'unverified file change stays active');
-  assert.match(await run({ action: 'complete' }, { mutatedPaths: ['a.ts'], acceptanceOk: true }), /"ok":true/);
+  assert.match(await run({ action: 'complete' }, { mutatedPaths: ['a.ts'], witness: { evidenceId: 'ev_file', tool: 'read_file' } }), /"ok":true/);
   assert.equal(status(), 'done');
 
   reset();
-  assert.match(await run({ action: 'complete' }, { mutatedPaths: [], acceptanceOk: false, workToolUsed: true }),
+  assert.match(await run({ action: 'complete' }, { mutatedPaths: [], witness: { evidenceId: 'ev_read', tool: 'read_file' } }),
     /REQUIRES_EVIDENCE/, 'no files changed and no reason');
   assert.match(await run({ action: 'complete', reason: '분석 완료' }, { mutatedPaths: [], acceptanceOk: false, workToolUsed: false }),
     /REQUIRES_EVIDENCE/, 'reason alone, with no work in this run');
   assert.equal(status(), 'active');
   assert.match(await run({ action: 'complete', reason: 'run_terminal로 산출물 생성·확인' },
-    { mutatedPaths: [], acceptanceOk: false, workToolUsed: true }), /"ok":true/);
+    { mutatedPaths: [], witness: { evidenceId: 'ev_command', tool: 'run_terminal' } }), /"ok":true/);
   assert.equal(status(), 'done', 'non-file work can be completed');
 
   reset();

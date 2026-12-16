@@ -285,7 +285,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       try {
         clearSessionContinuationState(state.opts.cqrRoot, state.opts.sessionId);
       } catch {
-        /* meta best-effort */
+        state.reportStatus('복구 기록 정리 실패 · 다음 요청에서 이전 실행이 다시 표시될 수 있습니다.');
+        return;
       }
     }
     state.persistLiveSessionMeta();
@@ -1350,6 +1351,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       }
       const syntaxBroken = toolOutputHasSyntaxBroken(execCall.function.name, output);
       const toolOk = !syntaxBroken && agentToolOutputOk(output);
+      const mutatedNow = toolOk || syntaxBroken ? collectMutatedPathsForTool(execCall.function.name, args) : [];
+      state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk);
       const toolSummary = summarizeAgentToolResult(output);
       recentActions.push({
         step: state.steps,
@@ -1474,12 +1477,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         // Change-review list. rename_file and apply_patch moves add both the old and the
         // new path: reject only rolls back listed paths, and listing just one side lost
         // the file (new path deleted, old path never restored).
-        const mutatedNow = collectMutatedPathsForTool(execCall.function.name, args);
         for (const p of mutatedNow) {
           state.mutatedPathsThisRun.add(normalizeAgentPath(p));
         }
-        // A new file change invalidates any check that ran before it.
-        if (mutatedNow.length > 0) state.explicitAcceptanceOk = false;
+
         // A rename is one change with two rows in the review list. Tell the checkpoint,
         // so rejecting only the new path restores the old one instead of losing the file.
         const movePairs = collectMovePairsForTool(execCall.function.name, args);
@@ -1501,22 +1502,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         } else if (execCall.function.name === 'read_file') {
           state.persistLiveSessionMeta();
         }
-        if (
-          state.mutatedPathsThisRun.size > 0
-          && (
-            // Reading back counts only for a file this run changed.
-            (execCall.function.name === 'read_file'
-              && typeof args.path === 'string'
-              && state.mutatedPathsThisRun.has(normalizeAgentPath(args.path)))
-            || execCall.function.name === 'git_diff'
-            || execCall.function.name === 'run_diagnostics'
-            || execCall.function.name === 'run_tests'
-            || execCall.function.name === 'run_terminal'
-            || execCall.function.name.startsWith('browser_')
-          )
-        ) {
-          state.explicitAcceptanceOk = true;
-        }
+
         // After local plugin install/toggle, re-merge catalog so same-run plugin_* works.
         if (
           toolOk

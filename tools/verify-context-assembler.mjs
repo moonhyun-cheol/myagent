@@ -108,7 +108,7 @@ try {
     const { executeAgentTool } = await import('../core/dist/agent/agent-tool-execute.js');
     const { loadAgentRunMeta } = await import('../core/dist/agent/agent-run-meta.js');
     const { estimateMessagesTokens } = await import('../core/dist/agent/agent-context-usage.js');
-    const ctx = { cqrRoot: root, sessionId: 'terms-test', getRunEvidence: () => ({ mutatedPaths: [], workToolUsed: true }) };
+    const ctx = { cqrRoot: root, sessionId: 'terms-test', taskEvidence: { setTask() {}, snapshot: () => ({ mutatedPaths: [], witness: { evidenceId: 'ev_terms', tool: 'read_file' } }) } };
     const load = () => loadAgentRunMeta(root, ctx.sessionId).activeTask;
     const call = async (action, extra = {}, invalid = false) => {
       const args = { action, objective: 'pants', acceptance: 'report', ...extra };
@@ -123,8 +123,12 @@ try {
     await call('block', { blocker: 'input' });
     assert.equal(load().terms.length, 3);
     assert.equal(loadAgentRunMeta(root, 'different').activeTask?.terms, undefined);
+    const blocked = assemble(base);
+    assert.match(JSON.stringify(blocked), /stored blocker/);
     await call('set');
-    const first = assemble(base);
+    const first = assemble(blocked);
+    assert.doesNotMatch(JSON.stringify(first), /stored blocker/);
+    assert.deepEqual(assemble(first), first);
     assert.match(JSON.stringify(first), /35-45 USD/);
     console.log('100 rounds, estimated task context delta:', estimateMessagesTokens(first) - estimateMessagesTokens(before));
     await call('set', { terms: ['남성용', '40-50 USD', 'A사 제외'] });
@@ -136,11 +140,19 @@ try {
     await call('set', { terms: [] });
     assert.doesNotMatch(JSON.stringify(assemble(changed)), /40-50 USD/);
     await call('set', { terms: ['old'] });
-    await call('set', { objective: 'other' });
+    await call('set', { objective: 'other', acceptance: 'NEW_DONE\nnext', related_paths: ['NEW_PATH'] });
     assert.equal(load().terms, undefined);
+    for (const phase of ['work', 'retry', 'final']) {
+      const text = JSON.stringify(assemble(blocked, phase));
+      assert.match(text, /NEW_DONE/);
+      assert.match(text, /NEW_PATH/);
+      assert.doesNotMatch(text, /pants|35-45 USD|stored blocker/);
+    }
     for (const action of ['cancel', 'complete']) {
       await call('set', { terms: ['previous'] });
+      const live = assemble(base);
       await call(action, { reason: 'checked' });
+      assert.doesNotMatch(JSON.stringify(assemble(live)), /pants|previous|Model-authored active task/);
       assert.equal(load().terms, undefined);
       await call('set');
       assert.equal(load().terms, undefined);

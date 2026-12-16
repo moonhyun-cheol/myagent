@@ -539,6 +539,7 @@ async function executeAgentToolInner(
               : undefined,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);
+          ctx.taskEvidence?.setTask(previous, task);
           return { label: 'active task set', output: JSON.stringify({ ok: true, activeTask: task }) };
         }
         if (!previous) {
@@ -557,19 +558,22 @@ async function executeAgentToolInner(
           return { label: 'active task blocked', output: JSON.stringify({ ok: true, activeTask: task }) };
         }
         if (action === 'complete') {
-          const evidence = ctx.getRunEvidence?.();
+          if (previous.status === 'cancelled' || previous.status === 'done') {
+            return { label: 'active task completion rejected', output: 'ERROR: task already closed; set a new task before completing more work' };
+          }
+          const evidence = ctx.taskEvidence?.snapshot();
           const mutated = (evidence?.mutatedPaths.length ?? 0) > 0;
           const completionReason = String(args.reason || '').trim();
           // File changes still need a check after the change. Work that changed no files in
           // this run (analysis, terminal/browser/database work, checking earlier changes) had
           // no way to close before and stayed reinjected every turn.
-          if (mutated && !evidence?.acceptanceOk) {
+          if (mutated && !evidence?.witness) {
             return {
               label: 'active task completion rejected',
               output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_VERIFICATION — files changed in this run but no outcome check ran after the change. Run a relevant check after the last change (read back a changed file, git_diff, diagnostics, tests, terminal, or browser), then call complete again. The task stays active; this is not a blocker.',
             };
           }
-          if (!mutated && (!completionReason || !evidence?.workToolUsed)) {
+          if (!mutated && (!completionReason || !evidence?.witness)) {
             return {
               label: 'active task completion rejected',
               output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_EVIDENCE — this run changed no files. To complete non-file work or work checked in this run, run the check first and pass reason with the outcome and its evidence. If work remains, keep the task active and continue; this is not a blocker.',
@@ -581,7 +585,8 @@ async function executeAgentToolInner(
             status: 'done',
             terms: undefined,
             blocker: undefined,
-            closeReason: completionReason || 'explicit Acceptance evidence',
+            closeReason: completionReason || 'Post-change check recorded',
+            completionEvidence: evidence?.witness,
             relatedPaths: mutated ? evidence!.mutatedPaths : previous.relatedPaths,
           };
           setSessionActiveTask(ctx.cqrRoot, ctx.sessionId, task);

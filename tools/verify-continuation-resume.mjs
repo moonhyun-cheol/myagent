@@ -2,7 +2,8 @@
 // 「이어서 진행」 resume contract: fresh per-run budget, chain cap, clear on completion,
 // host retry resumes regardless of wording, Autopilot not tied to continuation.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -17,6 +18,8 @@ const {
   loadAgentRunMeta,
   recordSessionContinuationSnapshot,
   clearSessionContinuationState,
+  agentRunMetaPath,
+  discardStoredRun,
   appendSessionReadPaths,
 } = await import('../core/dist/agent/agent-run-meta.js');
 const { buildAgentContinuationSnapshot } = await import(
@@ -85,11 +88,12 @@ assert.match(orch, /continuationRetry: attempt > 1/);
 const root = mkdtempSync(path.join(os.tmpdir(), 'cqr-resume-'));
 try {
   appendSessionReadPaths(root, 's1', ['src/a.ts']);
+  const refs = Array.from({ length: 245 }, (_, i) => `ev_${i + 1}`);
   const snap = buildAgentContinuationSnapshot({
     step: 100,
     elapsedMs: 1,
     payloadChars: 1,
-    evidenceRefs: [],
+    evidenceRefs: [...refs, ' ', ' ev_245 '],
     readPaths: ['src/a.ts'],
     mutatedPaths: [],
     resumeCount: 2,
@@ -99,6 +103,33 @@ try {
   const loaded = loadAgentRunMeta(root, 's1');
   assert.equal(loaded.continuationSnapshot?.resumeCount, 2, 'resumeCount survives normalize');
   assert.equal(loaded.continuationSnapshot?.step, 100);
+  assert.deepEqual(loaded.continuationSnapshot.evidenceRefs, refs.slice(-240), 'latest unique evidence survives reload');
+  const fp = agentRunMetaPath(root, 's1');
+  const before = readFileSync(fp, 'utf8');
+  const live = { pendingContinuation: { snapshot: snap }, continuationOwner: false, hadStoredContinuationAtStart: true };
+  const original = fs.writeFileSync;
+  try {
+    fs.writeFileSync = () => { throw Object.assign(new Error('simulated write failure'), { code: 'EIO' }); };
+    syncBuiltinESMExports();
+    assert.match(discardStoredRun(root, 's1', live), /^ERROR: .*EIO/);
+  } finally {
+    fs.writeFileSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(fp, 'utf8'), before);
+  fs.writeFileSync(fp, '{broken');
+  assert.match(discardStoredRun(root, 's1', live), /^ERROR:/);
+  assert.equal(readFileSync(fp, 'utf8'), '{broken');
+  assert.equal(live.pendingContinuation.snapshot, snap);
+  assert.equal(live.continuationOwner, false);
+  fs.writeFileSync(fp, before);
+  assert.equal(JSON.parse(discardStoredRun(root, 's1', live)).discarded, true);
+  assert.equal(live.pendingContinuation, null);
+  assert.equal(live.continuationOwner, true);
+  assert.equal(continuity.shouldKeepStoredContinuationOnTextComplete({ ...live, toolNames: ['active_task'] }), false);
+  assert.equal(loadAgentRunMeta(root, 's1').continuationSnapshot, undefined);
+  // A fresh snapshot from the discard step must also clear on normal completion.
+  recordSessionContinuationSnapshot(root, 's1', snap);
   clearSessionContinuationState(root, 's1');
   const cleared = loadAgentRunMeta(root, 's1');
   assert.equal(cleared.continuationSnapshot, undefined, 'snapshot cleared');

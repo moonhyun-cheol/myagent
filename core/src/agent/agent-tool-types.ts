@@ -51,12 +51,5 @@ export interface AgentToolContext {
    * discard_run). Returns the tool output text.
    */
   onContinuationDecision?: (action: 'resume' | 'discard') => string;
-  /** Live evidence callback used by model-authored task completion. */
-  getRunEvidence?: () => {
-    mutatedPaths: string[];
-    /** A successful model-requested tests/terminal/browser tool after mutation. */
-    acceptanceOk: boolean;
-    /** A tool other than task bookkeeping succeeded in this run (non-file completion evidence). */
-    workToolUsed?: boolean;
-  };
+  taskEvidence?: import('./task-completion-evidence.js').TaskCompletionEvidence;
 }

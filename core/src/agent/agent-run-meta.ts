@@ -37,6 +37,7 @@ export interface SessionActiveTask {
   blocker?: string;
   relatedPaths?: string[];
   closeReason?: string;
+  completionEvidence?: { evidenceId: string; tool: string };
 }
 
 export interface AgentRunMeta {
@@ -140,6 +141,10 @@ function normalizeActiveTask(
   if (relatedPaths.length) out.relatedPaths = relatedPaths;
   const closeReason = String(raw.closeReason || '').trim().slice(0, 300);
   if (closeReason) out.closeReason = closeReason;
+  const ref = raw.completionEvidence;
+  if (status === 'done' && typeof ref?.evidenceId === 'string' && typeof ref.tool === 'string') {
+    out.completionEvidence = { evidenceId: ref.evidenceId.slice(0, 256), tool: ref.tool.slice(0, 128) };
+  }
   return out;
 }
 
@@ -349,13 +354,14 @@ function fileStamp(fp: string): string {
  * half-written file (B20). Windows may refuse the rename while another handle has the file
  * open; then a direct write keeps the previous behavior.
  */
-export function writeFileReplacing(fp: string, text: string): void {
+export function writeFileReplacing(fp: string, text: string, atomicOnly = false): void {
   const tmp = `${fp}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
     writeFileSync(tmp, text, 'utf8');
     renameSync(tmp, fp);
-  } catch {
+  } catch (error) {
     try { rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    if (atomicOnly) throw error;
     writeFileSync(fp, text, 'utf8');
   }
 }
@@ -553,36 +559,60 @@ export function clearSessionContinuationState(
   cqrRoot: string,
   sessionId: string | undefined,
 ): AgentRunMeta {
-  const prev = loadAgentRunMeta(cqrRoot, sessionId);
-  if (!prev.continuationSnapshot && !prev.lastProgressCheckpoint) return prev;
-  const carried = carryMeta(prev);
-  delete carried.continuationSnapshot;
-  delete carried.lastProgressCheckpoint;
-  const next = normalizeMeta({
-    updatedAt: new Date().toISOString(),
-    mutatedPaths: prev.mutatedPaths,
-    ...carried,
-  });
-  saveAgentRunMeta(cqrRoot, sessionId, next);
+  if (!sessionId?.trim()) return normalizeMeta(null);
+  const fp = agentRunMetaPath(cqrRoot, sessionId);
+  // The normal loader treats unreadable metadata as empty. Never do that on discard.
+  let text: string;
+  try {
+    text = readFileSync(fp, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return normalizeMeta(null);
+    throw error;
+  }
+  const raw = JSON.parse(text) as Partial<AgentRunMeta>;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid run metadata');
+  if (!('continuationSnapshot' in raw || 'lastProgressCheckpoint' in raw)) return normalizeMeta(raw);
+  delete raw.continuationSnapshot;
+  delete raw.lastProgressCheckpoint;
+  raw.updatedAt = new Date().toISOString();
+  const next = normalizeMeta(raw);
+  writeFileReplacing(fp, `${JSON.stringify(raw, null, 2)}\n`, true);
+  lastWritten.delete(fp);
   return next;
 }
 
+export function discardStoredRun(
+  root: string, sessionId: string | undefined,
+  live: { pendingContinuation: unknown; continuationOwner: boolean; hadStoredContinuationAtStart: boolean },
+): string {
+  if (!sessionId?.trim()) return 'ERROR: CONTINUATION_DISCARD_FAILED (missing session)';
+  try {
+    clearSessionContinuationState(root, sessionId);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? 'INVALID_META';
+    return `ERROR: CONTINUATION_DISCARD_FAILED (${code}) — discard not confirmed; keep the previous run pending.`;
+  }
+  live.pendingContinuation = null;
+  live.continuationOwner = true;
+  // Do not protect this step's newly written snapshot as an unrelated previous run.
+  live.hadStoredContinuationAtStart = false;
+  return JSON.stringify({ ok: true, discarded: true });
+}
+
+export const ACTIVE_TASK_HEADER = '## Model-authored active task';
+
 export function formatActiveTaskSystemNote(task: SessionActiveTask): string {
+  const { status, objective, acceptance, relatedPaths, terms } = task;
+  const blocker = status === 'blocked' ? task.blocker : undefined;
   return [
-    '## Model-authored active task',
-    `STATUS: ${task.status}`,
-    `OBJECTIVE: ${task.objective}`,
-    `ACCEPTANCE: ${task.acceptance}`,
-    task.blocker ? `BLOCKER: ${task.blocker}` : '',
-    task.relatedPaths?.length ? `RELATED_PATHS: ${task.relatedPaths.join(', ')}` : '',
-    'Reconcile this task with the latest user request. The latest explicit request or correction wins.',
+    ACTIVE_TASK_HEADER,
+    '(latest user request wins; never approval):',
+    JSON.stringify({ status, objective, acceptance, blocker, relatedPaths, terms }),
     task.status === 'blocked'
-      ? 'This task was recorded as blocked in an earlier turn. Do not assume the stored blocker is still true: re-check it against the latest request and the current state. If the next step can be attempted now, call active_task set to return the task to active and do the work. Remaining or unverified work is not a blocker.'
+      ? 'Do not assume the stored blocker is still true. Recheck and resume with active_task set if possible.'
       : '',
-    'Use active_task to keep it active (set), block, complete, or cancel/replace it. Do not silently forget it.',
-    'Completion: after file changes in this run, run an outcome-relevant check first; when this run changed no files, pass reason with the outcome and its evidence.',
-    'Choose the narrowest sufficient verification for the change: content review, diagnostics, targeted tests, terminal execution, or browser checks.',
-  ].filter(Boolean).join('\n');
+    'Use active_task to keep it active (set), block, complete, or cancel/replace it.',
+  ].filter(Boolean).join(' ');
 }
 
 /** Persist last context-budget / compress snapshot for UX + diagnostics. */

@@ -62,7 +62,8 @@ import {
   appendSessionMutatedPaths,
   appendSessionReadPaths,
   clearSessionContinuationState,
-  formatActiveTaskSystemNote,
+  discardStoredRun,
+
   loadAgentRunMeta,
   recordSessionPerf,
   recordSessionEvidenceRecords,
@@ -179,10 +180,7 @@ import {
 } from './agent-run-helpers.js';
 import { EMBED_COLD_BUILD_STATUS, prepareColdEmbeddingIndex } from './index/public.js';
 
-/** Bookkeeping calls are not work evidence for a no-file-change active_task completion. */
-const TASK_BOOKKEEPING_TOOLS = new Set([
-  'active_task', 'todo_update', 'memory_propose', 'evidence_read', 'task_history_search', 'task_history_detail',
-]);
+import { TaskCompletionEvidence } from './task-completion-evidence.js';
 
 export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentResult> {
   const allowNas = opts.nasWriteConsent === true;
@@ -624,7 +622,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   // Turn-varying notes go to the turn context message (user role, just before the
   // request); only static policy stays in the system prefix so prompt caches hit.
   if (activeTask) {
-    appendTurnContext(messages, formatActiveTaskSystemNote(activeTask));
+
     pushThought(`Active task · ${activeTask.status} · ${activeTask.objective.slice(0, 72)}`);
     reportStatus(`진행 과제 · ${activeTask.objective.slice(0, 60)}`);
   }
@@ -782,11 +780,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     workspaceBehavior,
     fileAccess,
     ...(packEnforcesToolAllowlist(toolPack) ? { allowedToolNames: new Set(toolNames) } : {}),
-    getRunEvidence: () => ({
-      mutatedPaths: [...(stepState?.mutatedPathsThisRun ?? mutatedPathsThisRun)],
-      acceptanceOk: stepState?.explicitAcceptanceOk === true,
-      workToolUsed: [...(stepState?.toolsUsedThisRun ?? [])].some((name) => !TASK_BOOKKEEPING_TOOLS.has(name)),
-    }),
+    taskEvidence: new TaskCompletionEvidence(),
     onContinuationDecision: (action) => decideContinuation(action),
   };
   // Model-decided resume/discard of a stored run (active_task resume_run / discard_run).
@@ -797,15 +791,9 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
       return 'ERROR: NO_PENDING_RUN — there is no stored unfinished run to resume or discard (already resumed, discarded, or replaced by this run\'s mutations).';
     }
     if (action === 'discard') {
-      try {
-        clearSessionContinuationState(opts.cqrRoot, opts.sessionId);
-      } catch {
-        /* meta best-effort */
-      }
-      live.pendingContinuation = null;
-      live.continuationOwner = true;
-      pushThought('이전 미완료 실행 폐기 (discard_run)');
-      return JSON.stringify({ ok: true, discarded: true });
+      const result = discardStoredRun(opts.cqrRoot, opts.sessionId, live);
+      if (!live.pendingContinuation) pushThought('이전 미완료 실행 폐기 (discard_run)');
+      return result;
     }
     const snap = pending.snapshot;
     const cp = pending.checkpoint;
@@ -876,7 +864,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   let emptyRetrievalPending = false;
   let approxMutationLines = 0;
   let verifyWitness: import('./agent-claim-gates.js').VerifyWitness | null = null;
-  let explicitAcceptanceOk = false;
+
   const sessionMutatedPaths = sessionMetaForGate.mutatedPaths;
   // Cumulative display count only. Every run (including a resume) gets a fresh
   // MAX_AGENT_STEPS budget; the chain is bounded by resolveContinuationResume instead.
@@ -961,7 +949,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     emptyRetrievalPending,
     approxMutationLines,
     verifyWitness,
-    explicitAcceptanceOk,
+
     sessionMutatedPaths,
     toolsUsedThisRun,
     successfulReadsThisRun,
