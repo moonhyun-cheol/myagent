@@ -100,7 +100,7 @@ import type { AgentRunStepState } from './agent-run-step-state.js';
 import { AgentEvidenceStore, formatPriorEvidenceTurnNote } from './agent-evidence-store.js';
 import { untrustedSourceForCall } from './untrusted-content.js';
 import { formatTodoLedgerTurnNote, formatTodoLifecycleSystemNote } from './agent-todo-ledger.js';
-import { appendTurnContext } from './agent-context-assembler.js';
+import { appendTurnContext, insertPageNotice } from './agent-context-assembler.js';
 import { lastTurnContextIndex } from './agent-context-assembler.js';
 import { saveTurnContextRecord, turnContextKey } from './agent-turn-context-store.js';
 import {
@@ -764,15 +764,17 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     onRecordsChanged: (records) => recordSessionEvidenceRecords(opts.cqrRoot, opts.sessionId, records),
   });
   // After saving the cacheable replay context: page IDs belong only to this run.
+  const pageNotes: string[] = [];
   if (opts.olderHistory && toolNames.includes('evidence_read')) {
     const { olderHistoryNote } = await import('./prior-turn-pages.js');
-    appendTurnContext(messages, olderHistoryNote(evidenceStore, opts.olderHistory));
+    pageNotes.push(olderHistoryNote(evidenceStore, opts.olderHistory));
   }
   if (foldedUsers.length) {
     const { foldedUserNote } = await import('./prior-turn-pages.js');
-    appendTurnContext(messages, foldedUserNote(evidenceStore, foldedUsers));
+    pageNotes.push(foldedUserNote(evidenceStore, foldedUsers));
     foldedUsers.length = 0;
   }
+  insertPageNotice(messages, pageNotes);
   const toolCtx: AgentToolContext = {
     onToolActivity: opts.onToolActivity,
     browserSession,

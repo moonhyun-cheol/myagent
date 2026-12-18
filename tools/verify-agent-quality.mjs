@@ -55,7 +55,7 @@ for (const [name, baseline] of Object.entries({
 }
 reportSize('files+browser', JSON.stringify(getCodeAgentToolsForPack('files+browser', true, process.cwd())).length, 44232);
 // responses-request-boundary already runs verify-openai-reasoning-summary on its isolated build.
-for (const name of ['pending-effect','provider-retry-policy','openrouter-chat-policy',
+for (const name of ['search-names','pending-effect','provider-retry-policy','openrouter-chat-policy',
   'system-instructions','prompt-hotfix','tool-catalog-size', 'token-efficiency', 'context-assembler', 'history-compress',
   'task-ledger', 'task-completion-evidence', 'continuation-resume', 'responses-request-boundary',
   'responses-vault', 'approval-auto-review', 'approval-policy', 'llm-usage', 'llm-usage-purpose', 'llm-usage-sqlite']) {

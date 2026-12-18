@@ -231,7 +231,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'list_directory',
       description:
-        'List directory entries to discover paths (default "."); use search_files for text.',
+        'List one directory (default "."); use search_files with target for recursive name lookup.',
       parameters: {
         type: 'object',
         properties: {
@@ -411,11 +411,12 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'search_files',
       description:
-        'Find text or regex via rg or fallback index/walk. Partial coverage cannot establish absence. Default: workspace root; absolute/UNC allowed.',
+        'Search file contents (default) or recursively find file/folder names. Partial coverage cannot establish absence. Absolute/UNC allowed.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query (substring / tokens, or regex if regex=true)' },
+          target: { type: 'string', enum: ['content', 'file_name', 'folder_name'], description: 'Names: literal case-insensitive substring, no regex.' },
           path: {
             type: 'string',
             description: 'Optional relative or absolute/UNC directory to search (default ".")',

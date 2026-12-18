@@ -3,11 +3,57 @@
  * else a lightweight in-memory token index (FTS-like) with substring fallback.
  */
 import { spawnSync } from 'node:child_process';
+import { opendir } from 'node:fs/promises';
 import { TOOL_LIMITS } from '../runtime/limits-ledger.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolveDevWorkspaceReadPath } from '../security/dev-workspace-guard.js';
 import { currentToolSignal, spawnToolProcess, yieldToEventLoop } from './tool-process.js';
+
+/** Literal basename lookup. Never read file bodies or follow directory links. */
+export async function searchWorkspaceNames(root: string, rel: string, query: string,
+  target: 'file_name' | 'folder_name', signal?: AbortSignal) {
+  const base = resolveDevWorkspaceReadPath(root, rel);
+  const needle = query.toLowerCase();
+  const pending = [base];
+  const hits: string[] = [];
+  const skipped = { excluded: 0, links: 0, inaccessible: 0 };
+  const deadline = Date.now() + SEARCH_WALK_TIME_LIMIT_MS;
+  let scanned = 0;
+  let stop: 'timeout' | 'hit_limit' | 'entry_limit' | null = null;
+  function check() {
+    if (signal?.aborted) throw new SearchAbortedError();
+    if (Date.now() >= deadline) stop = 'timeout';
+    else if (scanned >= INDEX_MAX_ENTRIES) stop = 'entry_limit';
+    return stop !== null;
+  }
+  while (pending.length && !check()) {
+    const dir = pending.pop()!;
+    try {
+      for await (const entry of await opendir(dir)) {
+        if (check()) break;
+        scanned++;
+        if (entry.isSymbolicLink()) { skipped.links++; continue; }
+        if (skipWalkEntry(entry.name)) { skipped.excluded++; continue; }
+        const full = path.join(dir, entry.name);
+        const folder = entry.isDirectory();
+        const match = (target === 'folder_name' ? folder : entry.isFile()) && entry.name.toLowerCase().includes(needle);
+        if (!folder && !match) continue;
+        try { resolveDevWorkspaceReadPath(root, full); }
+        catch { skipped.inaccessible++; continue; }
+        if (folder) pending.push(full);
+        if (!match) continue;
+        hits.push(path.isAbsolute(rel.trim()) ? full : path.relative(root, full));
+        if (hits.length >= MAX_HITS) { stop = 'hit_limit'; break; }
+      }
+    } catch (error) {
+      if (error instanceof SearchAbortedError || dir === base) throw error;
+      skipped.inaccessible++;
+    }
+    if (stop) break;
+  }
+  return { target, path: rel, partial: !!stop || Object.values(skipped).some(Boolean), stop, skipped, scanned, hits };
+}
 
 const MAX_HITS = 50;
 const MAX_READ_BYTES = 200_000;

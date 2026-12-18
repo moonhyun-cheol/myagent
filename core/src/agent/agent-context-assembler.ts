@@ -64,6 +64,19 @@ function isCurrentRequest(message: RequestMessage): boolean {
 
 
 const CONTEXT_VIEW_PREFIX = '## Runtime context view';
+// Run-only page handles must not change the replayable context or become user history.
+const pageKey = Symbol('runPages');
+function isPageNotice(message: ChatMessage & { [pageKey]?: true }): boolean {
+  return message[pageKey] === true;
+}
+export function insertPageNotice(messages: ChatMessage[], sections: string[]): void {
+  const text = sections.filter(s => s.trim()).join('\n\n');
+  if (!text) return;
+  const at = messages.findIndex(isCurrentRequest);
+  const notice = { role: 'user' as const, [pageKey]: true,
+    content: `Runtime update (not a user request):\n${text}` };
+  messages.splice(at >= 0 ? at : Math.max(0, messages.length - 1), 0, notice);
+}
 /**
  * Per-turn dynamic context (query-dependent workspace snapshot, active task, TODO
  * ledger, topic manifest, continuity). Lives as one user-role message right before
@@ -412,7 +425,8 @@ export function prepareAgentContextForRequest(
   const prior = at < 0 ? refreshed : refreshed.slice(0, at);
   const historyLimit = 4_000;
   const store = input.canReadPrior ? input.evidenceStore : undefined;
-  const plain = recentPlainMessages(prior, Infinity, true);
+  const pages = prior.filter(isPageNotice);
+  const plain = recentPlainMessages(prior.filter(m => !isPageNotice(m)), Infinity, true);
   const history = plain.slice(-Math.max(2, rounds * 2)).map(m => {
     if (m.role !== 'user') return m;
     const text = chatContentToText(m.content);
@@ -461,6 +475,7 @@ export function prepareAgentContextForRequest(
     estimateMessagesTokens(systemMessages)
     + (workspaceContext ? estimateMessagesTokens([workspaceContext]) : 0)
     + (turnContext ? estimateMessagesTokens([turnContext]) : 0)
+    + (pages.length ? estimateMessagesTokens(pages) : 0)
     + requestTokensOnly
     + estimateMessagesTokens(history)
     + estimateMessagesTokens(followup)
@@ -589,6 +604,7 @@ export function prepareAgentContextForRequest(
     ...history,
     viewMessage,
     ...(turnContext ? [turnContext] : []),
+    ...pages,
     request,
     ...followup,
   ];

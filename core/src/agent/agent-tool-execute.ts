@@ -2,6 +2,7 @@
  * Tool execution for the code agent (split from tools.ts).
  */
 import { randomUUID as newWorkId } from 'node:crypto';
+import { searchWorkspaceNames } from './workspace-search.js';
 import {
   editWorkspaceFile,
   listWorkspaceDirectory,
@@ -939,6 +940,14 @@ async function executeAgentToolInner(
         const regex = args.regex === true;
         let found: Awaited<ReturnType<typeof searchWorkspaceFilesAsync>>;
         try {
+          const target = args.target ?? 'content';
+          if (target !== 'content') {
+            if ((target !== 'file_name' && target !== 'folder_name') || regex || !query.trim()) {
+              return { label: 'search', output: JSON.stringify({ ok: false, error: 'Use content, file_name or folder_name. Names require a nonempty literal query without regex.' }) };
+            }
+            const result = await searchWorkspaceNames(workspaceRoot, rel, query, target, ctx?.signal);
+            return { label: `${target} "${query}"`, output: JSON.stringify(result) };
+          }
           found = await searchWorkspaceFilesAsync(workspaceRoot, query, rel, guard, { regex, signal: ctx?.signal });
         } catch (error) {
           if ((error as { code?: unknown })?.code === 'SEARCH_ABORTED') {

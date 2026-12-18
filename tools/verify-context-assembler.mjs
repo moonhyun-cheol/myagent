@@ -58,6 +58,20 @@ try {
       messages, activeTask, pendingEffects, phase, userMessage:'question', evidenceStore:store,
     }).messages;
     const base = run([{role:'system',content:'test'}, {role:'user',content:'question'}]);
+    {
+      const { formatTurnContextMessage, insertPageNotice, currentRequestMessage } = await import('../core/dist/agent/agent-context-assembler.js');
+      const stable = formatTurnContextMessage(['stable']);
+      const replay = wire([stable]);
+      let messages = [stable, currentRequestMessage('question')];
+      insertPageNotice(messages, ['prior_db_test', 'folded_test']);
+      for (const phase of ['work','retry','final']) {
+        messages = run(messages, undefined, '', phase);
+        assert.equal(messages.at(-1).content, 'question');
+        assert.equal(messages.filter(m => m.content.includes('prior_db_test')).length, 1);
+        assert.match(messages.at(-2).content, /folded_test/);
+        assert.deepEqual(wire([messages.at(-3)]), replay);
+      }
+    }
     assert.doesNotMatch(JSON.stringify(base), /todo_update/, 'do not invent TODO capability');
     const { formatTodoLifecycleSystemNote } = await import('../core/dist/agent/agent-todo-ledger.js');
     const offered = [{role:'system',content:formatTodoLifecycleSystemNote()},...base];
