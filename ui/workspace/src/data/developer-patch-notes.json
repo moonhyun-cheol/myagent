@@ -1,6 +1,7 @@
 {
   "schema": "my-agent-developer-patch-notes/v1",
   "notes": [
+    {"id":"retain-work-criteria","status":"development","title":"작업을 이어갈 때 완료 기준 유지","detail":"완료 기준 목록이 비어 있어도 기존 기준을 유지하고 작업을 이어갑니다. 사용자 결정의 인용이 맞지 않으면 어느 항목을 고쳐야 하는지 AI에 알려줍니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-tool-execute.ts","core/src/agent/task-decision-source.ts"]},
     {"id":"inspect-before-overwrite","status":"development","title":"새 파일 작성 시 기존 파일 보호","detail":"폴더만 확인한 상태에서 같은 이름의 파일을 덮어쓰지 않습니다. 기존 파일을 수정하려면 먼저 원본을 확인하도록 했습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/tool-read-gate.ts","core/src/agent/agent-run-step-loop.ts"]},
     {"id":"completion-proof-feedback","status":"development","title":"작업 완료 근거 확인 개선","detail":"완료 근거가 맞지 않으면 AI에 해당 항목과 이유를 알려줍니다. 더 이상 유효하지 않은 파일 확인 결과로 작업이 끝나지 않도록 했습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/task-completion-evidence.ts","core/src/agent/agent-tool-execute.ts"]},
     {"id":"continue-active-work","status":"development","title":"진행 중인 작업 바로 이어가기","detail":"작업 내용이 그대로라면 AI가 같은 작업을 다시 등록하지 않고 다음 단계부터 진행하도록 안내합니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-run-meta.ts","core/src/agent/agent-tool-definitions.ts"]},

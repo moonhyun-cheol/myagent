@@ -109,8 +109,11 @@ try {
     assert.ok(JSON.stringify(result.messages).includes(proposal));
     assert.ok(JSON.stringify(result.messages).includes('2번 진행'));
   }
+  const beforeInvalid = current();
   for (const change of [{ user: proposal }, { proposal: 'not proposed' }, { term: '90d' }]) {
-    assert.match(await invoke({ ...choice, sources: [{ ...choice.sources[0], ...change }] }), /ERROR/);
+    const error = await invoke({ ...choice, sources: [{ ...choice.sources[0], ...change }] });
+    assert.ok(error.includes(`ERROR: sources: #1.${Object.keys(change)[0]}`), error);
+    assert.deepEqual(current(), beforeInvalid);
   }
   await invoke({ action: 'block', blocker: 'missing input' });
   assert.equal(current().sources[0].proposal, proposal);
@@ -177,7 +180,25 @@ try {
   assert.match(await invoke(rename), /no open task/);
   assert.match(await invoke({ action: 'block', blocker: 'test' }), /closed task/);
   assert.equal(current().status, 'cancelled');
-  await set('A');
+  const empty = { action: 'set', objective: 'A', acceptance: 'check', criteria: [] };
+  assert.ok(JSON.parse(await invoke(empty)).ok);
+  assert.equal(current().criteria, undefined);
+  const pair = ['first', 'second'];
+  assert.ok(JSON.parse(await invoke({ ...empty, criteria: pair })).ok);
+  const pairId = current().workId;
+  for (const relation of [undefined, 'continue']) {
+    assert.ok(JSON.parse(await invoke({ ...empty, relation })).ok);
+    assert.equal(current().workId, pairId);
+    assert.deepEqual(current().criteria, pair);
+  }
+  assert.match(await finish(), /REQUIRES_PROOFS/);
+  for (const criteria of [['one'], ['x', 'x'], [' ', 'two'], '']) {
+    assert.match(await invoke({ ...empty, criteria }), /ERROR/);
+    assert.deepEqual(current().criteria, pair);
+  }
+  assert.ok(JSON.parse(await invoke({ ...empty, relation: 'new' })).ok);
+  assert.notEqual(current().workId, pairId);
+  assert.equal(current().criteria, undefined);
   observe('edit_file', 'ok', ['a.ts']);
   observe('run_tests');
   await set('B');

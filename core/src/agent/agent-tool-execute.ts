@@ -544,16 +544,18 @@ async function executeAgentToolInner(
             return { label: 'active task', output: 'ERROR: no open task to continue; set a new task' };
           }
           const parent = relation === 'continue' || (relation == null && open?.objective === objective) ? open : null;
-          const criteria = args.criteria == null ? parent?.criteria : normalizeTaskTerms(args.criteria);
-          if (args.criteria != null && (!Array.isArray(args.criteria) || !criteria || criteria.length < 2 || criteria.length !== args.criteria.length)) {
+          const omitted = args.criteria == null || (Array.isArray(args.criteria) && args.criteria.length === 0);
+          const criteria = omitted ? parent?.criteria : normalizeTaskTerms(args.criteria);
+          if (!omitted && (!Array.isArray(args.criteria) || !criteria || criteria.length < 2 || criteria.length !== args.criteria.length)) {
             return { label: 'active task', output: 'ERROR: supply 2-8 distinct criteria (160 chars each) or omit; task unchanged' };
           }
           const terms = args.terms == null
             ? parent?.terms ?? []
             : normalizeTaskTerms(args.terms);
           if (!terms) return { label: 'active task', output: 'ERROR: terms must be up to 8 nonempty strings of at most 160 characters each; task unchanged' };
-          const sources = decisionSources(terms, args.sources, parent?.sources ?? [], ctx.decisionTurn);
-          if (!sources) return { label: 'active task', output: 'ERROR: sources must match distinct terms and exact current user / preceding assistant excerpts (160 chars max). Omit unavailable citations; task unchanged.' };
+          let issue = '';
+          const sources = decisionSources(terms, args.sources, parent?.sources ?? [], ctx.decisionTurn, false, message => { issue = message; });
+          if (!sources) return { label: 'active task', output: `ERROR: sources: ${issue}. Omit unavailable citations; task unchanged.` };
           const task: SessionActiveTask = {
             workId: parent?.workId ?? newWorkId(),
             criteria: criteria ?? undefined,
