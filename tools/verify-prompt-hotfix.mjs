@@ -40,7 +40,10 @@ try {
   assert.doesNotMatch(defs, /may be blocked\/deferred|'Current blocker; required for block'/);
   const task = { updatedAt: 'x', status: 'blocked', objective: 'o', acceptance: 'a', blocker: '구현 미완료' };
   assert.match(formatActiveTaskSystemNote(task), /Do not assume the stored blocker is still true/);
-  assert.match(formatActiveTaskSystemNote(task), /keep it active \(set\)/);
+  assert.match(formatActiveTaskSystemNote(task), /resume with active_task set/);
+  assert.doesNotMatch(formatActiveTaskSystemNote(task), /without another set/);
+  assert.match(formatActiveTaskSystemNote({ ...task, status: 'active' }), /without another set/);
+  assert.match(defs, /set first alongside independent initial reads/);
   assert.doesNotMatch(formatActiveTaskSystemNote({ ...task, status: 'active', blocker: undefined }), /stored blocker/);
 
   // 3) Completion: file changes still need a check; non-file work needs reason + real work.
@@ -50,6 +53,28 @@ try {
   })).output;
   const reset = () => setSessionActiveTask(ws, 'hotfix', { updatedAt: 'x', status: 'active', objective: 'o', acceptance: 'a' });
   const status = () => loadAgentRunMeta(ws, 'hotfix').activeTask?.status;
+
+  // New run, same persisted task: no repeat set, no carry-over of proof IDs.
+  const { TaskCompletionEvidence } = await import('../core/dist/agent/task-completion-evidence.js');
+  const invoke = async (args, taskEvidence) => (await executeAgentTool(ws, call(args), {}, {
+    cqrRoot: ws, sessionId: 'hotfix', taskEvidence,
+  })).output;
+  const first = new TaskCompletionEvidence();
+  const read = (ledger, evidenceId) => ledger.observe({ tool: 'read_file', evidenceId, ok: true }, 'a.ts', [], true);
+  assert.match(await invoke({ action: 'set', objective: 'inspect', acceptance: 'check source', relation: 'new' }, first), /"ok":true/);
+  const workId = loadAgentRunMeta(ws, 'hotfix').activeTask.workId;
+  assert.ok(workId);
+  read(first, 'ev_initial');
+  assert.equal(first.snapshot().witness.evidenceId, 'ev_initial');
+  const next = new TaskCompletionEvidence();
+  const finish = { action: 'complete', reason: 'source checked' };
+  assert.match(await invoke(finish, next), /REQUIRES_EVIDENCE/);
+  read(next, 'ev_current');
+  assert.match(await invoke(finish, next), /"ok":true/);
+  const closed = loadAgentRunMeta(ws, 'hotfix').activeTask;
+  assert.equal(closed.workId, workId);
+  assert.equal(closed.status, 'done');
+  assert.equal(closed.completionEvidence.evidenceId, 'ev_current');
 
   reset();
   assert.match(await run({ action: 'complete' }, { mutatedPaths: ['a.ts'], acceptanceOk: false, workToolUsed: true }),

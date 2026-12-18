@@ -1,6 +1,7 @@
 {
   "schema": "my-agent-developer-patch-notes/v1",
   "notes": [
+    {"id":"continue-active-work","status":"development","title":"진행 중인 작업 바로 이어가기","detail":"작업 내용이 그대로라면 AI가 같은 작업을 다시 등록하지 않고 다음 단계부터 진행하도록 안내합니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-run-meta.ts","core/src/agent/agent-tool-definitions.ts"]},
     {"id":"confirmed-work-checks","status":"development","title":"파일 확인과 검증 기록 정확도 개선","detail":"파일이나 폴더 조회에 실패하면 확인한 것으로 처리하지 않습니다. 실행 전에 거부된 명령 때문에 이전 검증 결과가 사라지지 않도록 했습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-run-step-loop.ts","core/src/agent/tool-read-gate.ts","core/src/agent/task-completion-evidence.ts"]},
     {"id":"terminal-validation-refusal","status":"development","title":"실행 전에 거부된 명령 구분","detail":"경로 제한 등으로 터미널 명령이 시작되지 않았을 때는 실행 결과를 다시 확인하라고 요청하지 않습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/run-terminal.ts","core/src/agent/agent-tool-result.ts"]},
     {"id":"retry-context-refresh","status":"development","title":"다시 시도한 질문의 참고 자료 구분","detail":"질문을 다시 처리할 때 새 참고 자료가 너무 커서 저장되지 않아도, 다음 대화에서 이전 시도의 자료를 대신 사용하지 않도록 했습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-turn-context-store.ts"]},

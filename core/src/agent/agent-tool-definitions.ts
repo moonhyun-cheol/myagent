@@ -77,7 +77,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'active_task',
       description:
-        'Persist one multi-step task across turns. Set to start, continue unfinished work or resume a blocked task. Never infer tasks from keywords. Cancel/replace on user redirection. Block only when the next step is impossible now, not for remaining work or verification. Complete only when acceptance is met. After edits verify the outcome (readback, diff, diagnostics, tests, terminal or browser). For an interrupted run use resume_run to restore state and unchanged-file reads or discard_run if obsolete.',
+        'Persist one multi-step task across turns. Set to start, update or resume a blocked task; skip set for unchanged active work. When supported, request set first alongside independent initial reads. Never infer tasks from keywords. Cancel/replace on user redirection. Block only when the next step is impossible now, not for remaining work or verification. Complete only when acceptance is met. After edits verify the outcome (readback, diff, diagnostics, tests, terminal or browser). For an interrupted run use resume_run to restore state and unchanged-file reads or discard_run if obsolete.',
       parameters: {
         type: 'object',
         properties: {

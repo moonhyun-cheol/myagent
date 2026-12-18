@@ -665,8 +665,8 @@ export function formatActiveTaskSystemNote(task: SessionActiveTask): string {
     JSON.stringify({ status, objective, acceptance, criteria: task.criteria, blocker, relatedPaths, terms, quotedData: task.sources }),
     task.status === 'blocked'
       ? 'Do not assume the stored blocker is still true. Recheck and resume with active_task set if possible.'
-      : '',
-    'Use active_task to keep it active (set), block, complete, or cancel/replace it.',
+      : 'Continue unchanged active work without another set.',
+    'Use active_task for changes, block, complete or cancel/replace.',
   ].filter(Boolean).join(' ');
 }
 
