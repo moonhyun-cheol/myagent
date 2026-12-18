@@ -1,6 +1,7 @@
 {
   "schema": "my-agent-developer-patch-notes/v1",
   "notes": [
+    {"id":"runtime-reference-boundary","status":"development","title":"질문과 참고 자료 구분하기","detail":"AI에게 자동으로 보내는 참고 자료가 어디서 끝나는지 표시하고, 이전 작업 목록에서 반복되는 날짜는 한 번만 보여 줍니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-context-assembler.ts","core/src/agent/agent-evidence-store.ts"]},
     {"id":"automatic-search-relevance","status":"development","title":"짧은 질문에 무관한 참고 파일 줄이기","detail":"짧게 질문했을 때 작업 폴더에서 AI에게 자동으로 보여 줄 파일을 더 신중하게 고릅니다. AI가 직접 검색할 수 있는 범위는 그대로입니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/index/agent-embedding-index.ts"]},
     {"id":"preserve-intent","status":"development","title":"검토 중인 의견과 확정 사항 구분","detail":"대화를 요약할 때 후보로 남겨 둔 의견과 실제로 진행해 달라는 요청을 구분하도록 했습니다. 번역하거나 쉽게 풀어 쓸 때도 원문의 조건을 유지하고 없던 약속을 덧붙이지 않도록 했습니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/agent-run-helpers.ts"]},
     {"id":"search-by-name","status":"development","title":"파일명·폴더명으로 찾기","detail":"상품 코드처럼 이름에 들어간 글자로 하위 폴더나 파일을 찾을 수 있습니다. 검색에서 빠진 항목이 있으면 결과와 함께 표시합니다.","area":"agent","created_at":"2026-12-18","release":{"version":null,"update_sequence":null},"source_paths":["core/src/agent/workspace-search.ts","core/src/agent/agent-tool-execute.ts"]},

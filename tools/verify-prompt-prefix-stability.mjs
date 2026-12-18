@@ -12,7 +12,7 @@ const { prepareAgentContextForRequest, appendTurnContext, isTurnContextMessage }
   '../core/dist/agent/agent-context-assembler.js'
 );
 const { AgentEvidenceStore } = await import('../core/dist/agent/agent-evidence-store.js');
-const { formatTodoLedgerTurnNote } = await import('../core/dist/agent/agent-todo-ledger.js');
+const { formatTodoLedgerTurnNote, formatTodoLifecycleSystemNote } = await import('../core/dist/agent/agent-todo-ledger.js');
 
 const systemOf = (messages) => messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
 
@@ -77,6 +77,9 @@ try {
   assert.match(String(a.find(isTurnContextMessage).content), /TODO ledger \(turn start\)/);
   assert.equal(a.filter(isTurnContextMessage).length, 1, 'sections merge into one turn context message');
 
+  // Match agent-run-loop with both TODO and evidence tools enabled.
+  assert.ok(!a.some(m => m.role === 'system' && String(m.content).startsWith('## TODO')));
+  a.splice(a.findIndex(m => m.role !== 'system'), 0, { role: 'system', content: formatTodoLifecycleSystemNote() });
   const store = new AgentEvidenceStore({ cqrRoot: ws, runId: 'prefix-verify' });
   const ledger = (n) => ({
     version: 1,

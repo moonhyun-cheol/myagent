@@ -60,7 +60,14 @@ try {
     const base = run([{role:'system',content:'test'}, {role:'user',content:'question'}]);
     {
       const { formatTurnContextMessage, insertPageNotice, currentRequestMessage } = await import('../core/dist/agent/agent-context-assembler.js');
+      const { appendTurnContext } = await import('../core/dist/agent/agent-context-assembler.js');
       const stable = formatTurnContextMessage(['stable']);
+      const probe = [stable, currentRequestMessage('notes.txt')];
+      appendTurnContext(probe, 'test');
+      appendTurnContext(probe, 'more');
+      assert.ok(probe[0].content.endsWith('stable\n\ntest\n\nmore\n\n[End of runtime context]'));
+      assert.equal(probe[1].content, 'notes.txt');
+      assert.ok(stable.content.endsWith('stable\n\n[End of runtime context]'));
       const replay = wire([stable]);
       let messages = [stable, currentRequestMessage('question')];
       insertPageNotice(messages, ['prior_db_test', 'folded_test']);

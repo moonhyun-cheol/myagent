@@ -184,6 +184,10 @@ export function formatPriorEvidenceTurnNote(records: EvidenceRecord[] | undefine
     .sort((a, b) => a.at.localeCompare(b.at));
   if (!usable.length) return '';
   const recent = usable.slice(-max);
+  // Share only an unambiguous UTC date. Keep full timestamps across midnight.
+  const date = recent[0].at.slice(0, 10);
+  const sharedDate = recent.length > 1 && recent.every(r =>
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(r.at) && r.at.startsWith(date));
   const line = (r: EvidenceRecord): string => {
     const raw = r.source?.path ?? r.args.path ?? r.args.query ?? r.args.command ?? r.args.url;
     const text = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
@@ -193,12 +197,12 @@ export function formatPriorEvidenceTurnNote(records: EvidenceRecord[] | undefine
       `- ${r.evidenceId}`,
       r.tool,
       label ? `${label}${range ? ` L${range.start}-${range.end}` : ''}` : '',
-      r.at,
+      sharedDate ? r.at.slice(11) : r.at,
     ].filter(Boolean).join(' · ');
   };
   return [
-    '### Stored evidence from earlier runs in this session (index only)',
-    'Open a body with evidence_read. A stored file read stays valid while that file is unchanged; read again after edits or when freshness matters.',
+    `### Prior evidence (session index)${sharedDate ? ` · ${date} UTC` : ''}`,
+    'Open via evidence_read. Reuse unchanged reads; recheck after edits or for freshness.',
     ...recent.map(line),
     usable.length > recent.length ? `(${usable.length - recent.length} older entries not listed)` : '',
   ].filter(Boolean).join('\n');

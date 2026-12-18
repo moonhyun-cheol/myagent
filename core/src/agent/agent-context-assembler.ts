@@ -114,6 +114,8 @@ export function lastTurnContextIndex(messages: ChatMessage[]): number {
   return -1;
 }
 
+const TURN_END = '\n\n[End of runtime context]';
+
 export function formatTurnContextMessage(sections: string[]): ChatMessage | null {
   const body = sections.map((section) => section.trim()).filter(Boolean);
   if (!body.length) return null;
@@ -122,7 +124,7 @@ export function formatTurnContextMessage(sections: string[]): ChatMessage | null
     content: [
       `${TURN_CONTEXT_PREFIX} (runtime-provided for this request; not written by the user)`,
       ...body,
-    ].join('\n\n'),
+    ].join('\n\n') + TURN_END,
   };
 }
 
@@ -134,7 +136,9 @@ export function appendTurnContext(messages: ChatMessage[], section: string): voi
   const existing = lastTurnContextIndex(messages);
   if (existing >= 0) {
     const current = messages[existing];
-    messages[existing] = { ...current, content: `${String(current.content)}\n\n${text}` };
+    const original = String(current.content);
+    const body = original.endsWith(TURN_END) ? original.slice(0, -TURN_END.length) : original;
+    messages[existing] = { ...current, content: `${body}\n\n${text}${TURN_END}` };
     return;
   }
   const created = formatTurnContextMessage([text]);

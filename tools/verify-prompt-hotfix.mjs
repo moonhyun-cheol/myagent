@@ -96,6 +96,12 @@ try {
   assert.equal(many.split('\n').filter((l) => l.startsWith('- ')).length, 8, 'index is capped');
   assert.match(many, /ev_r_30/);
   assert.match(many, /22 older entries not listed/);
+  assert.equal(many.match(/2026-01-01/g)?.length, 1);
+  for (let i = 23; i <= 30; i++) {
+    assert.ok(many.includes(`ev_r_${i} · read_file · src/f${i}.ts L1-40 · 00:00:${i}.000Z`));
+  }
+  const midnight = formatPriorEvidenceTurnNote([rec(1), rec(2, { at: '2026-01-02T00:00:00.001Z' })]);
+  assert.ok(midnight.includes(rec(1).at) && midnight.includes('2026-01-02T00:00:00.001Z'));
 
   // 5) Auto pre-search: plain Korean sentence words are not queries; quoted text and identifiers are.
   assert.deepEqual(indexQueryCandidatesFromMessage('이런거 왜에도 제품으 답변 퀄리티에 영향을 주는 이슈들을 점검해줘'), []);
