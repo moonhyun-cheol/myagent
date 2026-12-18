@@ -757,6 +757,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
 
     const toolCalls = result.tool_calls.map((call) => normalizeToolCall(call as AgentToolCall));
+    const priorReads = state.readGate.priorReads();
     const batchToolCtx = {
       ...state.toolCtx,
       activityGroupId: `model-tool-batch:${toolCalls[0]?.id ?? state.steps}`,
@@ -1077,8 +1078,8 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       }
 
       const autoHealEvidenceNotes: string[] = [];
-      let readBlock = state.readGate.assertCanMutate(execCall.function.name, args);
-      if (readBlock && state.readBeforeWriteAutoHeals < 2) {
+      let readBlock = state.readGate.assertCanMutate(execCall.function.name, args, priorReads);
+      if (readBlock?.startsWith('ERROR: read_before_write') && state.readBeforeWriteAutoHeals < 2) {
         const missing = unreadPathsFromReadBeforeWriteError(readBlock);
         const needsParentList =
           /list_directory|brand-new|parent folder/i.test(readBlock)
@@ -1131,7 +1132,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               }
             }
           }
-          const autoReads: AgentToolCall[] = missing.slice(0, 4).map((p, i) => ({
+          const autoReads: AgentToolCall[] = (needsParentList ? [] : missing.slice(0, 4)).map((p, i) => ({
             id: `auto_read_${state.steps}_${i}`,
             type: 'function',
             function: {
@@ -1165,7 +1166,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               recordToolEvidence(state, readCall, `ERROR: auto_read_failed\n${msg}`);
             }
           }
-          readBlock = state.readGate.assertCanMutate(execCall.function.name, args);
+          readBlock = state.readGate.assertCanMutate(execCall.function.name, args, priorReads);
         }
       }
       if (readBlock) {
@@ -1324,6 +1325,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         } else {
           const execResult = await executeAgentTool(state.opts.workspaceRoot, execCall, state.guard, {
             ...batchToolCtx,
+            createOnly: execCall.function.name === 'write_file' && !priorReads.has(WorkspaceReadGate.normalizeRel(String(args.path ?? ''))),
             approvedTerminalCommand,
           });
           output = execResult.output;

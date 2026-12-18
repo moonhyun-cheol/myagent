@@ -10,6 +10,38 @@ import { agentHistoryWindow } from '../core/dist/chat/agent-history-window.js';
 import { agentToolOutputOk, executionStatus } from '../core/dist/agent/agent-tool-result.js';
 import { WorkspaceReadGate } from '../core/dist/agent/tool-read-gate.js';
 
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prior-read-'));
+  try {
+    const gate = new WorkspaceReadGate();
+    const file = 'original file.txt';
+    const target = { path: file };
+    const prior = gate.priorReads();
+    gate.noteListDirectory('.');
+    const add = { action: 'add', path: 'second.txt', content: 'two' };
+    const mixed = { files: [add, { ...target, edits: [{ old_text: 'one', new_text: 'edited' }] }] };
+    const invoke = async (name, args, createOnly = false) => (await executeAgentTool(root,
+      { id: 'fixture', type: 'function', function: { name, arguments: JSON.stringify(args) } }, {}, { createOnly })).output;
+    assert.equal(gate.assertCanMutate('write_file', target, prior), null);
+    assert.ok(agentToolOutputOk(await invoke('write_file', { ...target, content: 'one' }, true)));
+    gate.observeResult('read_file', file, false);
+    assert.match(gate.assertCanMutate('edit_file', target), /original_required/);
+    gate.noteReadFile(file);
+    assert.match(gate.assertCanMutate('edit_file', target, prior), /original_required/);
+    assert.match(gate.assertCanMutate('apply_patch', mixed, prior), /original_required/);
+    assert.match(gate.assertCanMutate('apply_patch', { patch: `*** Begin Patch\n*** Delete File: ${file}\n*** End Patch` }, prior), /original_required/);
+    assert.match(await invoke('write_file', { ...target, content: 'bad', createOnly: false }, true), /original_required/);
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), 'one');
+    assert.equal(gate.assertCanMutate('edit_file', target), null);
+    assert.equal(gate.assertCanMutate('apply_patch', mixed), null);
+    assert.ok(agentToolOutputOk(await invoke('apply_patch', mixed)));
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), 'edited');
+    assert.equal(fs.readFileSync(path.join(root, add.path), 'utf8'), 'two');
+    assert.ok(!agentToolOutputOk(await invoke('apply_patch', { files: [{ ...add, content: 'bad' }] })));
+    assert.equal(fs.readFileSync(path.join(root, add.path), 'utf8'), 'two');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
 for (const tool of ['read_file', 'write_file', 'edit_file', 'list_directory']) {
   const gate = new WorkspaceReadGate();
   const target = { path: 'dir/example.txt' };
@@ -36,6 +68,15 @@ for (const tool of ['read_file', 'write_file', 'edit_file', 'list_directory']) {
   e.observe({tool, evidenceId:'failed', ok:false}, null, [], false);
   assert.equal(e.snapshot().witness, undefined);
   assert.equal(e.link(criteria, criteria), undefined);
+  assert.match(e.resolveLinks(criteria, criteria).issue, /#2: superseded/);
+  e.observe({tool:'read_file', evidenceId:'x', ok:true}, 'x', [], true);
+  e.observe({tool:'read_file', evidenceId:'missing', ok:false}, 'other', [], false);
+  assert.equal(e.snapshot().witness, undefined);
+  assert.equal(e.link(criteria, ['diff', 'x']), undefined);
+  e.observe({tool, evidenceId:'new', ok:true}, null, [], true);
+  assert.equal(e.link(criteria, ['diff', 'new']).length, 2);
+  e.setTask(null, {objective:'new'});
+  assert.match(e.resolveLinks(criteria, criteria).issue, /#1: not eligible/);
 }
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-evidence-'));
@@ -184,6 +225,10 @@ try {
   observe('edit_file', 'ok', ['a.ts']);
   const types = observe('run_diagnostics');
   const dir = observe('list_directory');
+  assert.match(await close(types), /Expected 2 proof IDs/);
+  assert.match(await close(types, types), /#2: duplicate/);
+  assert.match(await close(stale, types), /#1: predates/);
+  assert.match(await close('invented', types), /#1: not eligible/);
   assert.match(await close(dir, observe('list_directory')), /REQUIRES_PROOFS/);
   for (const ids of [[], [types], [types, types], [stale, types], [latest, types], ['invented', types]]) {
     assert.match(await close(...ids), /REQUIRES_PROOFS/);
@@ -192,7 +237,7 @@ try {
   const oldTest = observe('run_tests');
   observe('run_tests', 'ERROR: failed');
   observe('git_diff');
-  assert.match(await close(oldTest, types), /REQUIRES_PROOFS/);
+  assert.match(await close(oldTest, types), /REQUIRES_PROOFS.*#1: superseded/);
   const test = observe('run_tests');
   await invoke({ action: 'set', objective: 'D', acceptance: multi.acceptance });
   observe('run_terminal', 'ERROR: unrelated');

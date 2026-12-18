@@ -269,7 +269,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
     function: {
       name: 'write_file',
       description:
-        'Create or fully overwrite text (NAS needs consent). For partial changes use edit_file or apply_patch.',
+        'New text file: list parent, no file read needed. Before overwriting, review read_file output in a prior step. NAS needs consent. For partial changes use edit_file or apply_patch.',
       parameters: {
         type: 'object',
         properties: {

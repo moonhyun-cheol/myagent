@@ -221,6 +221,10 @@ export function parsePatchText(patch: string): FilePatch[] {
   return files;
 }
 
+export function patchAction(patch: FilePatch) {
+  return patch.action ?? (patch.edits?.length ? 'update' : patch.content != null ? 'add' : 'update');
+}
+
 export function applyFilePatches(
   workspaceRoot: string,
   patches: FilePatch[],
@@ -250,9 +254,7 @@ export function applyFilePatches(
       errors.push('patch entry missing path');
       continue;
     }
-    const action =
-      patch.action
-      ?? (patch.edits?.length ? 'update' : patch.content != null ? 'add' : 'update');
+    const action = patchAction(patch);
 
     try {
       if (action === 'delete') {
@@ -390,7 +392,7 @@ export function applyFilePatches(
         continue;
       }
       mkdirSync(path.dirname(op.abs), { recursive: true });
-      writeFileSync(op.abs, op.content, 'utf8');
+      writeFileSync(op.abs, op.content, { encoding: 'utf8', flag: op.action === 'add' ? 'wx' : 'w' });
       applied.push({ path: op.rel, action: op.action, message: op.message });
     } catch (e: unknown) {
       errors.push(

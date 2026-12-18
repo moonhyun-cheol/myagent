@@ -598,9 +598,10 @@ async function executeAgentToolInner(
           // File changes still need a check after the change. Work that changed no files in
           // this run (analysis, terminal/browser/database work, checking earlier changes) had
           // no way to close before and stayed reinjected every turn.
-          const links = previous.criteria && ctx.taskEvidence?.link(previous.criteria, args.proofs);
+          const resolution = previous.criteria && ctx.taskEvidence?.resolveLinks(previous.criteria, args.proofs);
+          const links = resolution?.links;
           if (previous.criteria && !links) {
-            return { label: 'active task completion rejected', output: 'ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — supply successful IDs from this task/run in criteria order. Only dataset_query survives edits. Only a run_tests result covering multiple criteria may repeat. Do not repeat side effects.' };
+            return { label: 'active task completion rejected', output: `ERROR: ACTIVE_TASK_COMPLETION_REQUIRES_PROOFS — ${resolution?.issue ?? 'Task evidence unavailable.'} Use eligible successful IDs from this task/run in criteria order. Reuse relevant valid checks before rechecking. Do not repeat side effects.` };
           }
           const evidence = ctx.taskEvidence?.snapshot(links);
           const mutated = (evidence?.mutatedPaths.length ?? 0) > 0;
@@ -842,7 +843,12 @@ async function executeAgentToolInner(
               + 'or add a fenced code block after the TOOL_CALL line.',
           };
         }
-        writeWorkspaceFile(workspaceRoot, rel, content, guard);
+        try {
+          writeWorkspaceFile(workspaceRoot, rel, content, guard, ctx?.createOnly);
+        } catch (error) {
+          if (!ctx?.createOnly || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          return { label: `write ${rel}`, output: `ERROR: original_required\n${rel} already exists. Read it with read_file before overwriting.` };
+        }
         invalidateWorkspaceReadCache(ctx?.cqrRoot, workspaceRoot, rel);
         return {
           label: `write ${rel}`,

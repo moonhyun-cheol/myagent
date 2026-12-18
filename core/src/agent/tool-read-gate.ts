@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { patchAction, resolveApplyPatchArgs } from './apply-patch.js';
 
 /** Tracks paths inspected this agent run — mutate tools must touch known paths. */
 export class WorkspaceReadGate {
@@ -52,14 +53,18 @@ export class WorkspaceReadGate {
     return this.dirs.has(WorkspaceReadGate.normalizeRel(rel));
   }
 
-  /** Null = ok; otherwise ERROR string for the model. */
-  assertCanMutate(toolName: string, args: Record<string, unknown>): string | null {
+  // A read requested alongside an edit hasn't reached the model yet.
+  priorReads(): ReadonlySet<string> { return new Set(this.files); }
+
+  /** Unknown write_file targets may only be created exclusively by the executor. */
+  assertCanMutate(toolName: string, args: Record<string, unknown>, prior = this.files as ReadonlySet<string>): string | null {
     if (toolName === 'write_file' || toolName === 'edit_file') {
       const rel = typeof args.path === 'string' ? args.path : '';
       if (!rel.trim()) return null;
       const n = WorkspaceReadGate.normalizeRel(rel);
-      if (this.isKnownFile(n)) return null;
-      // New file: parent directory must have been listed (or root listed).
+      if (prior.has(n)) return null;
+      if (toolName === 'edit_file') return `ERROR: original_required\nRead ${n} with read_file before submitting edits.`;
+      // Directory inspection only permits exclusive creation.
       const parent = this.parentDir(n);
       if (this.isKnownDir(parent) || this.isKnownDir('.')) return null;
       return [
@@ -83,13 +88,21 @@ export class WorkspaceReadGate {
     }
 
     if (toolName === 'apply_patch') {
-      const paths = extractPatchPaths(args);
-      const missing = paths.filter((p) => !this.isKnownFile(p) && !this.isKnownDir(this.parentDir(p)) && !this.isKnownDir('.'));
+      let patches;
+      try { patches = resolveApplyPatchArgs(args); }
+      catch { return 'ERROR: invalid patch arguments'; }
+      const missing: string[] = [];
+      for (const patch of patches) {
+        const p = WorkspaceReadGate.normalizeRel(patch.path);
+        if (patchAction(patch) !== 'add') {
+          if (!prior.has(p)) return `ERROR: original_required\nRead ${p} with read_file before submitting edits.`;
+        } else if (!this.isKnownDir(this.parentDir(p)) && !this.isKnownDir('.')) missing.push(p);
+      }
       if (!missing.length) return null;
       return [
         'ERROR: read_before_write',
         `unread_paths: ${missing.join(', ')}`,
-        'Call read_file on each path (or list_directory on parent for new files) before apply_patch.',
+        'Call list_directory on the parent for new files before apply_patch.',
       ].join('\n');
     }
 
@@ -125,30 +138,6 @@ export function unreadPathsFromReadBeforeWriteError(err: string): string[] {
     if (n && n !== '.') out.push(n);
   }
   return [...new Set(out)];
-}
-
-function extractPatchPaths(args: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  const patches = args.patches;
-  if (Array.isArray(patches)) {
-    for (const row of patches) {
-      if (row && typeof row === 'object' && typeof (row as { path?: unknown }).path === 'string') {
-        out.push(WorkspaceReadGate.normalizeRel((row as { path: string }).path));
-      }
-    }
-  }
-  const single = typeof args.path === 'string' ? args.path : '';
-  if (single) out.push(WorkspaceReadGate.normalizeRel(single));
-  const patchText = typeof args.patch === 'string' ? args.patch : typeof args.input === 'string' ? args.input : '';
-  if (patchText) {
-    for (const m of patchText.matchAll(/^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(\S+)/gm)) {
-      out.push(WorkspaceReadGate.normalizeRel(m[1]));
-    }
-    for (const m of patchText.matchAll(/^diff --git a\/(\S+)/gm)) {
-      out.push(WorkspaceReadGate.normalizeRel(m[1]));
-    }
-  }
-  return [...new Set(out.filter(Boolean))];
 }
 
 export function parseToolArgs(raw: string): Record<string, unknown> {

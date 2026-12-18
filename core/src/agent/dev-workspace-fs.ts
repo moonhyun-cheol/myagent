@@ -348,10 +348,11 @@ export function writeWorkspaceFile(
   relPath: string,
   content: string,
   guard: WorkspaceGuardOptions = {},
+  createOnly = false,
 ): void {
   const abs = resolveDevWorkspaceRelPath(workspaceRoot, relPath, guard);
   mkdirSync(path.dirname(abs), { recursive: true });
-  writeFileSync(abs, content, 'utf8');
+  writeFileSync(abs, content, { encoding: 'utf8', flag: createOnly ? 'wx' : 'w' });
   invalidateWorkspaceSearchCache(workspaceRoot);
   invalidateRepoMapCache(workspaceRoot);
   invalidateEmbeddingIndex(workspaceRoot);

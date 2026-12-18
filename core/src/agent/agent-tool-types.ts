@@ -17,6 +17,8 @@ export interface AgentToolCall {
 }
 
 export interface AgentToolContext {
+  /** Runtime-only: never populated from model arguments. */
+  createOnly?: boolean;
   onToolActivity?: (row: import('./tool-activity.js').ToolActivity) => void;
   /** Tool calls returned by one model response share this display grouping id. */
   activityGroupId?: string;
