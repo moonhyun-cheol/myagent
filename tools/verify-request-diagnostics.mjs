@@ -60,5 +60,22 @@ try {
   assert.equal(report.turn_id,'test-1'); assert.equal(report.cached_tokens,15);
   assert.equal(report.previous_request_id,'second'); assert.equal(report.continues_turn_id,'first');
   assert.ok(rows.filter(r=>r.turn_id!=='test-1').every(r=>!r.previous_request_id));
-  console.log('PASS: 3 concurrent wire formats, SQLite usage, CLI, privacy, mismatch and ordering');
+  for (const n of [20,40]) await withLlmUsageContext({sessionId:'compare',turnId:`diff-${n}`,purpose:'chat'},async()=>{
+    const input=[`## Workspace context (runtime-provided)\n## 사용자 메모리\nPRIVATE${n}\n## 작업 폴더 (Dev Workspace)\nPRIVATE\n## Repository map (key symbols)\nPRIVATE`,
+      `[history compress · ${n} earlier turns folded]`, '## Turn context (runtime-provided)', 'PRIVATE'].map(content=>({role:'user',content}));
+    input.push({type:'function_call'},{type:'function_call_output'},...Array(36).fill({role:'assistant',content:'PRIVATE'}));
+    const res=await fetchWithUsage('https://mock.invalid/responses',{method:'POST',body:JSON.stringify({model:'test',input})});
+    await res.text();
+  });
+  await new Promise(r=>setTimeout(r,50));
+  const output=execFileSync(process.execPath,['tools/request-diagnostics.mjs',root,'10'],{encoding:'utf8'});
+  assert.ok(!output.includes('PRIVATE'));
+  const latest=output.trim().split('\n').map(JSON.parse).find(r=>r.turn_id==='diff-40');
+  assert.deepEqual(latest.request_diagnostic.prefix.kinds.slice(0,6),['workspace','summary','turn','user','call','result']);
+  assert.equal(latest.request_diagnostic.prefix.kinds.length,40);
+  assert.deepEqual(latest.prefix_diff.workspace_changes,['memory']);
+  assert.deepEqual(latest.prefix_diff.folded,[20,40]);
+  assert.equal(latest.prefix_diff.first_difference,0);
+  assert.equal(latest.prefix_diff.truncated,true);
+  console.log('PASS: 3 concurrent wire formats, SQLite usage, CLI, privacy, mismatch, ordering and prefix changes');
 } finally { globalThis.fetch=old; resetLlmUsageStoresForTest(); rmSync(root,{recursive:true,force:true}); }

@@ -84,6 +84,13 @@ check('replay store skips contexts over the cap', () => {
     const recs = loadTurnContextRecords(tmp, 's1');
     assert.ok(recs.has('a'));
     assert.ok(!recs.has('b'), 'oversized context is not replayed');
+    saveTurnContextRecord(tmp, 's1', { key: 'b', context: 'z'.repeat(MAX_REPLAY_CONTEXT_CHARS), user: 'other' });
+    saveTurnContextRecord(tmp, 's1', { key: 'a', context: 'y'.repeat(MAX_REPLAY_CONTEXT_CHARS + 1), user: 'new' });
+    const retried = loadTurnContextRecords(tmp, 's1');
+    assert.ok(!retried.has('a'), 'oversized retry must not replay stale context and user text');
+    assert.equal(retried.get('b')?.user, 'other');
+    saveTurnContextRecord(tmp, 's1', { key: 'a', context: 'current', user: 'new' });
+    assert.equal(loadTurnContextRecords(tmp, 's1').get('a')?.context, 'current');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

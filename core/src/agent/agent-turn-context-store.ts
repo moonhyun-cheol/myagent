@@ -74,11 +74,16 @@ export function saveTurnContextRecord(
   sessionId: string | undefined,
   record: Omit<TurnContextRecord, 'at'>,
 ): void {
-  if (!sessionId || !record.context || record.context.length > MAX_REPLAY_CONTEXT_CHARS) return;
+  if (!sessionId || !record.context) return;
   try {
     const doc = loadDoc(cqrRoot, sessionId);
     const entries = doc.entries.filter((e) => e.key !== record.key);
-    entries.push({ ...record, at: new Date().toISOString() });
+    if (record.context.length <= MAX_REPLAY_CONTEXT_CHARS) {
+      entries.push({ ...record, at: new Date().toISOString() });
+    } else if (entries.length === doc.entries.length) {
+      return;
+    }
+    // An oversized retry must invalidate the previous context and wrapped user text.
     const next: TurnContextDoc = { version: 1, entries: entries.slice(-MAX_ENTRIES) };
     const fp = turnContextStorePath(cqrRoot, sessionId);
     mkdirSync(path.dirname(fp), { recursive: true });

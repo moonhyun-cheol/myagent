@@ -1,7 +1,36 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 
-// Diagnostics only. No source strings, tool arguments, attachment IDs or digests are persisted.
+// Diagnostics only. Matching digests stay in memory; section fingerprints contain no raw text.
+function prefixHints(items: unknown[]) {
+  const sections: Record<string, string> = {};
+  let folded: number | undefined;
+  const kinds = items.slice(0, 40).map(v => {
+    const m = row(v), blocks = list(m.content);
+    if (m.type === 'function_call_output' || m.role === 'tool' || blocks.some(b => row(b).type === 'tool_result')) return 'result';
+    if (m.type === 'function_call' || list(m.tool_calls).length || blocks.some(b => row(b).type === 'tool_use')) return 'call';
+    if (m.role !== 'user') return m.role === 'assistant' ? 'assistant' : m.role === 'system' || m.role === 'developer' ? 'instruction' : 'other';
+    const { text } = parts(m.content);
+    const summary = /^\[history compress · (\d{1,9}) earlier turns folded\]/.exec(text);
+    if (summary) { folded ??= Number(summary[1]); return 'summary'; }
+    if (text.startsWith('## Turn context (runtime-provided')) return 'turn';
+    if (text.startsWith('Runtime update (not a user request):')) return 'runtime';
+    if (!text.startsWith('## Workspace context (runtime-provided')) return 'user';
+    if (!Object.keys(sections).length) {
+      const keys = new Map([['## 사용자 메모리', 'memory'], ['## 작업 폴더 (Dev Workspace)', 'folder'], ['## Repository map (key symbols)', 'repo']]);
+      const groups = new Map<string, string[]>();
+      for (const section of text.split(/(?=^## )/m)) {
+        const key = keys.get(section.split('\n', 1)[0].trim()) ?? 'rest';
+        const group = groups.get(key) ?? [];
+        group.push(section);
+        groups.set(key, group);
+      }
+      for (const [key, group] of groups) sections[key] = digest(JSON.stringify(group)).slice(0, 10);
+    }
+    return 'workspace';
+  });
+  return { kinds, folded, sections };
+}
 export const requestKey = Symbol('agent.currentRequest');
 type Row = Record<string, unknown>;
 const row = (v: unknown): Row => v && typeof v === 'object' ? v as Row : {};
@@ -80,6 +109,7 @@ export function inspectRequest(body: Row, items: unknown[], compare = true) {
       version: 1, layer_marker_chars: layers, layer_tokens_est: layers.map(n => Math.ceil(n/3)),
       source_tokens_est: src?.sections, turn_cuts: Object.fromEntries(state?.cuts ?? []),
       order: order.join(','), workspace, turn, images,
+      prefix: compare ? prefixHints(items) : undefined,
       current: current ? { index, matches, expected_images: current.images, images: currentImages,
         status: index < 0 ? 'unmatched' : current.images !== currentImages ? 'images_changed' : turn >= index || workspace >= index || (turn >= 0 && workspace > turn) ? 'order_changed' : 'matched' } : undefined,
       tools, missing: src && [...expected].filter(n => !actual.has(n)), extra: src && [...actual].filter(n => !expected.has(n)),
