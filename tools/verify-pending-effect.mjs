@@ -9,6 +9,7 @@ import { AgentEvidenceStore } from '../core/dist/agent/agent-evidence-store.js';
 import { prepareAgentContextForRequest } from '../core/dist/agent/agent-context-assembler.js';
 import { executionStatus, classifyAgentToolOutcome } from '../core/dist/agent/agent-tool-result.js';
 import { executeAgentTool } from '../core/dist/agent/agent-tool-execute.js';
+import { runTerminalCommand, runTerminalCommandAsync, formatRunTerminalOutput } from '../core/dist/agent/run-terminal.js';
 const child = process.argv[2] === '--interrupt';
 const root = child ? process.argv[3] : mkdtempSync(join(tmpdir(),'pending-effect-'));
 const scope = { cqrRoot:root, workspaceRoot:root, sessionId:'sample' };
@@ -79,6 +80,17 @@ try {
   for (const tool of ['write_file','git_commit','run_terminal','mcp_call']) {
     assert.equal(beginEffect(scope,tool,{}).finish(true,'{"ok":true}'),'');
     assert.equal(beginEffect(scope,tool,{}).finish(true,'{"ok":false,"exit_code":1}'),'');
+  }
+  const command = 'Get-Item ../sample.txt';
+  for (const run of [runTerminalCommand, runTerminalCommandAsync]) {
+    const effect = beginEffect(scope,'run_terminal',{command});
+    const out = formatRunTerminalOutput(await run(root, command));
+    assert.match(out,/parent directories/);
+    assert.equal(executionStatus('run_terminal',out),'not_executed');
+    assert.equal(classifyAgentToolOutcome('run_terminal',out),'call_failed');
+    assert.equal(effect.finish(true,out),'');
+    assert.equal(executionStatus('run_terminal',JSON.stringify({...JSON.parse(out),cancelled:true})),'unknown');
+    assert.equal(executionStatus('run_tests',out),'unknown');
   }
   assert.match(beginEffect(scope,'run_terminal',{}).finish(true,'{"ok":false,"exit_code":null}'),/UNKNOWN/);
   assert.match(beginEffect(scope,'git_commit',{}).finish(false,'{"ok":true}'),/UNKNOWN/);

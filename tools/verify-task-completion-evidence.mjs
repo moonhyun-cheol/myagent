@@ -7,7 +7,36 @@ import { AgentEvidenceStore } from '../core/dist/agent/agent-evidence-store.js';
 import { executeAgentTool } from '../core/dist/agent/agent-tool-execute.js';
 import { loadAgentRunMeta, formatActiveTaskSystemNote } from '../core/dist/agent/agent-run-meta.js';
 import { agentHistoryWindow } from '../core/dist/chat/agent-history-window.js';
-import { agentToolOutputOk } from '../core/dist/agent/agent-tool-result.js';
+import { agentToolOutputOk, executionStatus } from '../core/dist/agent/agent-tool-result.js';
+import { WorkspaceReadGate } from '../core/dist/agent/tool-read-gate.js';
+
+for (const tool of ['read_file', 'write_file', 'edit_file', 'list_directory']) {
+  const gate = new WorkspaceReadGate();
+  const target = { path: 'dir/example.txt' };
+  const rel = tool === 'list_directory' ? 'dir' : target.path;
+  gate.observeResult(tool, rel, false);
+  assert.match(gate.assertCanMutate('write_file', target), /read_before_write/);
+  gate.observeResult(tool, rel, true);
+  assert.equal(gate.assertCanMutate('write_file', target), null);
+  assert.equal(gate.hasReadFile(target.path), tool !== 'list_directory');
+}
+
+{
+  const e = new TaskCompletionEvidence();
+  const tool = 'run_terminal';
+  const criteria = ['diff', 'build'];
+  e.observe({tool:'edit_file', ok:true}, 'x', ['x'], true);
+  e.observe({tool:'git_diff', evidenceId:'diff', ok:true}, null, [], true);
+  e.observe({tool, evidenceId:'build', ok:true}, null, [], true);
+  const rejected = executionStatus(tool, JSON.stringify({ok:false, exit_code:null, validation_rejected:true}));
+  e.observe({tool, evidenceId:'reject', ok:false}, null, [], false, rejected === 'not_executed');
+  assert.equal(e.snapshot().witness.evidenceId, 'build');
+  assert.equal(e.link(criteria, criteria).length, 2);
+  assert.equal(e.link(criteria, ['diff', 'reject']), undefined);
+  e.observe({tool, evidenceId:'failed', ok:false}, null, [], false);
+  assert.equal(e.snapshot().witness, undefined);
+  assert.equal(e.link(criteria, criteria), undefined);
+}
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-evidence-'));
 try {

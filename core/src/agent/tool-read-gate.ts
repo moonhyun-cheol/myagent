@@ -96,32 +96,13 @@ export class WorkspaceReadGate {
     return null;
   }
 
-  /**
-   * Rehydrate gate from prior assistant tool_calls in this run.
-   * Prevents false read_before_write when noteReadFile was skipped (self-correction / protocol switch).
-   */
-  syncFromAssistantToolCalls(
-    toolCalls: Array<{ function?: { name?: string; arguments?: string } }>,
-  ): void {
-    for (const call of toolCalls) {
-      const name = call.function?.name;
-      if (!name) continue;
-      let args: Record<string, unknown> = {};
-      try {
-        args = JSON.parse(call.function?.arguments || '{}') as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      if (name === 'read_file' && typeof args.path === 'string') {
-        this.noteReadFile(args.path);
-      } else if (name === 'list_directory') {
-        this.noteListDirectory(typeof args.path === 'string' ? args.path : '.');
-      } else if (
-        (name === 'write_file' || name === 'edit_file')
-        && typeof args.path === 'string'
-      ) {
-        this.noteWritten(args.path);
-      }
+  /** Assistant requests alone cannot establish that a path was inspected. */
+  observeResult(tool: string, rel: unknown, ok: boolean): void {
+    if (!ok) return;
+    if (tool === 'list_directory') this.noteListDirectory(typeof rel === 'string' ? rel : '.');
+    else if (typeof rel === 'string') {
+      if (tool === 'read_file') this.noteReadFile(rel);
+      else if (tool === 'write_file' || tool === 'edit_file') this.noteWritten(rel);
     }
   }
 }

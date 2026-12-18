@@ -121,7 +121,10 @@ export function executionStatus(tool: string, output: string): 'success' | 'fail
   try { result = JSON.parse(text); } catch { /* plain text */ }
   if (result?.spawn_error) return 'not_executed';
   if (result?.cancelled || result?.termination_unconfirmed || result?.timedOut || result?.timed_out
-    || result?.failure_kind === 'timeout' || (result?.ok === false && result.exit_code === null)) return 'unknown';
+    || result?.failure_kind === 'timeout') return 'unknown';
+  if (result?.ok === false && result.exit_code === null) {
+    return tool === 'run_terminal' && result.validation_rejected === true ? 'not_executed' : 'unknown';
+  }
   if (tool === 'ssh_exec' && !text.startsWith('ERROR:')) {
     if (result?.state !== 'ok' || !Number.isInteger(result.exitCode)) return 'unknown';
     if (result.exitCode !== 0) return 'failed';

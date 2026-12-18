@@ -777,13 +777,6 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
     }
     const loopGuard = createToolLoopGuard(state.messages);
 
-    // Keep read gate in sync with prior tool_calls (avoids false read_before_write loops).
-    for (const m of state.messages) {
-      if (m.role === 'assistant' && m.tool_calls?.length) {
-        state.readGate.syncFromAssistantToolCalls(m.tool_calls);
-      }
-    }
-
     state.messages.push({
       role: 'assistant',
       content: result.content,
@@ -1128,14 +1121,13 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
                 );
                 const evidence = recordToolEvidence(state, listCall, listRes.output);
                 if (evidence.ok) autoHealEvidenceNotes.push(`${evidence.evidenceId}(list_directory:${dir})`);
-                state.readGate.noteListDirectory(dir);
+                state.readGate.observeResult('list_directory', dir, evidence.ok && agentToolOutputOk(listRes.output));
                 state.toolCallCount += 1;
                 noteFirstTool(state);
                 state.toolsUsedThisRun.add('list_directory');
               } catch (e) {
                 const msg = e instanceof Error ? e.message : String(e);
                 recordToolEvidence(state, listCall, `ERROR: auto_list_failed\n${msg}`);
-                state.readGate.noteListDirectory(dir);
               }
             }
           }
@@ -1160,7 +1152,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
               );
               const evidence = recordToolEvidence(state, readCall, readRes.output);
               if (evidence.ok) autoHealEvidenceNotes.push(`${evidence.evidenceId}(read_file:${rel || 'file'})`);
-              if (rel && agentToolOutputOk(readRes.output)) {
+              if (rel && evidence.ok && agentToolOutputOk(readRes.output)) {
                 state.readGate.noteReadFile(rel);
                 state.successfulReadsThisRun.add(rel);
                 state.readBodiesFetchedThisRun.add(rel);
@@ -1387,7 +1379,10 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       const syntaxBroken = toolOutputHasSyntaxBroken(execCall.function.name, output);
       const toolOk = evidenceRecord.ok && !syntaxBroken && agentToolOutputOk(output);
       const mutatedNow = toolOk || syntaxBroken ? collectMutatedPathsForTool(execCall.function.name, args) : [];
-      state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk);
+      // A pending-effect block can refer to an unresolved earlier execution.
+      const notExecuted = !effectUncertain && status === 'not_executed';
+      state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk, notExecuted);
+      state.readGate.observeResult(execCall.function.name, args.path, toolOk);
       const toolSummary = summarizeAgentToolResult(output);
       recentActions.push({
         step: state.steps,
@@ -1495,19 +1490,9 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       if (toolOk) {
         state.toolsUsedThisRun.add(execCall.function.name);
         if (execCall.function.name === 'read_file' && typeof args.path === 'string') {
-          state.readGate.noteReadFile(args.path);
           const n = normalizeAgentPath(args.path);
           state.successfulReadsThisRun.add(n);
           state.readBodiesFetchedThisRun.add(n);
-        } else if (execCall.function.name === 'list_directory') {
-          state.readGate.noteListDirectory(typeof args.path === 'string' ? args.path : '.');
-        } else if (
-          (execCall.function.name === 'write_file' || execCall.function.name === 'edit_file')
-          && typeof args.path === 'string'
-        ) {
-          state.readGate.noteWritten(args.path);
-          // Cursor-like: do not sticky-open workspace:build Exit Gate on every src mutate.
-          // Same-turn outcome may still nudge once; next turns are not hijacked.
         }
         // Change-review list. rename_file and apply_patch moves add both the old and the
         // new path: reject only rolls back listed paths, and listing just one side lost

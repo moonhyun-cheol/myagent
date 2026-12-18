@@ -26,6 +26,8 @@ export interface RunTerminalResult {
   termination_unconfirmed?: boolean;
   /** Process could not be started / runner error (tool-call failure, not a code miss). */
   spawn_error?: boolean;
+  /** Shell policy refused this request before any process was started. */
+  validation_rejected?: true;
   /**
    * The command exited but a background process it started still held the output pipe, so the
    * result was returned TOOL_LIMITS.terminalPipeDrainAfterExitMs after exit (B28).
@@ -247,6 +249,7 @@ export function runTerminalCommandAsync(
     opts?.approvedCommand === command ? effectiveCommand : undefined);
   if (validationError) {
     return Promise.resolve({
+      validation_rejected: true,
       ok: false,
       exit_code: null,
       stdout: '',
@@ -415,6 +418,7 @@ export function runTerminalCommand(
     opts?.approvedCommand === command ? effectiveCommand : undefined);
   if (validationError) {
     return {
+      validation_rejected: true,
       ok: false,
       exit_code: null,
       stdout: '',
@@ -477,6 +481,7 @@ export function formatRunTerminalOutput(result: RunTerminalResult): string {
       ok: result.ok,
       exit_code: result.exit_code,
       failure_kind: commandFailureKind(result),
+      validation_rejected: result.validation_rejected,
       cancelled: result.cancelled,
       output,
       truncated: result.truncated || truncated,

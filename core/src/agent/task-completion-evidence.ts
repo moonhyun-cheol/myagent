@@ -28,7 +28,7 @@ export class TaskCompletionEvidence {
     }
   }
 
-  observe(record: EvidenceRecord, path: unknown, changes: string[], ok: boolean): void {
+  observe(record: EvidenceRecord, path: unknown, changes: string[], ok: boolean, notExecuted = false): void {
     const { tool, evidenceId } = record;
     if (changes.length) {
       // Only the external dataset snapshot is independent of workspace edits.
@@ -37,7 +37,8 @@ export class TaskCompletionEvidence {
       this.witness = undefined;
       return;
     }
-    if (bookkeeping.has(tool) || browserAdmin.has(tool)) return;
+    // A confirmed non-execution neither supplies proof nor supersedes a check.
+    if (notExecuted || bookkeeping.has(tool) || browserAdmin.has(tool)) return;
     const success = ok && record.ok && evidenceId;
     if (!success) {
       // A later failure supersedes earlier checks by this tool, not independent tools.
