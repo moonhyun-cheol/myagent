@@ -132,7 +132,7 @@ export function evidenceProjectionForm(
 export function formatTodoLifecycleSystemNote(_ledger?: TodoLedger | null): string {
   return [
     '## TODO · Evidence lifecycle',
-    'Use todo_update when progress, decisions, conflicts or evidence need handoff beyond active_task. Keep the next action current; skip unchanged updates.',
+    'Use todo_update for handoff beyond active_task, not to mirror task start or completion. Group changed items in one update; keep the next action current and skip unchanged updates.',
     'Omitted items stay saved. Use retainEvidence for priority and evidence_read for missing details.',
   ].join('\n');
 }

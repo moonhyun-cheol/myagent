@@ -202,7 +202,7 @@ export function formatPriorEvidenceTurnNote(records: EvidenceRecord[] | undefine
   };
   return [
     `### Prior evidence (session index)${sharedDate ? ` · ${date} UTC` : ''}`,
-    'Open via evidence_read. Reuse unchanged reads; recheck after edits or for freshness.',
+    'Partial index, not a complete activity log. Open relevant entries via evidence_read. Reuse unchanged reads; recheck after edits or for freshness.',
     ...recent.map(line),
     usable.length > recent.length ? `(${usable.length - recent.length} older entries not listed)` : '',
   ].filter(Boolean).join('\n');

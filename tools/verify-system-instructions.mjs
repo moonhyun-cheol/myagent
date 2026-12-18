@@ -88,5 +88,6 @@ try {
   }
   assert.match(formatAutopilotSystemNote(), /analysis only, deliver findings without changes/);
   assert.match(formatTodoLifecycleSystemNote(), /skip unchanged updates/);
+  assert.match(formatTodoLifecycleSystemNote(), /not to mirror task start or completion\. Group changed items/);
   console.log('system instructions: cloud/local 16 cases + agent, plan, no-folder, autopilot & TODO OK');
 } finally { rmSync(root, {recursive:true, force:true}); }

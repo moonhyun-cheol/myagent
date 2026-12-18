@@ -92,6 +92,7 @@ try {
   assert.match(note, /ev_r_4 · run_terminal · npm test/);
   assert.doesNotMatch(note, /ev_r_2|ev_r_3/, 'failed and bookkeeping records are not listed');
   assert.match(note, /evidence_read/);
+  assert.match(note, /Partial index, not a complete activity log\. Open relevant entries via evidence_read/);
   const many = formatPriorEvidenceTurnNote(Array.from({ length: 30 }, (_, i) => rec(i + 1)));
   assert.equal(many.split('\n').filter((l) => l.startsWith('- ')).length, 8, 'index is capped');
   assert.match(many, /ev_r_30/);

@@ -524,7 +524,9 @@ async function executeAgentToolInner(
           if (!open.length) return {};
           return {
             openTodos: open.map((todo) => `${todo.id} (${todo.status})`),
-            todoNote: 'These TODOs are still open. Mark finished ones done (or blocked) with todo_update in this run.',
+            todoNote: open.every(todo => todo.status === 'blocked')
+              ? 'All remaining items are already blocked. No update needed unless their status or next action changed.'
+              : 'Open items remain saved. Use todo_update only for changed items: mark finished ones done or newly blocked ones blocked. Do not resubmit unchanged items.',
           };
         };
         if (action === 'set') {

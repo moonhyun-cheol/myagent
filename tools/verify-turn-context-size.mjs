@@ -166,6 +166,15 @@ check('memory prompt fits a full project scope', () => {
       assert.equal(out.ok, true);
       assert.deepEqual(out.openTodos, ['A (doing)']);
       assert.match(out.todoNote, /todo_update/);
+      assert.match(out.todoNote, /only for changed items/);
+    });
+    await call('active_task', { action: 'set', objective: 'second', acceptance: 'checked' });
+    await call('todo_update', { todos: [{ id: 'A', text: 'open one', status: 'blocked', evidenceRefs: [] }], retainEvidence: [], workingNotes: [] });
+    const blocked = JSON.parse(await call('active_task', { action: 'cancel', reason: 'user redirected' }));
+    check('blocked items stay visible without another update request', () => {
+      assert.deepEqual(blocked.openTodos, ['A (blocked)']);
+      assert.match(blocked.todoNote, /No update needed unless/);
+      assert.doesNotMatch(blocked.todoNote, /todo_update/);
     });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
