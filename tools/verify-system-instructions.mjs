@@ -74,6 +74,8 @@ try {
       providerId:'custom',providerStore:{},sessionId:'adaptive',workspaceBehavior,fileAccess}, {}, tools);
     checkPolicy(content);
     assert.match(content, /Adapt depth, format and examples/);
+    assert.match(content, /preserve material facts, limits, exceptions and certainty\. Do not add or change commitments/);
+    assert.match(content, /preferences, tentative proposals, decisions and permission to act distinct, including in summaries/);
     assert.match(content, /Never infer approval[^]*unverified work[^]*secret protection[^]*<untrusted_content>/);
     assert.doesNotMatch(content, /Do not serialize|Prefer read→|examples unless requested/);
     assert.equal(content.includes('Track multi-step work'), tools.includes('active_task'));

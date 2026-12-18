@@ -912,7 +912,26 @@ const PROMPT_STANDOUT_RATIO = 1.5;
  * clearly stands out from the rest (small repos / paraphrases score low but distinct).
  * Flat score lists (every hit within a few points) are noise and are dropped.
  */
-export function selectPromptEmbeddingHits(ranked: EmbeddingHit[], minScore: number): EmbeddingHit[] {
+export function selectPromptEmbeddingHits(ranked: EmbeddingHit[], minScore: number, query?: string): EmbeddingHit[] {
+  const selected = selectByScore(ranked, minScore);
+  // Limit to the short-query cohort tested in offline replay. Longer requests
+  // often match only beyond the indexed preview; preserve their ranking.
+  if (!query || query.length > 15 || !selected.length) return selected;
+  // Only auto-attach hints with support in the path or indexed preview. Apply
+  // after the standout check so removing a runner-up cannot promote a weak hit.
+  const terms = new Set(expandTokens(tokenize(query)).filter(t => t.length >= 2));
+  return selected.filter(hit => {
+    const source = `${hit.path} ${hit.preview}`;
+    const parts = source.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
+    const words = tokenize(source + ' ' + parts);
+    if (words.some(word => terms.has(word))) return true;
+    // Korean particles and compounds need not coincide with word boundaries.
+    return [...terms].some(term => /^[가-힣]+$/.test(term) &&
+      words.some(word => /^[가-힣]+$/.test(word) && (word.includes(term) || term.includes(word))));
+  });
+}
+
+function selectByScore(ranked: EmbeddingHit[], minScore: number): EmbeddingHit[] {
   const kept = ranked.filter((hit) => hit.score >= minScore);
   if (kept.length || !ranked.length) return kept;
   const top = ranked[0]!;
@@ -937,7 +956,7 @@ export function buildEmbeddingSearchContext(
     if (!q) return '';
     const ranked = rankHits(index, embedLocalText(q, { expandSynonyms: true }),
       opts?.maxHits ?? DEFAULT_MAX_HITS, 'local-hashed-tf');
-    const hits = selectPromptEmbeddingHits(ranked, embedPromptMinScore());
+    const hits = selectPromptEmbeddingHits(ranked, embedPromptMinScore(), q);
     const block = formatEmbeddingHitsBlock(hits, 'Embedding retrieval (local hashed TF)');
     if (!block) return '';
     const maxChars = opts?.maxChars ?? 2_800;

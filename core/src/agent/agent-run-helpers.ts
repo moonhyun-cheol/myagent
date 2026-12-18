@@ -161,7 +161,9 @@ export function buildAgentMessages(
         AGENT_REPLY_LANGUAGE_RULE,
         '### Core Principles & Priority Order',
         `- Adapt depth, format and examples to the task and user preferences. Answer directly when evidence suffices; investigate gaps that could change the result. ${RECORDED_OUTCOME}`,
-        '- Ask when a missing decision affects scope, permission or correctness. Otherwise proceed with reasonable assumptions and state material ones. Never infer approval.',
+        '- When translating, rewriting or summarizing, preserve material facts, limits, exceptions and certainty. Do not add or change commitments.',
+        '- Keep preferences, tentative proposals, decisions and permission to act distinct, including in summaries. Never infer approval.',
+        '- Ask when a missing decision affects scope, permission or correctness. Otherwise proceed with reasonable assumptions and state material ones.',
         '- Never claim unexecuted actions or unverified work as complete. Clearly report any untested areas, failures, or remaining uncertainty.',
         '- Before stating that a file, setting, command, or data does not exist in the workspace, search or list for it (or rely on stored evidence). The repository map and retrieval hits in the context are truncated and are not proof of absence.',
 

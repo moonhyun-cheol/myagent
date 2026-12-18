@@ -121,6 +121,17 @@ assert.ok(typeof enriched === 'string');
   assert.deepEqual(selectPromptEmbeddingHits([h('a', 0.419), h('b', 0.377), h('c', 0.374)], 0.45), []);
   assert.equal(selectPromptEmbeddingHits([h('calc.ts', 0.354), h('noise.ts', 0.12)], 0.45).length, 1);
   assert.equal(selectPromptEmbeddingHits([h('x', 0.57), h('y', 0.5), h('z', 0.3)], 0.45).length, 2);
+  const hints = (query, path, preview = '', score = 0.5) =>
+    selectPromptEmbeddingHits([{ ...h(path, score), preview }], 0.45, query).length;
+  assert.equal(hints('2차 작업 시작', 'fuzzy-edit.ts'), 0);
+  assert.equal(hints('ㅇㅋ 1번 진행', 'ChatPane.tsx', '', 0.35), 0);
+  assert.equal(hints('summation', 'calc.ts', 'function addNumbers()', 0.35), 1);
+  assert.equal(hints('삭제', 'ops.ts', 'remove_item()'), 1);
+  assert.equal(hints('발주량을', 'docs/발주량.md'), 1);
+  assert.equal(hints('ChatPane', 'ui/ChatPane.tsx'), 1);
+  assert.equal(hints('add', 'address.ts'), 0);
+  assert.equal(hints('123456789012345', 'other.ts'), 0);
+  assert.equal(hints('1234567890123456', 'other.ts'), 1);
 }
 
 console.log('verify-agent-grounding: ok (grounding paths + product memory + index seeds)');
