@@ -539,6 +539,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
   }
 
   const foldedUsers: Array<{ position: number; text: string }> = [];
+  const liveFoldNotes: string[] = [];
   let messages = buildAgentMessages(
     opts,
     guard,
@@ -547,6 +548,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     scopedMemory.promptBlock,
     selfWorkspace,
     foldedUsers,
+    liveFoldNotes,
   );
   let sysInsertAt = 1;
   const sessionMetaForGate = loadAgentRunMeta(opts.cqrRoot, opts.sessionId);
@@ -774,7 +776,7 @@ export async function runCodeAgent(opts: CodeAgentOptions): Promise<CodeAgentRes
     pageNotes.push(foldedUserNote(evidenceStore, foldedUsers));
     foldedUsers.length = 0;
   }
-  insertPageNotice(messages, pageNotes);
+  insertPageNotice(messages, [...pageNotes, ...liveFoldNotes]);
   const toolCtx: AgentToolContext = {
     onToolActivity: opts.onToolActivity,
     browserSession,

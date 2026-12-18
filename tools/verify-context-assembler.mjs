@@ -139,6 +139,28 @@ try {
     const spec = 'a'.repeat(11000) + 'CSV_UTF8' + 'b'.repeat(11000);
     const history = Array.from({length:100}, (_, i) => i % 2
       ? {role:'assistant', content:'x'.repeat(9000)} : {role:'user', content:i ? 'short' : spec});
+    const { appendSessionMutatedPaths } = await import('../core/dist/agent/agent-run-meta.js');
+    const { insertPageNotice } = await import('../core/dist/agent/agent-context-assembler.js');
+    const snapshot = (input, paths) => {
+      appendSessionMutatedPaths(root, 'pins', paths);
+      const notes = [];
+      const messages = buildAgentMessages({workspaceRoot:root,cqrRoot:root,sessionId:'pins',history:input,userMessage:'now',fileAccess:'none'},
+        {}, [], false, '', false, [], notes);
+      const fold = messages.find(m => m.content.startsWith('[history compress'))?.content;
+      assert.doesNotMatch(JSON.stringify(messages), /test-pin-/);
+      insertPageNotice(messages, notes);
+      return {fold, notes, messages};
+    };
+    const first = snapshot(history, ['test-pin-old']);
+    const second = snapshot(history, Array.from({length:9}, (_,i) => `test-pin-${i}`));
+    assert.ok(first.fold && first.fold === second.fold);
+    assert.match(first.notes[0], /test-pin-old/);
+    assert.match(second.notes[0], /test-pin-7/);
+    assert.doesNotMatch(second.notes[0], /test-pin-old|test-pin-8/);
+    const rebuiltPins = prepareAgentContextForRequest({messages:second.messages, phase:'work', userMessage:'now',
+      evidenceStore:new AgentEvidenceStore({cqrRoot:root,runId:'pins'}), forceRebuild:true, inputBudgetTokens:120000});
+    assert.equal(JSON.stringify(rebuiltPins.messages).split('test-pin-7').length, 2);
+    assert.deepEqual(snapshot([], ['test-pin-short']).notes, []);
     let oldId;
     for (const runId of ['first','second','no-tool']) {
       const sources = [];

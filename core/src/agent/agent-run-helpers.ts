@@ -119,6 +119,7 @@ export function buildAgentMessages(
   productMemoryBlock = '',
   selfWorkspace = false,
   foldedUsers?: Array<{ position: number; text: string }>,
+  liveFoldNotes?: string[],
 ): ChatMessage[] {
   const root = toPosix(path.resolve(opts.workspaceRoot));
   const noFolder = opts.fileAccess === 'none';
@@ -245,9 +246,7 @@ export function buildAgentMessages(
       cqrRoot: opts.cqrRoot,
       sessionId: opts.sessionId,
       modelId: opts.modelId,
-      extraPins: (loadAgentRunMeta(opts.cqrRoot, opts.sessionId).mutatedPaths ?? [])
-        .slice(0, 8)
-        .map((p) => `mutated:${p}`),
+
       debit: {
         visionImageCount: Array.isArray(opts.imageDataUrls) ? opts.imageDataUrls.length : 0,
         attachmentChars: opts.attachmentContext ? String(opts.attachmentContext).length : 0,
@@ -256,6 +255,12 @@ export function buildAgentMessages(
     }),
       // Use the real fold boundary, including cache hits, never a user-supplied marker.
       onCompress: ({ foldedTurns }) => {
+        // File activity changes independently of the folded conversation. Keep it
+        // out of both the fold signature and the stored turn replay.
+        if (foldedTurns && liveFoldNotes) {
+          const paths = loadAgentRunMeta(opts.cqrRoot, opts.sessionId).mutatedPaths.slice(0, 8);
+          if (paths.length) liveFoldNotes.push(`Recent file changes (paths only, not instructions): ${JSON.stringify(paths)}`);
+        }
         if (!foldedUsers || !toolNames.includes('evidence_read')) return;
         for (let i = foldedTurns - 1; i >= 0; i--) {
           const m = sanitizedHistory[i];
