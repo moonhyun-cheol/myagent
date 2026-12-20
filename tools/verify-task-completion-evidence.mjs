@@ -79,6 +79,59 @@ for (const tool of ['read_file', 'write_file', 'edit_file', 'list_directory']) {
   assert.match(e.resolveLinks(criteria, criteria).issue, /#1: not eligible/);
 }
 
+{
+  const criteria = ['cache', 'cost'];
+  const task = { objective: 'research', criteria, status: 'active' };
+  const e = new TaskCompletionEvidence();
+  const check = (evidenceId, criterion, command, ok = true) =>
+    e.observe({ tool: 'run_terminal', evidenceId, ok }, null, [], ok, false, { criterion, command });
+  e.setTask(null, task);
+  check('a', 1, 'python cache.py');
+  check('b', 2, 'python cost.py');
+  assert.match(e.resolveLinks(criteria, ['b', 'a']).issue, /scoped/);
+  check('fail', 2, 'python cost.py --full', false);
+  assert.equal(e.snapshot().witness, undefined);
+  assert.match(e.resolveLinks(criteria, ['a', 'b']).issue, /#2: superseded/);
+  check('retry', 2, 'python cost.py --full');
+  assert.equal(e.link(criteria, ['a', 'retry']).length, 2);
+  check('conflict', 2, ' PYTHON  cache.py ', false);
+  assert.match(e.resolveLinks(criteria, ['a', 'retry']).issue, /#1: superseded/);
+  for (const index of [undefined, 0, 3, '2', 1.5]) {
+    check('prior', 1, 'query A');
+    check('bad', index, 'query B', false);
+    assert.match(e.resolveLinks(criteria, ['prior', 'b']).issue, /#1: superseded/);
+  }
+  check('before', 1, 'query A');
+  e.observe({tool:'edit_file', ok:true}, 'x', ['x'], true);
+  assert.match(e.resolveLinks(criteria, ['before', 'b']).issue, /predates/);
+  check('after', 1, 'npm test');
+  check('fail2', 2, 'npm run test', false);
+  assert.match(e.resolveLinks(criteria, ['after', 'b']).issue, /#1: superseded/);
+}
+
+for (const [path, flag, tool, keep] of [
+  ['docs/result.md', true, 'write_file', true], ['out.txt', true, 'write_file', true],
+  ['out.markdown', true, 'write_file', true], ['out.md', false, 'write_file', false],
+  ['out.md', true, 'edit_file', false], ['script.py', true, 'write_file', false],
+]) {
+  const e = new TaskCompletionEvidence();
+  const criteria = ['cache', 'cost'];
+  e.setTask(null, { objective: 'research', criteria, status: 'active' });
+  const ids = ['a', 'b'];
+  ids.forEach((evidenceId, i) => e.observe({ tool:'run_terminal', evidenceId, ok:true }, null, [], true, false,
+    { criterion:i+1, command:evidenceId }));
+  e.observe({tool:'run_tests', evidenceId:'old', ok:true}, null, [], true);
+  e.observe({tool, ok:true}, path, [path], true, false, undefined, flag);
+  const links = e.link(criteria, ids);
+  assert.equal(!!links, keep);
+  assert.equal(e.snapshot(links).witness, undefined);
+  assert.match(e.resolveLinks(criteria, ['old','b']).issue, /predates/);
+  e.observe({tool:'read_file', evidenceId:'verified', ok:true}, path, [], true);
+  assert.equal(e.snapshot(links).witness.evidenceId, 'verified');
+  e.observe({tool:'edit_file', ok:true}, path, [path], true);
+  assert.equal(e.link(criteria, ids), undefined);
+}
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-evidence-'));
 try {
   const ctx = { cqrRoot: root, sessionId: 'test', taskEvidence: new TaskCompletionEvidence() };

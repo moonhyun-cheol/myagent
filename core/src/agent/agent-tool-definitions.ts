@@ -89,7 +89,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
           terms: { type: 'array', items: { type: 'string' }, description: 'On set, list all current user-confirmed decisions/limits for this task (8 max, 160 chars each). Replace on correction; [] clears. Omit to keep when continuing. Never approvals.' },
           acceptance: { type: 'string', description: 'Disk/runtime completion condition; required for set' },
           criteria: { type: 'array', items: { type: 'string' }, description: 'On set for independently checked outcomes: 2-8 distinct labels (≤160 chars). Omit or [] to retain on continue; neither clears criteria.' },
-          proofs: { type: 'array', items: { type: 'string' }, description: 'Complete: successful IDs from this task/run in criteria order. Only dataset_query survives edits. Share only run_tests covering multiple criteria. Never repeat side effects.' },
+          proofs: { type: 'array', items: { type: 'string' }, description: 'Complete: successful IDs from this task/run in criteria order. Only dataset_query survives ordinary edits. Share only run_tests covering multiple criteria. Never repeat side effects.' },
           blocker: { type: 'string', description: 'Block requires denied approval, missing input/decision, exhausted alternatives or external dependency/limit. Specify which.' },
           reason: { type: 'string', description: 'Required for cancel or completion without edits this run (outcome and evidence).' },
           related_paths: { type: 'array', items: { type: 'string' } },
@@ -273,6 +273,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {
+          research_report: { type: 'boolean', description: 'New standalone .md/.markdown/.txt research output only, never product inputs. Prevents overwrite. Keeps analysis_criterion proofs; verify the new file separately.' },
           path: {
             type: 'string',
             description: 'Relative (under workspace context) or absolute/UNC file path',
@@ -483,6 +484,7 @@ export const CODE_AGENT_TOOLS: AgentToolDefinition[] = [
         type: 'object',
         properties: {
           command: { type: 'string', description: 'PowerShell command to run (cwd = workspace root)' },
+          analysis_criterion: { type: 'integer', description: 'Optional 1-based active_task criterion for independent read-only research only. Keep the same number on retries. Omit for edits, tests or overlapping checks.' },
           confirm: {
             type: 'boolean',
             description: 'Set true only when the user asked for this command (intent flag; approval still comes from the chat UI)',

@@ -1325,7 +1325,7 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
         } else {
           const execResult = await executeAgentTool(state.opts.workspaceRoot, execCall, state.guard, {
             ...batchToolCtx,
-            createOnly: execCall.function.name === 'write_file' && !priorReads.has(WorkspaceReadGate.normalizeRel(String(args.path ?? ''))),
+            createOnly: execCall.function.name === 'write_file' && (args.research_report === true || !priorReads.has(WorkspaceReadGate.normalizeRel(String(args.path ?? '')))),
             approvedTerminalCommand,
           });
           output = execResult.output;
@@ -1383,7 +1383,13 @@ async function runAgentStepLoopInner(state: AgentRunStepState): Promise<CodeAgen
       const mutatedNow = toolOk || syntaxBroken ? collectMutatedPathsForTool(execCall.function.name, args) : [];
       // A pending-effect block can refer to an unresolved earlier execution.
       const notExecuted = !effectUncertain && status === 'not_executed';
-      state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk, notExecuted);
+      const terminalStatus = execCall.function.name === 'run_terminal' && !effectUncertain && !effect?.blocked
+        ? status ?? executionStatus('run_terminal', rawEvidenceOutput) : undefined;
+      const analysis = terminalStatus === (toolOk ? 'success' : 'failed')
+        ? { criterion: args.analysis_criterion, command: args.command } : undefined;
+      const newReport = execCall.function.name === 'write_file' && args.research_report === true &&
+        toolOk && !effectUncertain && !effect?.blocked;
+      state.toolCtx.taskEvidence?.observe(evidenceRecord, args.path, mutatedNow, toolOk, notExecuted, analysis, newReport);
       state.readGate.observeResult(execCall.function.name, args.path, toolOk);
       const toolSummary = summarizeAgentToolResult(output);
       recentActions.push({
