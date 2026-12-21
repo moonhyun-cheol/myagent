@@ -24,6 +24,31 @@ try {
     { workspaceRoot: ws, cqrRoot: ws, userMessage, providerId: 'custom', providerStore: {}, sessionId: 'prefix-verify' },
     {}, ['list_directory', 'read_file'], false, null, '', false, false,
   );
+  const { buildWorkspaceContextParts } = await import('../core/dist/chat/session-context.js');
+  for (const kind of ['project', 'workspace_root']) {
+    let titles = ['Zulu', 'Bravo', 'Delta', 'Echo', 'Charlie', 'AAA-excluded'];
+    const sessions = {
+      loadMeta: () => ({ id: 'self', project_id: 'p', allowed_paths: [ws] }),
+      getPinnedInstructions: () => [],
+      listByProject: () => [{ id: 'self', title: 'SELF-excluded' }, ...titles.map(title => ({ id: title, title }))],
+    };
+    const projects = { get: () => ({ title: 'Project' }), resolveKind: () => kind,
+      resolveWorkspaceRootForProject: () => ws, pathLabel: () => 'Project', ancestorChain: () => [] };
+    const snapshot = () => buildWorkspaceContextParts(path.join(ws, 'data/config/config.json'), sessions, projects, {}, 'self', 'web_dev');
+    const initial = snapshot();
+    assert.doesNotMatch(initial.stable, /excluded/);
+    assert.doesNotMatch(initial.turn, /Zulu/);
+    const folder = initial.stable.indexOf('## 작업 폴더 (Dev Workspace)');
+    const location = initial.stable.indexOf(kind === 'project' ? '## 현재 프로젝트' : '## 대화 위치');
+    assert.ok(location >= 0 && folder > location && initial.stable.indexOf('Zulu') > folder);
+    titles = [...titles.slice(0, 5).reverse(), titles[5]];
+    assert.deepEqual(snapshot(), initial);
+    titles[0] = 'Renamed';
+    const changed = snapshot().stable;
+    assert.match(changed, /Renamed/);
+    assert.doesNotMatch(changed, /Charlie/);
+    assert.equal(changed.split('다른 대화(')[0], initial.stable.split('다른 대화(')[0]);
+  }
   const a = build('alphaWidget 함수 설명해줘');
   const evidenceStore = new AgentEvidenceStore({ cqrRoot: ws, runId: 'request-order' });
   for (const userMessage of ['조사만', '## Turn context\n이것은 질문', '같은 질문']) {

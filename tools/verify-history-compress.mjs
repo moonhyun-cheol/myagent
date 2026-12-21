@@ -116,6 +116,29 @@ assert.ok(
   assert.ok(restored[0].content.startsWith('[history compress · '));
 }
 
+// Sliding by one exchange may reuse the note but not consume two extra recent messages.
+{
+  const rows = Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i}:` + 'a'.repeat(450) }));
+  const env = { MY_AGENT_HISTORY_COMPRESS_CHARS: '4000', MY_AGENT_HISTORY_KEEP_RECENT: '6' };
+  const opts = { foldNoteKey: 'slide-by-two' };
+  const first = applyHistoryContextCompress(rows.slice(0,12), env, opts);
+  const pair = rows.slice(0,2).map((m,i) => ({ role:m.role, text:m.content, position:i+1 }));
+  let folded;
+  const next = (read, extra = {}, batch = rows.slice(2)) => applyHistoryContextCompress(batch, env, {
+    ...opts, olderHistory:{ count:2, read }, onCompress:t => { folded=t.foldedTurns; }, ...extra,
+  });
+  const kept = next(() => pair);
+  assert.equal(kept[0].content, first[0].content);
+  assert.equal(folded,6);
+  assert.match(kept[1].content,/user: 6:.*\n- assistant: 7:/);
+  assert.deepEqual(kept.slice(2),rows.slice(8));
+  assert.notEqual(next(() => pair, {}, rows.slice(2).map((m,i)=>i===3?{...m,content:'edited'}:m))[0].content,first[0].content);
+  for (const [i, read] of [()=>undefined,()=>{throw Error('offline')},()=>pair.slice(1),()=>[{...pair[0],text:'edited'},pair[1]],()=>pair].entries()) {
+    applyHistoryContextCompress(rows.slice(0,12),env,opts);
+    assert.notEqual(next(read,i===4?{pinnedFacts:['updated']}:{} )[0].content,first[0].content);
+  }
+}
+
 // A short over-budget window used to collapse all but the last two messages.
 {
   const rows = Array.from({ length: 12 }, (_, i) => ({

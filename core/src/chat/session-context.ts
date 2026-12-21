@@ -239,6 +239,7 @@ function buildProjectContext(
   sessionStore: SessionStore,
   projectStore: ProjectStore,
   sessionId: string,
+  trailing: string[],
 ): string {
   const session = sessionStore.loadMeta(sessionId);
   const contextProjectId = resolveSessionScopeProjectId(sessionStore, sessionId);
@@ -252,7 +253,7 @@ function buildProjectContext(
     '이 프로젝트 맥락에 맞게 답변하세요.',
   ];
   if (siblings.length) {
-    lines.push(`같은 프로젝트의 다른 대화(제목만, 이 대화의 내용 아님): ${siblings.join(' / ')}`);
+    trailing.push(`같은 프로젝트의 다른 대화(제목만, 이 대화의 내용 아님): ${siblings.join(' / ')}`);
   }
   return lines.join('\n');
 }
@@ -268,13 +269,16 @@ function siblingTitles(sessionStore: SessionStore, projectId: string, sessionId:
     .slice(0, SIBLING_MAX)
     .map((s) => (s.title ?? '').replace(/\s+/g, ' ').trim())
     .filter(Boolean)
-    .map((t) => (t.length > SIBLING_TITLE_MAX ? `${t.slice(0, SIBLING_TITLE_MAX)}…` : t));
+    .map((t) => (t.length > SIBLING_TITLE_MAX ? `${t.slice(0, SIBLING_TITLE_MAX)}…` : t))
+    // Keep recency selection, not volatile activity order, in the prompt.
+    .sort();
 }
 
 function buildWorkspaceTreeContext(
   sessionStore: SessionStore,
   projectStore: ProjectStore,
   sessionId: string,
+  trailing: string[],
   focusMessage?: string,
 ): string {
   const contextProjectId = resolveSessionScopeProjectId(sessionStore, sessionId);
@@ -307,9 +311,9 @@ function buildWorkspaceTreeContext(
     meta.push(`AI가 보는 폴더: ${root} (대화 또는 폴더 설정에서 따로 지정한 범위로, 대화 위치의 작업 폴더와 다릅니다)`);
   }
   if (siblings.length) {
-    meta.push(`같은 위치의 다른 대화(제목만, 이 대화의 내용 아님): ${siblings.join(' / ')}`);
+    trailing.push(`같은 위치의 다른 대화(제목만, 이 대화의 내용 아님): ${siblings.join(' / ')}`);
   }
-  parts.push(meta.join('\n'));
+  parts.unshift(meta.join('\n'));
   return parts.filter((p) => p.trim()).join('\n\n');
 }
 
@@ -383,9 +387,11 @@ export function buildWorkspaceContextParts(
     return { turn, stable: parts.join('\n\n') };
   }
 
+  // Keep changing titles after file discovery, never in replayed Turn context.
+  const trailing: string[] = [];
   const scope = resolveSessionContextScope(sessionStore, projectStore, sessionId);
   if (scope === 'general_project') {
-    const projectCtx = buildProjectContext(sessionStore, projectStore, sessionId);
+    const projectCtx = buildProjectContext(sessionStore, projectStore, sessionId, trailing);
     if (projectCtx) parts.push(projectCtx);
   }
   const executionRoot = resolveWorkspaceRootForSession(sessionStore, projectStore, sessionId);
@@ -393,7 +399,7 @@ export function buildWorkspaceContextParts(
     parts.push(buildDevWorkspaceContext(executionRoot, {}, { tier: 'agent', includeRepoMap: true, repoMapMaxChars: promptLimit('repo_map'), focusMessage }));
   }
   if (scope === 'workspace_tree') {
-    const wsCtx = buildWorkspaceTreeContext(sessionStore, projectStore, sessionId, focusMessage);
+    const wsCtx = buildWorkspaceTreeContext(sessionStore, projectStore, sessionId, trailing, focusMessage);
     if (wsCtx) parts.push(wsCtx);
   }
 
@@ -408,5 +414,5 @@ export function buildWorkspaceContextParts(
     if (base.trim()) parts.push(base);
   }
 
-  return { turn, stable: parts.join('\n\n') };
+  return { turn, stable: [...parts, ...trailing].join('\n\n') };
 }

@@ -253,6 +253,7 @@ export function buildAgentMessages(
         fixedPromptChars: String(messages[0]?.content ?? '').length + stableWorkspace.length,
       },
     }),
+      olderHistory: opts.olderHistory,
       // Use the real fold boundary, including cache hits, never a user-supplied marker.
       onCompress: ({ foldedTurns }) => {
         // File activity changes independently of the folded conversation. Keep it

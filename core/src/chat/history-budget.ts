@@ -39,6 +39,7 @@ export type HistoryBudgetOpts = {
   foldNoteKey?: string;
   /** Durable fold-note store so the reused note survives an app restart. */
   foldNoteStore?: FoldNoteStore;
+  olderHistory?: import('../agent/prior-turn-pages.js').OlderHistory;
   onCompress?: (t: CompressTelemetry) => void;
   onSnapshot?: (s: ContextBudgetSnapshot) => void;
 };
@@ -230,6 +231,28 @@ export function applyHistoryContextCompress<T extends { role: string; content: s
   }
   const head = messages.slice(0, foldCount);
   const tail = messages.slice(foldCount);
+  // A saturated recent window can slide by one exchange. Verify the displaced
+  // pair against the saved note, without changing current-window source indices.
+  const older = opts?.olderHistory;
+  const previous = stickyKey && older && older.count >= 2 ? foldNoteCache.get(stickyKey) : undefined;
+  if (older && previous?.count === foldCount && foldCount > 2) {
+    let pair: ReturnType<typeof older.read> = undefined;
+    try { pair = older.read(older.count)?.slice(-2); } catch { /* optional history unavailable */ }
+    if (pair?.length === 2 && pair[0].position === older.count - 1 && pair[1].position === older.count
+      && pair.every(m => m.role === 'user' || m.role === 'assistant') && pair[0].role !== pair[1].role) {
+      const restored = pair.map(({ role, text }) => ({ role, content: text }));
+      const extra = head.slice(-2);
+      if (foldSignature([...restored, ...head.slice(0, -2)], pinned) === previous.sig
+        && extra.every(m => (m.role === 'user' || m.role === 'assistant') && m.content.trim())) {
+        // Only the two new excerpts follow the verified note. Never expand the replay tail.
+        const addition = ['[history compress · 2 earlier turns folded]',
+          ...extra.map(m => `- ${m.role}: ${excerptForRole(m.role, m.content)}`)].join('\n');
+        const out = [{ role: 'user', content: previous.content } as T, { role: 'user', content: addition } as T, ...tail];
+        emit(true, foldCount, out);
+        return out;
+      }
+    }
+  }
   const sig = opts?.foldNoteKey ? foldSignature(head, pinned) : '';
   let cachedNote = opts?.foldNoteKey ? foldNoteCache.get(opts.foldNoteKey) : undefined;
   if (opts?.foldNoteKey && (!cachedNote || cachedNote.sig !== sig) && opts.foldNoteStore) {
