@@ -101,7 +101,12 @@ export function resolveChatImageSrc(rawSrc: string, ctx: ChatImageContext = {}):
       const sessionId = String(ctx.sessionId || '').trim();
       return { src: sessionId ? `${posix}?session=${encodeURIComponent(sessionId)}` : posix };
     }
-    if (/^\/fs\/workspace-raw\?/.test(posix)) return { src: posix };
+    if (/^\/fs\/workspace-raw\?/.test(posix)) {
+      // Re-check the path and use this conversation: a hand-written URL must not skip the folder rule.
+      const inner = new URLSearchParams(value.slice(value.indexOf('?') + 1)).get('path') || '';
+      if (inner.startsWith('/')) return { src: null, message: CHAT_IMAGE_MESSAGES.outside };
+      return resolveChatImageSrc(inner, ctx);
+    }
     if (/^\/outputs\/(images|browser|web)\//.test(posix)) return { src: posix };
     return { src: null, message: CHAT_IMAGE_MESSAGES.outside };
   }

@@ -179,10 +179,13 @@ export async function handleFsRoutes(rc: RouteContext): Promise<RouteOutcome> {
     const overrides = loadUserOverrides(userConfigPath);
     // <img>/<video> cannot send the session header, so `?session=` names the conversation.
     // Either form limits the read to that conversation's root; 개인 작업 has none.
+    // sessionFromReq() answers 'default' when the header is missing, so it must come last:
+    // `sessionFromReq(req) || query` would never reach the query value.
+    const headerSession = req.headers['x-cqr-session'] ? sessionFromReq(req) : '';
     const root = resolveWorkspaceRootForMediaRequest(
       sessionStore,
       projectStore,
-      sessionFromReq(req) || url.searchParams.get('session'),
+      headerSession || url.searchParams.get('session')?.trim() || sessionFromReq(req),
       overrides.dev_workspace_root,
     );
     if (!root) {

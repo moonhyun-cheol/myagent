@@ -92,6 +92,10 @@ try {
       rootItself: r('C:/work/작지', ctx),
       empty: r('', ctx),
       angle: r('<C:/work/작지/a b.png>', ctx),
+      rawInside: r('/fs/workspace-raw?path=a%20b.png&session=OTHER', ctx),
+      rawOutside: r('/fs/workspace-raw?path=C%3A%2Fother%2Fx.png&session=S1', ctx),
+      rawEscape: r('/fs/workspace-raw?path=..%2Fsecret.png', ctx),
+      rawUnc: r('/fs/workspace-raw?path=%2F%2Fnas%2Fshare%2Fa.png', ctx),
     };
   });
   const rawUrl = (rel, session = 'S1') => {
@@ -123,6 +127,11 @@ try {
   assert.equal(resolved.rootItself.src, null);
   assert.equal(resolved.empty.src, null);
   assert.deepEqual(resolved.angle, { src: rawUrl('a b.png') });
+  // A hand-written app URL follows the same folder rule and always uses this conversation.
+  assert.deepEqual(resolved.rawInside, { src: rawUrl('a b.png') });
+  assert.equal(resolved.rawOutside.src, null);
+  assert.equal(resolved.rawEscape.src, null);
+  assert.equal(resolved.rawUnc.src, null);
 
   const render = async (text) => {
     await page.evaluate((t) => window.fixture(t), text);

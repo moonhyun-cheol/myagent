@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ProjectStore } from '../core/dist/projects/project-store.js';
@@ -15,6 +16,7 @@ import {
 } from '../core/dist/chat/session-context.js';
 import { needsHumanApproval } from '../core/dist/agent/tool-approval.js';
 import { validateScopeAllowedPaths } from '../core/dist/sessions/scope-path-validation.js';
+import { handleFsRoutes } from '../core/dist/routes/fs-routes.js';
 import { readRouteSources } from './route-sources.mjs';
 
 const root = process.cwd();
@@ -122,6 +124,46 @@ try {
   assert.equal(resolveWorkspaceRootForMediaRequest(sessions, projects, 'legacy', outsideDir), path.resolve(workspaceDir));
   assert.equal(resolveWorkspaceRootForMediaRequest(sessions, projects, null, outsideDir), outsideDir);
   assert.equal(resolveWorkspaceRootForMediaRequest(sessions, projects, '', null), null);
+
+  // Real HTTP: <img> sends no session header, only `?session=`.
+  const imageName = 'TXS103_허벅지 포켓.png';
+  const imageBytes = Buffer.from('89504e470d0a1a0a', 'hex');
+  writeFileSync(path.join(workspaceDir, imageName), imageBytes);
+  writeFileSync(path.join(outsideDir, 'secret.png'), imageBytes);
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    handleFsRoutes({
+      req, res, url, method: req.method,
+      workspaceRootForRequest: () => null,
+      ctx: {
+        cqrRoot: temp,
+        userConfigPath: path.join(temp, 'user-config.json'),
+        license: { assertFeature() {} },
+        projectStore: projects,
+        sessionStore: sessions,
+      },
+    }).catch((error) => { res.statusCode = 500; res.end(String(error)); });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const getRaw = (file, session, headers = {}) => {
+      const params = new URLSearchParams({ path: file });
+      if (session) params.set('session', session);
+      return fetch(`http://127.0.0.1:${server.address().port}/fs/workspace-raw?${params}`, { headers });
+    };
+    const byQuery = await getRaw(imageName, 'legacy');
+    assert.equal(byQuery.status, 200, 'an <img> request without the session header must load');
+    assert.equal(byQuery.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await byQuery.arrayBuffer()), imageBytes);
+    assert.equal((await getRaw(imageName, '', { 'x-cqr-session': 'legacy' })).status, 200);
+    assert.equal((await getRaw(imageName, 'legacy', { 'x-cqr-session': 'solo' })).status, 400, 'header wins over query');
+    assert.equal((await getRaw(imageName, 'solo')).status, 400);
+    assert.equal((await getRaw(imageName, '')).status, 400);
+    assert.equal((await getRaw('missing.png', 'legacy')).status, 404);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 
   // Conversation allowed paths: any absolute folder is accepted, but it must pass the
   // same guard as a folder binding (exists, is a directory, NAS consent).
