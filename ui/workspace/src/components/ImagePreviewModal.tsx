@@ -26,6 +26,8 @@ import { openWorkspaceFileWithDefaultApp } from '../lib/applicationAssociations'
 import { ContextMenuPortal, useContextMenu, type ContextMenuItem } from './ContextMenu';
 
 /** Body portal — must NOT render inside React Flow transformed nodes */
+const clampImageZoom = (zoom: number): number => Math.min(8, Math.max(0.5, zoom));
+
 export function ImagePreviewModal() {
   const preview = useWorkspaceStore((s) => s.imagePreview);
   const closeImagePreview = useWorkspaceStore((s) => s.closeImagePreview);
@@ -37,6 +39,10 @@ export function ImagePreviewModal() {
   const [hint, setHint] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
+  const previewIsVideo = !!preview && (preview.kind === 'video' || isVideoMediaUrl(preview.src));
 
   const flash = useCallback((msg: string) => {
     setHint(msg);
@@ -55,7 +61,29 @@ export function ImagePreviewModal() {
 
   useEffect(() => {
     setLoadError(false);
+    setView({ zoom: 1, x: 0, y: 0 });
+    dragRef.current = null;
   }, [preview?.src]);
+
+  // Zoom around the cursor on wheel — native non-passive listener so the page does not scroll.
+  useEffect(() => {
+    if (!preview || previewIsVideo) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const cx = e.clientX - rect.left - rect.width / 2;
+      const cy = e.clientY - rect.top - rect.height / 2;
+      setView((v) => {
+        const zoom = clampImageZoom(v.zoom * Math.exp(-e.deltaY * 0.0015));
+        const k = zoom / v.zoom;
+        return { zoom, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k };
+      });
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [preview, previewIsVideo]);
 
   useEffect(() => {
     if (!preview) return;
@@ -85,6 +113,21 @@ export function ImagePreviewModal() {
   const items = preview.items ?? [];
   const currentIndex = typeof preview.index === 'number' ? preview.index : -1;
   const hasMultiple = items.length > 1 && currentIndex >= 0;
+
+  const zoomBy = (factor: number) => {
+    const stage = stageRef.current;
+    const cx = (stage?.clientWidth ?? 0) / 2;
+    const cy = (stage?.clientHeight ?? 0) / 2;
+    setView((v) => {
+      const zoom = clampImageZoom(v.zoom * factor);
+      const k = zoom / v.zoom;
+      return { zoom, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k };
+    });
+  };
+  const resetZoom = () => {
+    dragRef.current = null;
+    setView({ zoom: 1, x: 0, y: 0 });
+  };
 
   const handleDownload = async () => {
     const filename = isVideo
@@ -220,6 +263,40 @@ export function ImagePreviewModal() {
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {!isVideo ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => zoomBy(1 / 1.25)}
+                  title="축소"
+                  aria-label="축소"
+                  className="rounded-lg border border-line px-2 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-text"
+                >
+                  −
+                </button>
+                <span className="min-w-[3.2em] text-center text-[11px] tabular-nums text-muted">
+                  {Math.round(view.zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => zoomBy(1.25)}
+                  title="확대"
+                  aria-label="확대"
+                  className="rounded-lg border border-line px-2 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-text"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  onClick={resetZoom}
+                  title="화면 맞춤"
+                  aria-label="화면 맞춤"
+                  className="rounded-lg border border-line px-2 py-1.5 text-xs text-muted hover:border-accent/60 hover:text-text"
+                >
+                  화면 맞춤
+                </button>
+              </div>
+            ) : null}
+            {!isVideo ? (
               <button
                 type="button"
                 onClick={() => void handleCopyImage()}
@@ -303,8 +380,25 @@ export function ImagePreviewModal() {
           </div>
         </div>
         <div
+          ref={stageRef}
           className="relative flex min-h-[260px] flex-1 items-center justify-center overflow-auto bg-ink p-4"
           onContextMenu={openPreviewMenu}
+          onPointerDown={(e) => {
+            if (isVideo || loadError || e.button !== 0 || view.zoom <= 1) return;
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y };
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d) return;
+            setView((v) => ({ ...v, x: d.x + e.clientX - d.px, y: d.y + e.clientY - d.py }));
+          }}
+          onPointerUp={() => {
+            dragRef.current = null;
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null;
+          }}
         >
           {hasMultiple ? (
             <button
@@ -346,13 +440,24 @@ export function ImagePreviewModal() {
               className="max-h-[min(75dvh,720px)] max-w-full rounded bg-black object-contain"
             />
           ) : (
-            <img
-              key={preview.src}
-              src={preview.src}
-              alt={preview.title || ''}
-              onError={() => setLoadError(true)}
-              className="max-h-[min(75dvh,720px)] max-w-full object-contain"
-            />
+            <div
+              className="flex h-full w-full items-center justify-center"
+              style={{
+                transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+                transformOrigin: 'center center',
+                cursor: view.zoom > 1 ? 'grab' : 'default',
+              }}
+            >
+              <img
+                key={preview.src}
+                src={preview.src}
+                alt={preview.title || ''}
+                draggable={false}
+                onError={() => setLoadError(true)}
+                onDoubleClick={resetZoom}
+                className="max-h-[min(75dvh,720px)] max-w-full select-none object-contain"
+              />
+            </div>
           )}
 
           {hasMultiple ? (

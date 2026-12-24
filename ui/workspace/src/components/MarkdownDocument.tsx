@@ -23,6 +23,7 @@ import { useTheme } from '../lib/theme';
 import { navigateTabs } from '../lib/tabNavigation';
 import { useAnchoredOverlay } from '../lib/useAnchoredOverlay';
 import { MessageMarkdown, slugifyMarkdownHeading } from './MessageMarkdown';
+import type { MarkdownImageResolution } from '../lib/chatImageSrc';
 import { DocumentCollaborationPanel } from './DocumentCollaborationPanel';
 import { RenderedMarkdownEditor, type RenderedMarkdownSelection } from './RenderedMarkdownEditor';
 import { requiresSourceEditing } from '../lib/documentMarkdown';
@@ -675,16 +676,16 @@ export function MarkdownDocument() {
   }, []);
 
   const resolvePreviewImageSrc = useCallback(
-    (src: string): string | null => {
+    (src: string): MarkdownImageResolution => {
       const trimmed = String(src || '').trim();
-      if (!trimmed || /^https?:\/\//i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
+      if (!trimmed || /^https?:\/\//i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return { src: null };
       if (trimmed.startsWith('/attachments/') || trimmed.startsWith('/outputs/') || trimmed.startsWith('/fs/workspace-raw')) {
-        return trimmed;
+        return { src: trimmed };
       }
-      if (!filesRoot?.trim()) return null;
+      if (!filesRoot?.trim()) return { src: null };
       const resolvedRel = resolveRelativeWorkspacePath(documentRelPath, trimmed);
-      if (!resolvedRel) return null;
-      return buildWorkspaceRawUrl(resolvedRel, activeSessionId);
+      if (!resolvedRel) return { src: null };
+      return { src: buildWorkspaceRawUrl(resolvedRel, activeSessionId) };
     },
     [filesRoot, documentRelPath, activeSessionId],
   );

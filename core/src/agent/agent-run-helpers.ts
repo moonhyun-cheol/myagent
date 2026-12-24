@@ -49,6 +49,13 @@ export const AGENT_REPLY_LANGUAGE_RULE = REPLY_LANGUAGE;
 export const AGENT_REPLY_LANGUAGE_REMINDER =
   '### Reply language\n대화는 기본 한국어로, 결과물은 요청이나 업무 목적에 맞는 언어로 작성하세요.';
 
+/**
+ * Inline images in answers. Chat only renders Markdown images whose path resolves inside the
+ * conversation's work folder; the model must cite real files and not invent paths or remote URLs.
+ */
+export const AGENT_INLINE_IMAGE_RULE =
+  '### Images in answers\n답변에 이미지를 보여 줄 때는 `![짧은 설명](경로)`를 쓴다. 경로는 이번 작업에서 실제로 확인한 파일만 적고, 작업 폴더 기준 상대 경로를 쓴다. 공백이 있는 경로는 `<...>`로 감싸고, 작업 폴더 밖 경로·외부 URL은 자동 표시되지 않는다.';
+
 export function extractToolCodeSnippet(call: AgentToolCall): { label: string; text: string } | null {
   try {
     const args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>;
@@ -194,6 +201,7 @@ export function buildAgentMessages(
             ? 'Relative paths resolve here; absolute/UNC allowed when the user points outside (unless narrowed by an active domain data policy). NAS writes need consent. Do not ask to copy NAS files in — list/read UNC directly.'
             : 'Relative paths resolve here; absolute/UNC read allowed when the user points outside (unless narrowed by an active domain data policy).',
         toolNames.length && !useClientToolProtocol ? 'Use native API tool_calls.' : '',
+        AGENT_INLINE_IMAGE_RULE,
         ...selfUiLines,
 
         hasMutatingFileTools && (isPlaceholderTools || toolNames.includes('apply_patch'))

@@ -10,6 +10,18 @@
       "preserves": ["Find personal instructions, edit and reopen", "Inspect approval exceptions and reasoning defaults", "Switch combined pages and advanced tools"]
     },
     {
+      "id": "chat-inline-images",
+      "surface": "chat",
+      "verification": "browser",
+      "verifier": "tools/verify-chat-inline-images.mjs",
+      "preserves": [
+        "work-folder image paths in an answer render inline without a manual load step",
+        "clicking an inline image opens the preview and zoom controls",
+        "paths outside the work folder and remote image URLs stay blocked with a visible reason",
+        "a failed image offers retry without calling the model"
+      ]
+    },
+    {
       "id": "chat-new-workspace-folder",
       "surface": "chat",
       "verification": "browser",

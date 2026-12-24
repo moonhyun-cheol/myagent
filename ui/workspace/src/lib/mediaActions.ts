@@ -19,13 +19,34 @@ async function blobFromImageUrl(url: string): Promise<Blob> {
   return res.blob();
 }
 
+/** Clipboard image payloads are PNG on Windows; re-encode other still formats so paste works. */
+async function toClipboardPng(blob: Blob): Promise<Blob> {
+  const type = (blob.type || '').toLowerCase();
+  if (type === 'image/png' || type === 'image/gif') return blob;
+  if (typeof createImageBitmap === 'undefined' || typeof document === 'undefined') return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close?.();
+    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return png && png.size > 0 ? png : blob;
+  } catch {
+    return blob;
+  }
+}
+
 /** Best-effort image copy (ClipboardItem). Falls back to URL copy. */
 export async function copyImageToClipboard(url: string): Promise<'image' | 'url'> {
   const blob = await blobFromImageUrl(url);
-  const type = blob.type || 'image/png';
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
     try {
-      await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+      const png = await toClipboardPng(blob);
+      await navigator.clipboard.write([new ClipboardItem({ [png.type || 'image/png']: png })]);
       return 'image';
     } catch {
       /* fall through — some hosts block image clipboard */

@@ -2237,9 +2237,18 @@ export class ChatOrchestrator {
 
   getBrowserScreenshotPath(folder: string, filename: string): string | null {
     const safeFolder = folder.trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    const safeFile = path.basename(filename);
-    if (!safeFolder || !safeFile || safeFile !== filename) return null;
-    const p = path.join(this.cqrRoot, 'data', 'outputs', 'browser', safeFolder, safeFile);
+    if (!safeFolder) return null;
+    const raw = String(filename || '').replace(/\\/g, '/');
+    // Screenshots sit directly in the folder; browser_download saves under `downloads/`.
+    const download = /^downloads\/[^/]+$/.test(raw);
+    const safeFile = path.posix.basename(raw);
+    if (!safeFile || safeFile === '.' || safeFile === '..') return null;
+    if (!download && raw !== safeFile) return null;
+    if (download && !/\.(png|jpe?g|webp|gif)$/i.test(safeFile)) return null;
+    const dir = download
+      ? path.join(this.cqrRoot, 'data', 'outputs', 'browser', safeFolder, 'downloads')
+      : path.join(this.cqrRoot, 'data', 'outputs', 'browser', safeFolder);
+    const p = path.join(dir, safeFile);
     if (!existsSync(p)) return null;
     return p;
   }

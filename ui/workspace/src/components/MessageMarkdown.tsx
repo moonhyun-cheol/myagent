@@ -1,8 +1,9 @@
-import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidBlock } from './MermaidBlock';
 import { CALLOUT_LABELS, rehypeCallouts } from '../lib/markdownCallouts';
+import type { MarkdownImageResolution } from '../lib/chatImageSrc';
 import './MessageMarkdown.css';
 
 // Presentation only: never write parsed content back to the conversation or task ledger.
@@ -20,8 +21,71 @@ function transformMarkdownUrl(value: string): string {
   const http = safeMarkdownUrl(trimmed);
   if (http) return http;
   if (trimmed.startsWith('#')) return trimmed;
+  // Windows absolute paths (`C:/...`) are how answers cite work-folder files. Keep them intact so
+  // the image resolver can decide; links still drop them because `a` only accepts http(s).
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return trimmed;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed;
   return '';
+}
+
+/** One inline image: shows the picture, and a retry instead of a dead icon when it cannot load. */
+function ChatImage({
+  src,
+  alt,
+  onOpen,
+}: {
+  src: string;
+  alt: string;
+  onOpen?: (src: string, alt: string) => unknown;
+}) {
+  const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setStatus('loading');
+    setAttempt(0);
+  }, [src]);
+  if (status === 'error') {
+    return (
+      <span className="message-image-failed" role="group" aria-label={`이미지: ${alt || '설명 없음'}`}>
+        <span>[이미지: {alt || '설명 없음'} · 불러오지 못했습니다]</span>
+        <button
+          type="button"
+          onClick={() => {
+            setStatus('loading');
+            setAttempt((n) => n + 1);
+          }}
+        >
+          다시 시도
+        </button>
+      </span>
+    );
+  }
+  const image = (
+    <img
+      key={attempt}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onLoad={() => setStatus('ok')}
+      onError={() => setStatus('error')}
+    />
+  );
+  if (!onOpen) return <span className="chat-image">{image}</span>;
+  return (
+    <button
+      type="button"
+      className="chat-image chat-image-button"
+      title="크게 보기"
+      aria-label={`이미지 크게 보기: ${alt || '설명 없음'}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpen(src, alt);
+      }}
+    >
+      {image}
+    </button>
+  );
 }
 function flattenNodeText(children: ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);
@@ -69,13 +133,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   copyText,
   onOpenDocumentPath,
   resolveImageSrc,
+  onOpenImage,
   enableHeadingIds,
 }: {
   text: string;
   onOpenUrl: (url: string) => unknown;
   copyText: (text: string) => Promise<boolean>;
   onOpenDocumentPath?: (relPath: string, anchor?: string) => unknown;
-  resolveImageSrc?: (src: string) => string | null;
+  resolveImageSrc?: (src: string) => MarkdownImageResolution;
+  onOpenImage?: (src: string, alt: string) => unknown;
   enableHeadingIds?: boolean;
 }) {
   // Callers often pass inline callbacks. Keep the component map identity stable so a parent
@@ -86,12 +152,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const copyTextRef = useRef(copyText);
   const openDocRef = useRef(onOpenDocumentPath);
   const resolveImageRef = useRef(resolveImageSrc);
+  const openImageRef = useRef(onOpenImage);
   const headingIdsRef = useRef(enableHeadingIds);
   const slugCountsRef = useRef<Map<string, number>>(new Map());
   openUrlRef.current = onOpenUrl;
   copyTextRef.current = copyText;
   openDocRef.current = onOpenDocumentPath;
   resolveImageRef.current = resolveImageSrc;
+  openImageRef.current = onOpenImage;
   headingIdsRef.current = enableHeadingIds;
   slugCountsRef.current = new Map();
 
@@ -207,18 +275,21 @@ export const MessageMarkdown = memo(function MessageMarkdown({
         return <span>{children}</span>;
       },
       img({ src, alt }) {
-        const resolved = src && resolveImageRef.current ? resolveImageRef.current(src) : null;
-        if (resolved) {
-          return (
-            <img
-              src={resolved}
-              alt={alt || ''}
-              loading="lazy"
-              className="my-2 max-h-[32rem] max-w-full rounded-lg border border-line/60 object-contain"
-            />
-          );
+        const resolver = resolveImageRef.current;
+        const resolved = src && resolver ? resolver(String(src)) : null;
+        const url = resolved && resolved.src ? resolved.src : '';
+        if (!url) {
+          const reason = (resolved && 'message' in resolved && resolved.message) || '자동 로딩 안 함';
+          return <span className="message-image-label">[이미지: {alt || '설명 없음'} · {reason}]</span>;
         }
-        return <span className="message-image-label">[이미지: {alt || '설명 없음'} · 자동 로딩 안 함]</span>;
+        const open = openImageRef.current;
+        return (
+          <ChatImage
+            src={url}
+            alt={alt || ''}
+            onOpen={open ? (imageSrc, imageAlt) => open(imageSrc, imageAlt) : undefined}
+          />
+        );
       },
       table({ children }) { return <div className="message-table-scroll"><table>{children}</table></div>; },
       input({ checked }) { return <input type="checkbox" checked={checked ?? false} disabled readOnly aria-label="표시용 체크리스트" />; },

@@ -29,6 +29,7 @@ import {
 } from 'react';
 import { isChatTurnUiHidden } from '../lib/documentMemo';
 import { isVideoMediaUrl } from '../lib/mediaUrl';
+import { resolveChatImageSrc } from '../lib/chatImageSrc';
 import { exportPortableSession } from '../lib/sessionExport';
 import { modelCostTierForRef } from '../lib/modelCost';
 import { modelSwitchBefore, videoIdsFromPicker } from '../lib/modelSwitch';
@@ -944,6 +945,20 @@ export function ChatPane() {
       void openDocumentPath(relPath);
     },
     [openDocumentPath],
+  );
+
+  // Inline images in answers resolve against this conversation's work folder. Paths outside it,
+  // and remote URLs, stay blocked (see lib/chatImageSrc).
+  const resolveChatInlineImageSrc = useCallback(
+    (rawSrc: string) => resolveChatImageSrc(rawSrc, { filesRoot, sessionId: activeSessionId }),
+    [filesRoot, activeSessionId],
+  );
+
+  const openChatInlineImage = useCallback(
+    (src: string, alt: string) => {
+      openImagePreview({ src, title: alt || '이미지', prompt: '' });
+    },
+    [openImagePreview],
   );
 
   // Restore each conversation to the position last viewed on this PC. A conversation
@@ -2336,6 +2351,8 @@ export function ChatPane() {
                           onOpenUrl={openExternalUrl}
                           copyText={copyMarkdownText}
                           onOpenDocumentPath={filesRoot ? handleOpenChatDocumentPath : undefined}
+                          resolveImageSrc={resolveChatInlineImageSrc}
+                          onOpenImage={openChatInlineImage}
                         />
                       )
                       : <CollapsibleUserText text={turn.text} />}

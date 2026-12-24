@@ -32,7 +32,7 @@ export async function handleOutputRoutes(rc: RouteContext): Promise<RouteOutcome
     return;
   }
 
-  const browserOutMatch = url.pathname.match(/^\/outputs\/browser\/([^/]+)\/([^/]+)$/);
+  const browserOutMatch = url.pathname.match(/^\/outputs\/browser\/([^/]+)\/((?:downloads\/)?[^/]+)$/);
   const videoOutMatch = url.pathname.match(/^\/outputs\/videos\/([^/]+)\/([^/]+)$/);
   if (method === 'GET' && videoOutMatch) {
     const [, session, file] = videoOutMatch;

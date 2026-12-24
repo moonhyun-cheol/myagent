@@ -26,6 +26,16 @@
 .message-markdown th { background: color-mix(in srgb, currentColor 8%, transparent); font-weight: 600; }
 .message-markdown hr { margin: 1em 0; opacity: .3; }
 .message-image-label { opacity: .7; font-size: .9em; }
+
+/* Inline images in answers: click to enlarge, visible retry when a file cannot load. */
+.chat-image { display: block; max-width: 100%; margin: .6em 0; }
+.chat-image-button { padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: zoom-in; border-radius: 10px; }
+.chat-image-button:focus-visible { outline: 2px solid var(--color-accent, #70aaff); outline-offset: 2px; }
+.chat-image img { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); }
+.message-image-failed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5em; opacity: .85; font-size: .9em; }
+.message-image-failed button { cursor: pointer; padding: .15em .55em; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); color: inherit; }
+.message-image-failed button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.message-image-failed button:focus-visible { outline: 2px solid var(--color-accent, #70aaff); outline-offset: 2px; }
 .message-markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, currentColor 3%, transparent); }
 .message-markdown h2 { padding-bottom: .25em; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 
