@@ -902,7 +902,8 @@ export async function listRemoteModelsDetailed(
       { id: 'stub-model-b', context_length: 128_000 },
     ];
   }
-  const urls = remoteModelListUrls(baseUrl);
+  const urls = baseUrl.replace(/\/$/, '') === 'https://openrouter.ai/api/v1'
+    ? ['https://openrouter.ai/api/v1/models/user'] : remoteModelListUrls(baseUrl);
   let lastErr: Error | null = null;
   for (const url of urls) {
     try {

@@ -233,6 +233,10 @@ export async function handleModelProviderRoutes(rc: RouteContext): Promise<Route
     if (def?.custom && apiKey && baseUrl) {
       try {
         listedModels = await listRemoteModels(baseUrl, apiKey);
+        if (providerId === 'custom' && listedModels.length && !listedModels.includes(modelId)
+          && listedModels.every(id => id === 'qwen/qwen4-35b-a3b' || id === 'qwen/qwen4-max')) {
+          modelId = listedModels.find(id => id === 'qwen/qwen4-35b-a3b') ?? listedModels[0]!;
+        }
         const curated = curateRemoteModels(listedModels);
         if (!modelId) {
           modelId =
@@ -291,6 +295,7 @@ export async function handleModelProviderRoutes(rc: RouteContext): Promise<Route
       && selectedWireApi
       && (
         secret?.wire_api !== selectedWireApi
+        || (providerId === 'custom' && secret?.api_key === apiKey && secret?.model_id !== modelId && modelId.startsWith('qwen/qwen4-'))
         || secret?.tool_protocol !== selectedToolProtocol
       )
     ) {

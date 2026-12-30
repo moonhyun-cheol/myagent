@@ -249,7 +249,10 @@ export async function buildModelPicker(
         // Cold UI boot uses the encrypted vault's saved model immediately. A live /models
         // request (up to several 20s candidate probes) only runs on explicit refresh.
         const [remote] = await Promise.all([
-          opts?.refreshRemote ? fetchRemoteModelsForProvider(providerStore, def.id) : getCachedRemote(def.id),
+          // Exception: a Qwen-only key must re-learn its allowed models after a restart,
+          // otherwise the picker falls back to the company defaults that key cannot call.
+          opts?.refreshRemote || (openRouter && secret?.model_id?.startsWith('qwen/qwen4-') && !remoteModelCache.has(def.id))
+            ? fetchRemoteModelsForProvider(providerStore, def.id) : getCachedRemote(def.id),
           // Cold reads still upgrade a missing/old-format snapshot (no-op when fresh), so the
           // first picker after an update does not ship option-less media contracts.
           mediaRoot ? refreshOpenRouterMediaCatalogs(mediaRoot, opts?.refreshRemote ? 'discovery' : 'cold') : undefined,
@@ -257,7 +260,9 @@ export async function buildModelPicker(
         ]);
         if (remote.error) remoteModelErrors[def.id] = remote.error;
         remoteModelsTotal[def.id] = remote.models.length;
-        const selectedIds = overrides.company_model_ids?.length
+        const restricted = openRouter && remote.models.length > 0 && remote.models.every(id =>
+          id === 'qwen/qwen4-35b-a3b' || id === 'qwen/qwen4-max');
+        const selectedIds = restricted ? remote.models : overrides.company_model_ids?.length
           ? overrides.company_model_ids
           : companyDefaults;
         const officialImages = mediaRoot ? getOpenRouterMediaCatalog(mediaRoot, 'images') ?? [] : [];
@@ -272,7 +277,7 @@ export async function buildModelPicker(
         // catalog (when the org gate passed) but reach the picker only after the
         // user adds them to the MY Models selection, like any other model.
         const videoIds = [...videoById.keys()];
-        const searchable = [...new Set([...remote.models, ...imageById.keys(), ...videoIds])].filter((id) => !hiddenVideos.has(id));
+        const searchable = restricted ? remote.models : [...new Set([...remote.models, ...imageById.keys(), ...videoIds])].filter((id) => !hiddenVideos.has(id));
         const searchableIds = new Set(searchable);
         companyModels = {
           source: overrides.company_model_ids?.length ? 'personalized' : 'default',
