@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-31T00:22:22.604Z",
+  "generated_at": "2026-12-31T00:49:05.375Z",
   "note": "Build-generated. Prefer over memory. Re-run: node tools/sync-product-facts.mjs",
   "layout": {
     "primary_ui": "ui/workspace",

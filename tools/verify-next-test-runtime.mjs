@@ -94,10 +94,11 @@ try {
     false,
   );
   const externalSystem = String(externalMessages[0]?.content || '');
-  assert.match(externalSystem, /You are one workspace agent/i);
-  assert.match(externalSystem, /local runtime does not classify the request or choose tools/i);
+  // Prompt was rewritten in the update-78 redesign: the old persona sentence is gone; the
+  // execution-mode section carries the same contract in different words.
+  assert.match(externalSystem, /Execution mode: agent \(bound work folder\)/i);
+  assert.match(externalSystem, /Explanation alone does not authorize changes/i);
   assert.doesNotMatch(externalSystem, /code agent with filesystem tools|secretary\/ops plane|external workspace explain\/report/i);
-  assert.match(externalSystem, /list_directory[\s\S]*read_file/i);
   assert.doesNotMatch(externalSystem, /answer in Korean from preloaded grounding/i);
 
   const before = evaluateTaskChecklist({

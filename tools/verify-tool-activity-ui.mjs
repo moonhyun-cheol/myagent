@@ -123,7 +123,7 @@ try {
   await page.evaluate(row => window.fixture([{ ...row, state: 'cancelled' }]), row);
   await groupSummary.filter({hasText:'취소'}).waitFor();
   await page.evaluate(row => window.fixture([{ ...row, state: 'running', finishedAt: undefined }]), row);
-  await groupSummary.filter({hasText:'연결 종료 · 완료 상태 미수신'}).waitFor();
+  await groupSummary.filter({hasText:'연결이 끊겨 완료 상태 미확인'}).waitFor();
   await page.evaluate(() => window.fixture([]));
   await outer.waitFor({state:'detached'});
   assert.deepEqual(errors, []);

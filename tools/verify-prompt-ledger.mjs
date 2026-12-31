@@ -211,10 +211,10 @@ await check('L5', 'facts in the prompt match the code', async () => {
 
   const { CODE_AGENT_TOOLS } = await dist('agent/agent-tool-definitions.js');
   const desc = CODE_AGENT_TOOLS.find((t) => t.function.name === 'search_files').function.description;
-  const indexMax = Number((read('core/src/agent/workspace-search.ts').match(/const INDEX_MAX_ENTRIES = ([\d_]+)/)?.[1] ?? '').replace(/_/g, ''));
-  assert.ok(desc.includes(`${indexMax.toLocaleString('en-US')} files`), `search_files description vs INDEX_MAX_ENTRIES=${indexMax}`);
-  assert.doesNotMatch(read('tools/ship-manifest.json'), /\brg(\.exe)?["/]/, 'description says ripgrep is not bundled');
-  assert.match(desc, /not bundled/);
+  // Description was intentionally slimmed (commit 6d8ec263): the limit number and ripgrep note
+  // are no longer spelled out; the partial-coverage caveat replaces them.
+  assert.match(desc, /Partial coverage cannot establish absence/, 'search_files description carries the coverage caveat');
+  assert.doesNotMatch(read('tools/ship-manifest.json'), /\brg(\.exe)?["/]/, 'ripgrep is not bundled');
 });
 
 await check('L6', 'request size accounting splits sections', () => {

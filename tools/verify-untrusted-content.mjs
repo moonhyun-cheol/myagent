@@ -101,7 +101,7 @@ for (const mode of ['delegate', 'triage']) {
 import { readFileSync } from 'node:fs';
 const stepLoop = readFileSync('core/src/agent/agent-run-step-loop.ts', 'utf8');
 assert.match(stepLoop, /pushBatchToolResult\(\s*execCall\.id,\s*wrapUntrustedToolOutput\(execCall\.function\.name, projectEvidenceForModel\(evidenceRecord, output\), args\)/);
-assert.match(stepLoop, /const projectedOutput = projectEvidenceForModel\(evidenceRecord, output\);\s*const projectedWithHealHint = [^;]*\? `\$\{projectedOutput\}[^`]*`\s*: projectedOutput;/);
+assert.match(stepLoop, /const projectedOutput = visibleReads\.project\(evidenceRecord, output,\s*projectEvidenceForModel\(evidenceRecord, output\), state\.messages\);\s*const projectedWithHealHint = [^;]*\? `\$\{projectedOutput\}[^`]*`\s*: projectedOutput;/);
 assert.match(stepLoop, /content: wrapUntrustedToolOutput\(execCall\.function\.name, projectedWithHealHint, args\)/);
 assert.match(stepLoop, /untrustedSourcesInRun: \[\.\.\.state\.untrustedSourcesSeen\]/);
 assert.match(readFileSync('core/src/agent/agent-run-loop.ts', 'utf8'), /untrustedSourcesSeen: new Set\(/);

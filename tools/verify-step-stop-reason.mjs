@@ -95,7 +95,7 @@ async function run({ text = null, onStepBudgetExhausted, observe = false } = {})
 
 // 1) No budget handler: body names the step cap instead of an empty reply.
 const plain = await run();
-assert.match(String(plain.content), /멈춘 이유: 실행 단계 상한\(\d+ 스텝\)에 도달했습니다/, String(plain.content));
+assert.match(String(plain.content), /멈춘 이유: 실행 단계 한도\(\d+단계\)에 도달했습니다/, String(plain.content));
 assert.doesNotMatch(String(plain.content), /응답이 비어 있습니다/);
 assert.equal(plain.applicationNotice?.kind, 'continuation');
 

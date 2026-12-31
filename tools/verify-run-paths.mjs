@@ -189,7 +189,7 @@ if (!execMod?.createSchedulerChatExecutor) {
   check('C /generate/image runs inside a ChatRun', usesRun(sectionAfter(dispatch, "url.pathname === '/generate/image'")));
   check('C /research runs inside a ChatRun', usesRun(sectionAfter(dispatch, "url.pathname === '/research'")));
   check('C /chat passes the run signal to handle()', /orchestrator\.handle\(reqDoc, session, \{ signal/.test(sectionAfter(dispatch, "url.pathname === '/chat')", 2_000)));
-  const summaryAt = dispatch.indexOf('아래 대화를 후속 대화에 사용할 수 있도록');
+  const summaryAt = dispatch.indexOf('압축 요약하라.');
   const summary = summaryAt < 0 ? '' : dispatch.slice(Math.max(0, summaryAt - 1_600), summaryAt);
   check('C session summary runs inside a ChatRun', usesRun(summary));
 }
