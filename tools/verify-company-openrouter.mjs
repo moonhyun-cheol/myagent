@@ -75,15 +75,14 @@ try {
   assert.match(ui, /고정 엔드포인트/);
   assert.match(ui, /Responses API/);
 
-  // Current IA: MY default connection → connected personal models → add personal → advanced compatible API.
-  const companyIndex = ui.indexOf('MY 기본 연결');
-  const connectedProvidersIndex = ui.indexOf('연결된 개인 모델');
+  // Current IA: MY default connection → add/manage personal models → conversation default → advanced compatible API.
+  const companyIndex = ui.indexOf('MY OpenRouter');
   const addPersonalIndex = ui.indexOf('개인 모델 추가');
   const advancedApiIndex = ui.indexOf('기타 호환 API');
-  assert.ok(companyIndex >= 0, 'MY default connection section must exist');
+  assert.ok(companyIndex >= 0 && addPersonalIndex >= 0, 'model management sections must exist');
   assert.ok(
-    companyIndex < connectedProvidersIndex && connectedProvidersIndex < addPersonalIndex,
-    'model management IA must stay in company → connected → add order',
+    companyIndex < addPersonalIndex,
+    'model management IA must stay in company → personal order',
   );
   assert.ok(advancedApiIndex > addPersonalIndex, 'advanced compatible API must stay at the bottom');
   assert.match(ui, /grid gap-3 md:grid-cols-3/);
