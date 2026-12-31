@@ -31,6 +31,8 @@ internal sealed class UpdateService
     private readonly int _currentSequence;
     private readonly string _publicKeyPath;
     private readonly string _installedUpdaterPath;
+    private readonly string? _assetUrlTemplate;
+    private readonly string? _assetTemplateHost;
     private readonly HttpClient _http;
 
     private UpdateService(
@@ -38,13 +40,16 @@ internal sealed class UpdateService
         Uri feedUri,
         string repository,
         string channel,
-        int currentSequence)
+        int currentSequence,
+        string? assetUrlTemplate = null)
     {
         _root = root;
         _feedUri = feedUri;
         _repository = repository;
         _channel = channel;
         _currentSequence = currentSequence;
+        _assetUrlTemplate = string.IsNullOrWhiteSpace(assetUrlTemplate) ? null : assetUrlTemplate.Trim();
+        _assetTemplateHost = _assetUrlTemplate is null ? null : GetTemplateHost(_assetUrlTemplate);
         _publicKeyPath = Path.Combine(root, "core", "config", "defaults", "update-public.pem");
         _installedUpdaterPath = new[]
         {
@@ -96,7 +101,23 @@ internal sealed class UpdateService
             {
                 return null;
             }
-            var service = new UpdateService(root, feedUri, repository, channel, currentSequence);
+            // Optional per-install asset URL template (placeholders {owner}/{repo}/{repository}/{tag}/{name}).
+            // Priority at download time: MY_AGENT_UPDATE_ASSET_URL_TEMPLATE env > manifest template > GitHub default.
+            string? assetUrlTemplate = null;
+            if (manifest.TryGetProperty("update_asset_url_template", out var templateValue)
+                && templateValue.ValueKind == JsonValueKind.String)
+            {
+                var trimmed = templateValue.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(trimmed))
+                {
+                    if (!trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                    assetUrlTemplate = trimmed;
+                }
+            }
+            var service = new UpdateService(root, feedUri, repository, channel, currentSequence, assetUrlTemplate);
             if (!File.Exists(service._publicKeyPath) || !File.Exists(service._installedUpdaterPath))
                 return null;
             return service;
@@ -278,6 +299,10 @@ internal sealed class UpdateService
         if (repositoryParts.Length != 2)
             throw new InvalidDataException("Signed update repository is invalid.");
         var template = Environment.GetEnvironmentVariable("MY_AGENT_UPDATE_ASSET_URL_TEMPLATE");
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            template = _assetUrlTemplate;
+        }
         if (!string.IsNullOrWhiteSpace(template))
         {
             var filled = template
@@ -291,6 +316,7 @@ internal sealed class UpdateService
                 .Replace("{name}", Uri.EscapeDataString(asset.Name), StringComparison.Ordinal);
             return new Uri(filled, UriKind.Absolute);
         }
+        // Backward-compatible default: GitHub release downloads.
         return new Uri(
             $"https://github.com/{Uri.EscapeDataString(repositoryParts[0])}/"
             + $"{Uri.EscapeDataString(repositoryParts[1])}/releases/download/"
@@ -312,7 +338,7 @@ internal sealed class UpdateService
     {
         if (uri is null || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Update download did not use HTTPS.");
-        if (!IsTrustedAssetHost(uri.Host, _feedUri.Host))
+        if (!IsTrustedAssetHost(uri.Host, _feedUri.Host, _assetTemplateHost))
         {
             throw new InvalidDataException(
                 "Update download redirected outside trusted hosts. Set MY_AGENT_UPDATE_TRUSTED_HOSTS / MY_AGENT_UPDATE_ASSET_HOSTS.");
@@ -331,9 +357,10 @@ internal sealed class UpdateService
             || HostInEnvList(host, "MY_AGENT_UPDATE_FEED_HOSTS");
     }
 
-    private static bool IsTrustedAssetHost(string host, string configuredFeedHost)
+    private static bool IsTrustedAssetHost(string host, string configuredFeedHost, string? assetTemplateHost = null)
     {
         if (HostEquals(host, configuredFeedHost)) return true;
+        if (assetTemplateHost is not null && HostEquals(host, assetTemplateHost)) return true;
         if (HostEquals(host, "github.com")
             || HostEquals(host, "objects.githubusercontent.com")
             || HostEquals(host, "release-assets.githubusercontent.com")
@@ -347,6 +374,27 @@ internal sealed class UpdateService
 
     private static bool HostEquals(string left, string right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Extract the lowercase-free host from an absolute URL template that still contains
+    /// {placeholder} segments in its path (not valid for System.Uri parsing).
+    /// Returns null when the template has no usable scheme://host prefix.
+    /// </summary>
+    private static string? GetTemplateHost(string template)
+    {
+        var schemeIndex = template.IndexOf("://", StringComparison.Ordinal);
+        if (schemeIndex < 0) return null;
+        var authorityStart = schemeIndex + 3;
+        var slashIndex = template.IndexOf('/', authorityStart);
+        var authority = slashIndex >= 0
+            ? template[authorityStart..slashIndex]
+            : template[authorityStart..];
+        var atIndex = authority.LastIndexOf('@');
+        if (atIndex >= 0) authority = authority[(atIndex + 1)..];
+        var colonIndex = authority.IndexOf(':');
+        if (colonIndex >= 0) authority = authority[..colonIndex];
+        return authority.Length == 0 ? null : authority;
+    }
 
     private static bool HostInEnvList(string host, string envName)
     {

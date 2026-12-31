@@ -1,6 +1,8 @@
 {
   "schema": "my-agent-developer-patch-notes/v1",
   "notes": [
+    {"id":"gitea-update-source","status":"development","title":"사내 서버로 업데이트 받기 준비","detail":"업데이트 패키지를 사내 업데이트 서버(사내 Gitea)에서도 받을 수 있도록 준비한 코드입니다. 기존 설치본은 기존 방식으로 자동 업데이트가 계속되고, 사내 서버 전환은 이후 게시 버전부터 적용됩니다.","area":"system","created_at":"2026-12-31","release":{"version":null,"update_sequence":null},"source_paths":["shell/CqrPa.Shell/UpdateService.cs","tools/publish-github-update.mjs"]},
+
     {"id":"restricted-qwen-key","status":"development","title":"Qwen 전용 키 연결","detail":"Qwen4 두 모델만 허용된 키로 연결을 시험하고 모델 목록을 새로 고치면 허용 모델을 선택할 수 있습니다.","area":"chat","created_at":"2026-12-30","release":{"version":null,"update_sequence":null},"source_paths":["core/src/models/model-picker.ts"]},
 
     {"id":"chat-inline-images","status":"development","title":"답변에 적은 이미지를 채팅에서 바로 보기","detail":"작업 폴더 안 이미지 파일을 가리키는 답변은 별도 요청 없이 채팅에 바로 표시됩니다. 이미지를 누르면 크게 열어 휠로 확대·축소하고 끌어서 옮기거나 복사·저장할 수 있으며, 불러오지 못하면 사유와 다시 시도 버튼이 나옵니다. 외부 주소와 작업 폴더 밖 경로는 자동으로 불러오지 않습니다.","area":"chat","created_at":"2026-12-24","release":{"version":null,"update_sequence":null},"source_paths":["ui/workspace/src/lib/chatImageSrc.ts","ui/workspace/src/components/MessageMarkdown.tsx","ui/workspace/src/components/MessageMarkdown.css","ui/workspace/src/components/ChatPane.tsx","ui/workspace/src/components/ImagePreviewModal.tsx","ui/workspace/src/lib/mediaActions.ts","core/src/routes/outputs-routes.ts","core/src/chat/chat-orchestrator.ts","core/src/agent/agent-run-helpers.ts"]},
