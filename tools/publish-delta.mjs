@@ -151,6 +151,42 @@ writeFileSync(
   'utf8',
 );
 
+// Optional payload-manifest override (Gitea migration bridge): merge fields from a local
+// JSON file into the STAGED manifest.json before the signed payload is built.
+// Identity fields (name/version/build/channel/sequences) must stay identical so the
+// feed sequence checks pass; only pointer fields (repository/feed/asset template) move.
+{
+  const overridePath = String(process.env.MY_AGENT_UPDATE_PAYLOAD_MANIFEST_FILE ?? '').trim();
+  if (overridePath) {
+    const stagedManifestPath = path.join(stageDir, 'manifest.json');
+    if (!existsSync(stagedManifestPath)) {
+      console.error('publish-delta: payload manifest override needs staged manifest.json');
+      process.exit(1);
+    }
+    const overrideFile = path.resolve(root, overridePath);
+    if (!existsSync(overrideFile)) {
+      console.error('publish-delta: payload manifest override missing:', overrideFile);
+      process.exit(1);
+    }
+    const staged = JSON.parse(readFileSync(stagedManifestPath, 'utf8'));
+    const override = JSON.parse(readFileSync(overrideFile, 'utf8'));
+    if (!override || typeof override !== 'object' || Array.isArray(override)) {
+      console.error('publish-delta: payload manifest override must be a JSON object');
+      process.exit(1);
+    }
+    const identityFields = ['name', 'version', 'build', 'update_channel', 'update_sequence', 'minimum_supported_sequence'];
+    for (const key of Object.keys(override)) {
+      if (identityFields.includes(key)) {
+        console.error(`publish-delta: payload manifest override cannot change ${key}`);
+        process.exit(1);
+      }
+    }
+    Object.assign(staged, override);
+    writeFileSync(stagedManifestPath, `${JSON.stringify(staged, null, 2)}\n`, 'utf8');
+    console.log('publish-delta: staged manifest fields overridden from', overrideFile);
+  }
+}
+
 if (secureUpdate) {
   const privateKeyPath = path.resolve(
     process.env.MY_AGENT_UPDATE_SIGNING_KEY
